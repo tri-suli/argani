@@ -56,7 +56,8 @@ function createDashboard({ poller, taskClient, boardView, historySteps, fileTree
 
           this.lastSuccessAt = new Date(this.clockMilliseconds).toISOString();
 
-          void this.taskPage.refresh();
+          // a refresh that overtakes the load of a link is the one that finds out the link names nothing
+          void this.taskPage.refresh().then(() => this.correctShownAddress());
         },
         onError: (error) => {
           this.errorMessage = error.message;
@@ -197,6 +198,16 @@ function createDashboard({ poller, taskClient, boardView, historySteps, fileTree
         this.taskPage.hide();
       } else {
         void this.taskPage.show(route).then(() => this.correctAddress(route, navigation.hash()));
+      }
+    },
+
+    correctShownAddress() {
+      const hash = navigation.hash();
+
+      const route = parseTaskRoute(hash);
+
+      if (route !== null) {
+        this.correctAddress(route, hash);
       }
     },
 

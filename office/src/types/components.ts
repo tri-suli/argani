@@ -100,6 +100,8 @@ interface Dashboard {
   applyRoute(): void;
   /** Puts what is really shown in the address when the route named a file or round the task does not have. */
   correctAddress(route: TaskRoute, hash: string): void;
+  /** The same for the address as it is now, after a refresh rather than after the route was applied. */
+  correctShownAddress(): void;
   /** The task open on the task page, read from the latest board so its title and history stay current. */
   readonly taskPageTask: BoardTask | null;
   /** The summary of the open task: the detail once it is loaded, the board's list until then. */

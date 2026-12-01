@@ -105,6 +105,23 @@ test.describe('review round overview', () => {
     await expect(page).not.toHaveURL(/round\/9/);
   });
 
+  test('corrects the address for a round that does not exist when a poll overtakes the load the link started', async ({ page }) => {
+    // the answer to the load of the link arrives after the poll has asked again, and before the answer to the poll
+    const delays = [300, 700];
+
+    await page.route('**/api/tasks/demo/ship-report', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, delays.shift() ?? 0));
+
+      await route.fallback();
+    });
+
+    await page.goto(taskUrl('/round/9'));
+
+    await expect(page.getByTestId('reader-file')).toBeVisible();
+
+    await expect(page).toHaveURL(/#\/task\/demo\/ship-report\/intent\.md$/);
+  });
+
   test('shows a running round with a spinner and the reviewers that have not reported', async ({ page }) => {
     await page.goto(taskUrl('/round/3'));
 

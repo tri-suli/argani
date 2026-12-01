@@ -70,10 +70,10 @@ class PluginTaskSource:
 
         tasks = []
 
-        for entry in plugin["project_registry"].list_projects(home):
+        for entry in plugin["board"].registered_entries(home):
             name = entry["name"]
 
-            config, config_error = self._load_config(plugin, home, name)
+            config, config_error = self._load_config(plugin, home, entry)
 
             for row in plugin["board"].project_tasks(home, entry, datetime.now(timezone.utc)):
                 summary, _, _ = self._summarize(plugin, home, name, row["slug"], config, config_error, usage)
@@ -89,7 +89,7 @@ class PluginTaskSource:
 
         job_dir = self._job_dir(plugin, home, project, slug)
 
-        config, config_error = self._load_config(plugin, home, project)
+        config, config_error = self._load_config(plugin, home, self._entry(plugin, home, project))
 
         usage = self.usage_reader.usage_by_task(home / plugin["argani_home"].EVENTS_DIR)
 
@@ -147,8 +147,7 @@ class PluginTaskSource:
         if not plugin["argani_config"].SLUG_PATTERN.fullmatch(slug):
             raise BadRequest("invalid slug")
 
-        if project not in {entry["name"] for entry in plugin["project_registry"].list_projects(home)}:
-            raise NotFound("project not found")
+        self._entry(plugin, home, project)
 
         job_dir = plugin["board"].tasks_folder(home, project) / slug
 
@@ -158,9 +157,22 @@ class PluginTaskSource:
         return job_dir
 
     @staticmethod
-    def _load_config(plugin, home, name):
+    def _entry(plugin, home, project):
+        """The registry entry of the project as the board lists it: one that cannot be read is there, with its error."""
+
+        for entry in plugin["board"].registered_entries(home):
+            if entry["name"] == project:
+                return entry
+
+        raise NotFound("project not found")
+
+    @staticmethod
+    def _load_config(plugin, home, entry):
+        if "error" in entry:
+            return None, ValueError(entry["error"])
+
         try:
-            return plugin["argani_config"].load_project_config(home, name), None
+            return plugin["argani_config"].load_project_config(home, entry["name"]), None
         except (ValueError, OSError) as error:
             return None, error
 

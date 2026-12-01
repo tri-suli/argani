@@ -144,6 +144,22 @@ def test_task_with_invalid_project_config_is_an_error_task(source, task_home):
     assert source.task_detail("other", "write-docs")["stage"] == "error"
 
 
+def test_task_of_a_project_with_an_unreadable_registration_is_an_error_task_that_still_opens(source, task_home):
+    (task_home / "projects/other/project.json").write_text("{not json")
+
+    assert by_slug(source.list_tasks())[("other", "write-docs")]["stage"] == "error"
+
+    detail = source.task_detail("other", "write-docs")
+
+    assert detail["stage"] == "error" and detail["column"] == "Needs human"
+
+    assert "project.json" in detail["next"]
+
+    assert "intent.md" in [entry["path"] for entry in detail["files"]]
+
+    assert source.read_file("other", "write-docs", "intent.md").startswith("# Intent")
+
+
 def test_vanished_job_folder_is_an_error_task(source, monkeypatch):
     import factory_state
 

@@ -32,6 +32,19 @@ def test_order_is_job_files_then_other_then_rounds_numerically(tmp_path):
     assert entries[0]["group"] == "Job" and entries[9]["group"] == "Round 1"
 
 
+def test_files_of_an_archived_revision_get_a_group_of_their_own(tmp_path):
+    build(tmp_path, ["spec.md", "answers.md", "revisions/1/spec.md", "revisions/1/answers.md",
+                     "revisions/2/review/round-1/review-code.md", "review/round-1/review-code.md"])
+
+    entries = job_files.describe_files(tmp_path)
+
+    assert [(entry["path"], entry["group"]) for entry in entries] == [
+        ("spec.md", "Job"), ("answers.md", "Job"),
+        ("revisions/1/answers.md", "Revision 1"), ("revisions/1/spec.md", "Revision 1"),
+        ("revisions/2/review/round-1/review-code.md", "Revision 2"),
+        ("review/round-1/review-code.md", "Round 1")]
+
+
 @pytest.mark.parametrize("text, line, tone", [
     ("PASS fine\nrest", "PASS fine", "good"), ("APPROVE ok", "APPROVE ok", "good"),
     ("CHANGES x", "CHANGES x", "warn"), ("ESCALATE", "ESCALATE", "stop"), ("# Title", "# Title", None),

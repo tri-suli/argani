@@ -156,6 +156,18 @@ test.describe('review round overview', () => {
     await expect(page.getByTestId('finding').first().locator('li')).toHaveCount(2);
 
     await expect(page.getByTestId('finding').first().getByTestId('finding-reviewer')).toHaveText('human');
+
+    // a finding without What/Why/Fix has no label column to stay out of: its text starts at the edge of the card
+    // and is as wide as the reading measure lets it be, not as wide as the label column
+    const list = page.getByTestId('finding').first().locator('dl');
+
+    const body = list.locator('dd');
+
+    const padding = await list.evaluate((element) => parseFloat(getComputedStyle(element).paddingLeft));
+
+    expect((await body.boundingBox())!.x).toBe((await list.boundingBox())!.x + padding);
+
+    expect((await body.boundingBox())!.width).toBeGreaterThan((await list.boundingBox())!.width / 2);
   });
 
   test('switches rounds with the dropdown by mouse and keeps its width whatever the number of rounds', async ({ page }) => {

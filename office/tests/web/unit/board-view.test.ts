@@ -258,14 +258,25 @@ describe('board view', () => {
       tokens: '3.1M tokens',
       manual: '6 manual ACs',
       visits: '1× needed you · 4m',
+      question: '',
       mrUrl: 'https://example.test/mr/1',
     });
+  });
+
+  it('carries the question of a task that waits for the human into its header, and none once the task moved on', () => {
+    const waiting = sampleTask({ project: 'demo', slug: 'x', column: 'Needs human', question: 'Which database?' });
+
+    expect(boardView.taskHeader(waiting, null).question).toBe('Which database?');
+
+    expect(boardView.taskHeader(sampleTask({ project: 'demo', slug: 'x', column: 'Needs human', question: null }), null).question).toBe('');
+
+    expect(boardView.taskHeader(sampleTask({ project: 'demo', slug: 'x', column: 'Build', question: 'Which database?' }), null).question).toBe('');
   });
 
   it('leaves out what the header does not know: no summary, no risk, no time, no tokens, no visits, no round outside Review', () => {
     const task = sampleTask({ project: 'demo', slug: 'x', column: 'Build', metrics: { manualAcceptanceCriteria: 1, needsHumanCount: 0, needsHumanMilliseconds: 0 } });
 
-    expect(boardView.taskHeader(task, null)).toEqual({ column: 'Build', round: '', stage: 'needs-build', risk: null, riskIcon: '', time: '', tokens: '', manual: '1 manual AC', visits: '', mrUrl: null });
+    expect(boardView.taskHeader(task, null)).toEqual({ column: 'Build', round: '', stage: 'needs-build', risk: null, riskIcon: '', time: '', tokens: '', manual: '1 manual AC', visits: '', question: '', mrUrl: null });
 
     const known = sampleSummary({ project: 'demo', slug: 'x', stage: 'build', round: 2 });
 

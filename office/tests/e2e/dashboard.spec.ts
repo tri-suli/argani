@@ -106,6 +106,16 @@ test.describe('with a live backend', () => {
     await expect(page.locator('footer')).toHaveCount(0);
   });
 
+  test('fits the five columns beside the Done rail on a 1280 px laptop, without scrolling the pipeline sideways', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    await expect(page.locator('[data-column]')).toHaveCount(5);
+
+    const pipeline = page.getByRole('main', { name: 'Pipeline' });
+
+    expect(await pipeline.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  });
+
   test('shows the four totals tiles', async ({ page }) => {
     await expect(tile(page, 'agents')).toContainText('Agents working');
 

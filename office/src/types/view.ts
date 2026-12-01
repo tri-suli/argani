@@ -97,6 +97,8 @@ interface TaskHeaderView {
   manual: string;
   /** "2× needed you · 25m"; empty when the task never waited for the human. */
   visits: string;
+  /** What the task waits for while it is in Needs human: the question, or the error of a task that cannot be read. */
+  question: string;
   mrUrl: string | null;
 }
 

@@ -453,6 +453,9 @@ test.describe('with a live backend', () => {
 
     await expect(page.getByTestId('task-page')).toBeVisible();
 
+    // the page says what the task waits for, as its row on the board does
+    await expect(page.getByTestId('task-question')).toContainText('Which database should the report use?');
+
     await page.getByTestId('task-back').click();
 
     await expect(page.getByTestId('board')).toBeVisible();

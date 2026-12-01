@@ -245,6 +245,10 @@
               <span class="px-1" data-testid="task-manual" x-text="taskHeader.manual"></span>
               <span class="px-1" data-testid="task-visits" x-show="taskHeader.visits !== ''" x-text="taskHeader.visits"></span>
               <a class="ml-auto inline-flex items-center gap-[5px] font-sans text-[13px] font-medium text-active hover:underline" data-testid="task-mr" :href="taskHeader.mrUrl" target="_blank" rel="noopener noreferrer" x-show="taskHeader.mrUrl !== null">Merge request<span class="icon text-[15px]" aria-hidden="true">open_in_new</span><span class="sr-only"> (opens in a new tab)</span></a>
+              <p class="mt-1 flex w-full items-start gap-2 rounded-lg border border-human-line bg-human-tint px-3 py-2 font-sans text-[14px] text-human-body [overflow-wrap:anywhere]" data-testid="task-question" x-show="taskHeader.question !== ''">
+                <span class="icon flex-none text-[18px] text-human" aria-hidden="true">person_raised_hand</span>
+                <span><span class="sr-only">Waiting for you: </span><span x-text="taskHeader.question"></span></span>
+              </p>
             </div>
           </template>
         </header>

@@ -168,6 +168,7 @@ class BoardView {
       tokens: summary && summary.tokens.total > NO_COUNT ? `${formatCount(summary.tokens.total)} tokens` : '',
       manual: pluralize(manualAcceptanceCriteria, 'manual AC'),
       visits: needsHumanCount > NO_COUNT ? `${needsHumanCount}× needed you · ${formatDuration(needsHumanMilliseconds)}` : '',
+      question: column === NEEDS_HUMAN ? (task.question ?? '') : '',
       mrUrl: summary?.mrUrl ?? null,
     };
   }

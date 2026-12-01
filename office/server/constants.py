@@ -123,6 +123,8 @@ PATH_SEPARATOR = "/"
 
 ROUND_PATH = re.compile(r"review/round-(\d+)/")
 
+REVISION_PATH = re.compile(r"revisions/(\d+)/")  # what a `revise` archived, per revision
+
 JOB_FILES_RANK = 0  # job files sort before the files of the review rounds
 
 ROUND_FILES_RANK = 1
@@ -138,6 +140,8 @@ OTHER_FILE_KIND = 2
 GROUP_JOB = "Job"
 
 ROUND_GROUP_TEMPLATE = "Round {number}"
+
+REVISION_GROUP_TEMPLATE = "Revision {number}"
 
 TONE_GOOD = "good"
 

@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from constants import (
     BYTE_ORDER_MARK, CHANGE_DIFF_FILE, CHANGE_FILE_KIND, FIRST_LINE_LIMIT, GROUP_JOB, ISO_UTC_FORMAT, JOB_FILE_ORDER,
     JOB_FILES_RANK, MARKDOWN_SUFFIX, NO_ROUND_NUMBER, OTHER_FILE_KIND, PATH_SEPARATOR, PREVIEW_BYTES,
-    REVIEW_FILE_KIND, REVIEW_FILE_PREFIX, ROUND_FILES_RANK, ROUND_GROUP_TEMPLATE, ROUND_PATH, TONES,
+    REVIEW_FILE_KIND, REVIEW_FILE_PREFIX, REVISION_GROUP_TEMPLATE, REVISION_PATH, ROUND_FILES_RANK,
+    ROUND_GROUP_TEMPLATE, ROUND_PATH, TONES,
 )
 
 VANISHED = (FileNotFoundError, NotADirectoryError)  # a file removed between listing and reading
@@ -56,7 +57,13 @@ def sort_key(path):
 def group_of(path):
     round_match = ROUND_PATH.match(path)
 
-    return ROUND_GROUP_TEMPLATE.format(number=int(round_match.group(1))) if round_match else GROUP_JOB
+    if round_match:
+        return ROUND_GROUP_TEMPLATE.format(number=int(round_match.group(1)))
+
+    revision_match = REVISION_PATH.match(path)
+
+    # shortcut: a revision's own review rounds are listed flat under it by file name, split them if revisions grow rounds
+    return REVISION_GROUP_TEMPLATE.format(number=int(revision_match.group(1))) if revision_match else GROUP_JOB
 
 
 def first_line(job_dir, path):

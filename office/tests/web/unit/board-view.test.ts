@@ -185,7 +185,7 @@ describe('board view', () => {
       ['agents', 'Agents working', '1', 'builder', 'active'],
       ['waiting', 'Waiting for you', '40m', '2 tasks', 'human'],
       ['tokens', 'Tokens', '48.2k', 'across 5 open tasks', ''],
-      ['manual', 'Manual acceptance criteria', '3', 'to check by hand before merge', ''],
+      ['manual', 'Manual acceptance criteria', '2', 'to check by hand before merge', ''],
     ]);
   });
 
@@ -197,10 +197,18 @@ describe('board view', () => {
     expect(boardView.totalTiles(snapshotOf(...tasks), [usage('open', 1500), usage('finished', 900_000)], null, now)[2]).toMatchObject({ value: '1.5k', detail: 'across 1 open task' });
   });
 
+  it('counts the manual acceptance criteria of the open tasks only: a Done task has nothing left to check before merge', () => {
+    const criteria = (count: number) => ({ manualAcceptanceCriteria: count, needsHumanCount: 0, needsHumanMilliseconds: 0 });
+
+    const tasks = [sampleTask({ project: 'p', slug: 'open', metrics: criteria(2) }), sampleTask({ project: 'p', slug: 'finished', column: 'Done', metrics: criteria(6) })];
+
+    expect(boardView.totalTiles(snapshotOf(...tasks), [], null, now)[3]).toMatchObject({ value: '2' });
+  });
+
   it('follows the project filter in every tile', () => {
     const [agents, waiting, tokens, manual] = boardView.totalTiles(sampleSnapshot(), sampleTasks(), 'other', now);
 
-    expect([agents.value, agents.detail, waiting.value, waiting.detail, tokens.value, tokens.detail, manual.value]).toEqual(['0', '—', '—', '1 task', '0', 'across 1 open task', '1']);
+    expect([agents.value, agents.detail, waiting.value, waiting.detail, tokens.value, tokens.detail, manual.value]).toEqual(['0', '—', '—', '1 task', '0', 'across 1 open task', '0']);
   });
 
   it('shows dashes and zero when nothing runs, waits or is open', () => {

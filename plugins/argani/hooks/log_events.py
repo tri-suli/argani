@@ -64,7 +64,7 @@ def transcript_usage(path):
                 usage = mapping(mapping(message).get("usage"))
                 if isinstance(mapping(message).get("id"), str) and usage:
                     latest[message["id"]] = usage
-    except OSError:
+    except (OSError, ValueError):
         return None
     totals = {key: sum(usage[key] for usage in latest.values() if isinstance(usage.get(key), int)
                        and not isinstance(usage[key], bool)) for key in USAGE_COUNTS}

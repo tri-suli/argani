@@ -23,6 +23,9 @@ async function listFile(page: Page, path: string) {
 
 const hasNoSidewaysScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
+// a request the page sent just before the test ended must not fail the test from inside its route handler
+test.afterEach(async ({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+
 test.describe('document reader', () => {
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });

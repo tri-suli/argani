@@ -26,6 +26,7 @@ from board_columns import COLUMNS, NEEDS_HUMAN
 
 CORRELATED_EVENTS = {"spawn", "finish"}
 IGNORED_EVENTS = {"start", "stop"}
+ASYNC_LAUNCHED = "async_launched"
 
 BOARD_FILE = "board.md"
 BOARD_JSON_FILE = "board.json"
@@ -98,11 +99,12 @@ def project_tasks(home, entry, now):
 
 def active_agents(home):
     """Spawn records of today's and yesterday's event files (local dates) without a finish record,
-    in file order (oldest file first). Only spawn and finish records need a string tool_use_id, other
-    known events (start, stop) are ignored; non-objects, unknown events and spawn/finish without
-    one count as malformed."""
+    in file order (oldest file first). A finish with status async_launched only links its tool_use_id
+    to its agent_id: that agent ends at the stop record with the same agent_id. Only spawn and finish
+    records need a string tool_use_id, other known events (start, stop) are otherwise ignored;
+    non-objects, unknown events and spawn/finish without one count as malformed."""
     now = datetime.now().astimezone()
-    spawns, finished = [], set()
+    spawns, finished, launched, stopped = [], set(), {}, set()
     for day in (now - timedelta(days=1), now):
         path = home / argani_home.EVENTS_DIR / f"{day:%Y-%m-%d}.jsonl"
         try:
@@ -121,15 +123,21 @@ def active_agents(home):
             # a tool_use_id that is not a string cannot be correlated (and may be unhashable)
             event = record.get("event") if isinstance(record, dict) else None
             if isinstance(event, str) and event in IGNORED_EVENTS:
+                if event == "stop" and isinstance(record.get("agent_id"), str):
+                    stopped.add(record["agent_id"])
                 continue
             if not isinstance(event, str) or event not in CORRELATED_EVENTS or not isinstance(record.get("tool_use_id"), str):
                 malformed += 1
             elif event == "spawn":
                 spawns.append(record)
+            elif record.get("status") == ASYNC_LAUNCHED:
+                if isinstance(record.get("agent_id"), str):
+                    launched[record["agent_id"]] = record["tool_use_id"]
             else:
                 finished.add(record["tool_use_id"])
         if malformed:
             print(f"argani: skipped {malformed} malformed lines in {path}", file=sys.stderr)
+    finished.update(tool_use_id for agent_id, tool_use_id in launched.items() if agent_id in stopped)
     return [spawn for spawn in spawns if spawn["tool_use_id"] not in finished]
 
 

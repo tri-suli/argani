@@ -424,6 +424,37 @@ def test_start_and_stop_records_are_ignored_without_a_warning(hub, capsys):
     assert capsys.readouterr().err == ""
 
 
+def launched_record(tool_use_id="toolu_1", agent_id="agent-1"):
+    return {**finish_record(tool_use_id), "status": "async_launched", "agent_id": agent_id}
+
+
+def stop_record(agent_id="agent-1"):
+    return {"ts": "2026-11-21T10:09:00Z", "event": "stop", "session_id": "s1", "agent_id": agent_id}
+
+
+def test_background_agent_stays_active_after_its_launch_finish(hub):
+    write_events(hub, 0, spawn_record(), launched_record())
+    assert board.board(hub)["agents"] == [spawn_record()]
+
+
+def test_background_agent_ends_at_its_stop(hub):
+    write_events(hub, 1, spawn_record(), launched_record())
+    write_events(hub, 0, stop_record())
+    assert board.board(hub)["agents"] == []
+
+
+def test_stop_of_another_agent_does_not_end_a_background_agent(hub, capsys):
+    write_events(hub, 0, spawn_record(), launched_record(), stop_record("agent-2"), stop_record(None))
+    assert board.board(hub)["agents"] == [spawn_record()]
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("agent_id", [None, ["agent-1"]])
+def test_launch_finish_without_a_string_agent_id_never_ends_the_agent(hub, agent_id):
+    write_events(hub, 0, spawn_record(), launched_record(agent_id=agent_id), stop_record())
+    assert board.board(hub)["agents"] == [spawn_record()]
+
+
 def test_missing_events_folder_means_no_agents(hub):
     assert not (hub / "events").exists()
     assert board.board(hub)["agents"] == []

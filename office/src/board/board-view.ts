@@ -116,7 +116,7 @@ class BoardView {
 
     const tokens = tasks.filter((summary) => openKeys.has(`${summary.project}/${summary.slug}`)).reduce((sum, summary) => sum + summary.tokens.total, NO_COUNT);
 
-    const manual = shown.reduce((sum, task) => sum + task.metrics.manualAcceptanceCriteria, NO_COUNT);
+    const manual = open.reduce((sum, task) => sum + task.metrics.manualAcceptanceCriteria, NO_COUNT);
 
     return [
       { id: TILE_AGENTS, label: 'Agents working', value: String(agents.length), detail: agentNames.join(DETAIL_SEPARATOR) || NO_VALUE, tone: 'active' },

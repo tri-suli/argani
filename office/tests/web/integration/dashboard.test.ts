@@ -132,7 +132,7 @@ describe('dashboard board', () => {
       'Agents working 1 builder',
       'Waiting for you 40m 2 tasks',
       'Tokens 48.2k across 5 open tasks',
-      'Manual acceptance criteria 3 to check by hand before merge',
+      'Manual acceptance criteria 2 to check by hand before merge',
     ]);
 
     expect(document.querySelector('[data-tile=waiting] [data-testid=tile-value]')?.getAttribute('data-tone')).toBe('human');

@@ -443,6 +443,19 @@ def test_background_agent_ends_at_its_stop(hub):
     assert board.board(hub)["agents"] == []
 
 
+def start_record(agent_id="agent-1"):
+    return {"ts": "2026-11-21T10:00:00Z", "event": "start", "session_id": "s1", "agent_id": agent_id}
+
+
+def test_resumed_background_agent_is_active_again_until_its_next_stop(hub):
+    write_events(hub, 0, spawn_record(), start_record(), launched_record(), stop_record())
+    assert board.board(hub)["agents"] == []
+    write_events(hub, 0, spawn_record(), start_record(), launched_record(), stop_record(), start_record())
+    assert board.board(hub)["agents"] == [spawn_record()]
+    write_events(hub, 0, spawn_record(), start_record(), launched_record(), stop_record(), start_record(), stop_record())
+    assert board.board(hub)["agents"] == []
+
+
 def test_stop_of_another_agent_does_not_end_a_background_agent(hub, capsys):
     write_events(hub, 0, spawn_record(), launched_record(), stop_record("agent-2"), stop_record(None))
     assert board.board(hub)["agents"] == [spawn_record()]

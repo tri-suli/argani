@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- A background agent now shows as working: `board.py` no longer takes the `async_launched` `finish` (logged milliseconds after the launch) for the end of the agent; it ends at the `stop` record with the same `agent_id`.
+- The `stop` event carries `usage` (token counts summed from the agent transcript, each message id once), and the office takes the time and tokens of a background agent from its `stop` (time from the launch `finish`), instead of the ~0 of its launch `finish`.
 - `register_project.py` refuses two path patterns that can match the same directory even when each has a wildcard the other lacks (`/w/a*` and `/w/*b`), which made resolving `/w/ab` fail later; `[` in a pattern is a literal here, as in resolution.
 - `register_project.py` gives a rewritten `project.json` the default file mode (umask-based, like a new one) instead of 0600, which the office container could not read; affected files heal on the next rewrite.
 - The board no longer warns about "malformed lines" for the `start` and `stop` records of the event log.

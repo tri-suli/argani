@@ -100,10 +100,10 @@ def test_stop_line_has_no_usage_when_the_transcript_cannot_give_one(hub, tmp_pat
     empty.write_text(json.dumps({"type": "user"}) + "\n")
     binary = tmp_path / "binary.jsonl"
     binary.write_bytes(b"\xff\xfe\n")
-    for path in (str(empty), str(binary), str(tmp_path), "/missing.jsonl", None, 7):
+    for path in (str(empty), str(binary), str(tmp_path), "/missing.jsonl", None, 7, "/t\x00.jsonl"):
         run_hook("log_events.py", {**STOP, "agent_transcript_path": path})
     lines = logged(hub)
-    assert len(lines) == 6 and all("usage" not in line for line in lines)
+    assert len(lines) == 7 and all("usage" not in line for line in lines)
 
 
 def test_finish_line(hub, register_project):

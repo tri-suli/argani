@@ -29,6 +29,15 @@ const KNOWN_COLUMNS = new Set([...PIPELINE.map((column) => column.name), NEEDS_H
 
 const STAGE_CANCELLED = 'cancelled';
 
+/** The stage of a task the plugin could not read (broken project.json, unreadable file). */
+const STAGE_ERROR = 'error';
+
+/** Splits a title around its code stretches (`like this`, as in the markdown heading the title comes from), keeping them. */
+const TITLE_CODE_SPLIT = /(`[^`]+`)/;
+
+/** One code stretch of a title, with what stands between the backticks captured. */
+const TITLE_CODE_STRETCH = /^`([^`]+)`$/;
+
 const OUTCOME_MERGED = 'merged';
 
 const OUTCOME_CANCELLED = 'cancelled';
@@ -52,6 +61,9 @@ export {
   PIPELINE,
   KNOWN_COLUMNS,
   STAGE_CANCELLED,
+  STAGE_ERROR,
+  TITLE_CODE_SPLIT,
+  TITLE_CODE_STRETCH,
   OUTCOME_MERGED,
   OUTCOME_CANCELLED,
   OUTCOME_ICONS,

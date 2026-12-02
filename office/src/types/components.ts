@@ -13,7 +13,7 @@ import type { HistoryStep, LegendEntry } from '@/types/history';
 import type { Navigation, TaskRoute } from '@/types/route';
 import type { FilterChip, FindingFilter, FindingView, ReviewerNotes, RoundOption, RoundView } from '@/types/round';
 import type { TaskDetail, TaskFile, TaskSummary } from '@/types/task';
-import type { ColumnView, DoneRow, NeedsHumanRow, ProjectOption, RenderedDocument, TaskHeaderView, TotalsTile } from '@/types/view';
+import type { ColumnView, DoneRow, NeedsHumanRow, ProjectOption, RenderedDocument, TaskHeaderView, TitlePart, TotalsTile } from '@/types/view';
 
 interface DashboardDependencies {
   poller: Poller;
@@ -106,7 +106,12 @@ interface Dashboard {
   readonly taskPageTask: BoardTask | null;
   /** The summary of the open task: the detail once it is loaded, the board's list until then. */
   readonly taskSummary: TaskSummary | null;
+  /** The title of the open task without its backticks, for the tab title. */
   readonly taskTitle: string;
+  readonly taskTitleParts: TitlePart[];
+  /** A task title as text and code stretches, and as text alone for labels. */
+  titleParts(title: string): TitlePart[];
+  plainTitle(title: string): string;
   /** The title of the browser tab: the task while one is open, the app otherwise. */
   readonly documentTitle: string;
   /** The open task is not on the board (any more), once a board has been received. */

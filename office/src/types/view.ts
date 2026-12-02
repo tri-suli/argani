@@ -53,6 +53,12 @@ interface TotalsTile {
 }
 
 /** One task waiting for an answer, longest wait first. */
+/** One stretch of a task title: plain text, or what stood between backticks. */
+interface TitlePart {
+  text: string;
+  isCode: boolean;
+}
+
 interface NeedsHumanRow {
   key: string;
   task: BoardTask;
@@ -63,6 +69,7 @@ interface NeedsHumanRow {
   agents: AgentView[];
   /** "2× you" once the task has waited for the human before; empty otherwise. */
   visits: string;
+  /** Empty for a task that cannot be read: an answer does not repair it. */
   command: string;
 }
 
@@ -129,4 +136,4 @@ interface RenderedDocument {
   readMinutes: number;
 }
 
-export type { TaskHeaderView, PipelineColumn, ChipView, RoundView, AgentView, CardView, TileTone, TotalsTile, NeedsHumanRow, DoneRow, ProjectOption, ColumnView, FileGroup, RenderedDocument };
+export type { TaskHeaderView, PipelineColumn, ChipView, RoundView, AgentView, CardView, TileTone, TotalsTile, NeedsHumanRow, TitlePart, DoneRow, ProjectOption, ColumnView, FileGroup, RenderedDocument };

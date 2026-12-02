@@ -1,10 +1,10 @@
 import { formatCount, formatDuration, formatElapsed, pluralize } from '@/board/format';
 import { AGENT_TYPE_SEPARATOR, ALL_PROJECTS, ALL_PROJECTS_LABEL, DETAIL_SEPARATOR, NO_COUNT, NO_VALUE, REASON_WORD_SEPARATOR, TILE_AGENTS, TILE_MANUAL, TILE_TOKENS, NOT_FOUND, TILE_WAITING, UNKNOWN_WAIT } from '@/constants/dashboard';
-import { ANSWER_COMMAND_PREFIX, ANSWER_PLACEHOLDER, COLUMN_REVIEW, DONE, KNOWN_COLUMNS, NEEDS_HUMAN, OUTCOME_CANCELLED, OUTCOME_ICONS, OUTCOME_MERGED, PIPELINE, STAGE_CANCELLED, WORKING_COLUMNS } from '@/constants/pipeline';
+import { ANSWER_COMMAND_PREFIX, ANSWER_PLACEHOLDER, COLUMN_REVIEW, DONE, KNOWN_COLUMNS, NEEDS_HUMAN, OUTCOME_CANCELLED, OUTCOME_ICONS, OUTCOME_MERGED, PIPELINE, STAGE_CANCELLED, STAGE_ERROR, TITLE_CODE_SPLIT, TITLE_CODE_STRETCH, WORKING_COLUMNS } from '@/constants/pipeline';
 import { CHIP_CLASS_INVALID, CHIP_CLASS_PENDING, CHIP_CLASS_WAITING, CHIP_ICONS, REVIEW_STATE_INVALID, REVIEW_STATE_PENDING, RISK_ICONS } from '@/constants/review';
 import type { BoardAgent, BoardSnapshot, BoardTask } from '@/types/board';
 import type { ReviewState, TaskSummary } from '@/types/task';
-import type { AgentView, CardView, ColumnView, DoneRow, NeedsHumanRow, ProjectOption, TaskHeaderView, TotalsTile } from '@/types/view';
+import type { AgentView, CardView, ColumnView, DoneRow, NeedsHumanRow, ProjectOption, TaskHeaderView, TitlePart, TotalsTile } from '@/types/view';
 
 class BoardView {
   columnOf(task: BoardTask): string {
@@ -43,6 +43,20 @@ class BoardView {
     }));
   }
 
+  /** A title as stretches of text and code; a backtick without its pair stays text. */
+  titleParts(title: string): TitlePart[] {
+    return title.split(TITLE_CODE_SPLIT).filter((stretch) => stretch !== '').map((stretch) => {
+      const code = TITLE_CODE_STRETCH.exec(stretch);
+
+      return code === null ? { text: stretch, isCode: false } : { text: code[1], isCode: true };
+    });
+  }
+
+  /** The title without its backticks, for where only text can go: the tab title and labels. */
+  plainTitle(title: string): string {
+    return this.titleParts(title).map((part) => part.text).join('');
+  }
+
   /** The tasks waiting for a human answer, the one waiting longest first; tasks whose wait cannot be measured go last. */
   needsHumanRows(snapshot: BoardSnapshot, project: string | null, nowMilliseconds: number): NeedsHumanRow[] {
     return this.tasksOf(snapshot, project)
@@ -57,7 +71,7 @@ class BoardView {
         question: task.question,
         agents: this.buildAgents(snapshot.agents, task, nowMilliseconds),
         visits: task.metrics.needsHumanCount > NO_COUNT ? `${task.metrics.needsHumanCount}× you` : '',
-        command: `${ANSWER_COMMAND_PREFIX} ${task.slug} ${ANSWER_PLACEHOLDER}`,
+        command: task.stage === STAGE_ERROR ? '' : `${ANSWER_COMMAND_PREFIX} ${task.slug} ${ANSWER_PLACEHOLDER}`,
       }));
   }
 

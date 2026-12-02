@@ -209,6 +209,36 @@ test.describe('with a live backend', () => {
     await expect(page.locator('[data-row="demo/broken"]').getByTestId('row-question')).toHaveText('tasks.json is unreadable');
   });
 
+  test('offers no answer command for a task that cannot be read, and shows the code of a title as code without its backticks', async ({ page }) => {
+    await changeBoard(page, (board) => {
+      const [project] = board.projects;
+
+      const asking = findTask(board, 'pick-database');
+
+      project.tasks.push({ ...asking, slug: 'broken', title: 'Install in `src/` now', stage: 'error', reason: 'error', question: 'project.json: cannot read', history: [] });
+    });
+
+    await page.reload();
+
+    const broken = page.locator('[data-row="demo/broken"]');
+
+    await expect(broken.getByTestId('row-question')).toHaveText('project.json: cannot read');
+
+    await expect(broken.getByTestId('row-answer')).toBeHidden();
+
+    await expect(page.locator('[data-row="demo/pick-database"]').getByTestId('row-answer')).toBeVisible();
+
+    await expect(broken.getByTestId('row-title')).toHaveText('Install in src/ now');
+
+    await expect(broken.getByTestId('row-title').locator('[data-code=true]')).toHaveText('src/');
+
+    await broken.getByTestId('row-title').click();
+
+    await expect(page.getByTestId('task-title')).toHaveText('Install in src/ now');
+
+    await expect(page).toHaveTitle('Install in src/ now · Argani Office');
+  });
+
   test('lists the finished task in the Done rail as merged, with its agent time', async ({ page }) => {
     await expect(page.getByTestId('done-count')).toHaveText('1');
 

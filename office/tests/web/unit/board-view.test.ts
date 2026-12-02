@@ -205,6 +205,31 @@ describe('board view', () => {
     expect(boardView.totalTiles(snapshotOf(...tasks), [], null, now)[3]).toMatchObject({ value: '2' });
   });
 
+  it('offers no answer command for a task that cannot be read: an answer does not repair it', () => {
+    const broken = sampleTask({ project: 'p', slug: 'broken', stage: 'error', column: 'Needs human', reason: 'error', question: 'project.json: cannot read' });
+
+    const asking = sampleTask({ project: 'p', slug: 'asking', stage: 'needs-human', column: 'Needs human', reason: 'intake-question', question: 'Which?' });
+
+    const rows = boardView.needsHumanRows(snapshotOf(broken, asking), null, now);
+
+    expect(Object.fromEntries(rows.map((row) => [row.task.slug, row.command]))).toEqual({ broken: '', asking: '/argani:factory answer asking <answer>' });
+  });
+
+  it('splits a title at its backticks into text and code, and leaves a lone backtick as text', () => {
+    expect(boardView.titleParts('Install Laravel in `src/` with `npm`')).toEqual([
+      { text: 'Install Laravel in ', isCode: false },
+      { text: 'src/', isCode: true },
+      { text: ' with ', isCode: false },
+      { text: 'npm', isCode: true },
+    ]);
+
+    expect(boardView.titleParts('Plain title')).toEqual([{ text: 'Plain title', isCode: false }]);
+
+    expect(boardView.titleParts('5` wide')).toEqual([{ text: '5` wide', isCode: false }]);
+
+    expect(boardView.plainTitle('Install Laravel in `src/`')).toBe('Install Laravel in src/');
+  });
+
   it('follows the project filter in every tile', () => {
     const [agents, waiting, tokens, manual] = boardView.totalTiles(sampleSnapshot(), sampleTasks(), 'other', now);
 

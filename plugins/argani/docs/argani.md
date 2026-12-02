@@ -117,12 +117,12 @@ Each project is `{name, tasks[]}`; each task has `project`, `slug`, `title`, `st
 (`manualAcceptanceCriteria`, `needsHumanCount`, `needsHumanMilliseconds`). An error task has stage `error`,
 column Needs human, reason `error`, the error message as `question`, and empty history and durations. `agents[]` holds the active argani agents: the `spawn` records of the [Event log](#event-log)
 (fields there, unchanged), so a UI joins them to tasks on `project` + `slug`. An agent is active when its
-`spawn` has no `finish` with the same `tool_use_id` in the event files of today and yesterday (local
+`spawn` has no (non-launch) `finish` with the same `tool_use_id` in the event files of today and yesterday (local
 dates), in file order; a `spawn` without a string `tool_use_id` is never active. The window is the only
 expiry: a `spawn` that never got a `finish` (the session died, the Agent call was denied, blocked by
 another hook or interrupted) stays listed until its file ages out, and an agent still running when its
-file ages out disappears early. A background agent reports `finish` with `status: async_launched`
-at launch, so it would be dropped early; argani's skills do not use them. `agents` ignores the project
+file ages out disappears early. A `finish` with `status: async_launched`
+only marks the launch of a background agent, which stays active until a `stop` with its `agent_id` is logged. `agents` ignores the project
 filter: it always lists every active agent of the home. An unreadable event file or malformed line is
 skipped with a warning on stderr.
 
@@ -252,11 +252,11 @@ called and `parent_agent_type` the one that called it (`null` in the main sessio
 |---|---|---|
 | `spawn` | `PreToolUse` of the Agent tool | `tool_use_id`, `model` (when given), `project`, `slug` (from the prompt's `Slug folder:` or `Intent:` path, else `null`), `parent_agent_type`, `cwd` |
 | `start` | `SubagentStart` | `agent_id` |
-| `stop` | `SubagentStop` | `agent_id`, `agent_transcript_path`, `last_assistant_message` (first 500 characters) |
+| `stop` | `SubagentStop` | `agent_id`, `agent_transcript_path`, `last_assistant_message` (first 500 characters), `usage` (the four token counts of `finish`, summed from the assistant messages of the transcript, each message id once; absent when the transcript is missing, unreadable or has no usage) |
 | `finish` | `PostToolUse` of the Agent tool | `tool_use_id`, `agent_id`, `status`, `parent_agent_type`, `duration_ms`, `project`, `slug`, `usage` (the four token counts: `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) and `totalTokens` when present |
 
 Correlation: `spawn` and `finish` share `tool_use_id`; `start`, `stop` and `finish` share `agent_id`.
-`status` of `finish` tells a launch from a completion: an agent started in the background reports `async_launched` when it is launched, so `stop` is the real end of a background agent (argani's skills do not launch agents in the background today). `ts` is UTC while the file name is the local date, so the events of one agent can straddle midnight.
+`status` of `finish` tells a launch from a completion: an agent started in the background (the factory launches its agents this way) reports `async_launched` a few milliseconds after the launch, with no `usage`, so `stop` is its real end. `board.py` therefore treats such a `finish` only as the link from `tool_use_id` to `agent_id`: the agent stays active until a `stop` with that `agent_id` appears; a `finish` with any other status ends it. The office takes the time of a background agent from its `finish` `ts` to its `stop` `ts` and its tokens from the `stop` `usage`. `ts` is UTC while the file name is the local date, so the events of one agent can straddle midnight.
 
 ## Verified behaviour
 

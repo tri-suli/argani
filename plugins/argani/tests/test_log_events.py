@@ -74,6 +74,38 @@ def test_stop_line_truncates_the_last_message(hub):
     assert line["last_assistant_message"] == "x" * 500
 
 
+def assistant_line(message_id, **usage):
+    return json.dumps({"type": "assistant", "message": {"id": message_id, "usage": usage}})
+
+
+def test_stop_line_sums_the_transcript_usage_once_per_message_id(hub, tmp_path):
+    transcript = tmp_path / "agent.jsonl"
+    transcript.write_text("\n".join([
+        json.dumps({"type": "user", "message": {"id": "u", "usage": {"input_tokens": 999}}}),
+        assistant_line("m1", input_tokens=1, output_tokens=1, service_tier="x"),
+        assistant_line("m1", input_tokens=1, output_tokens=5, cache_read_input_tokens=7),
+        assistant_line("m2", input_tokens=10, output_tokens=20, cache_creation_input_tokens=30),
+        "not json", "[1]", json.dumps({"type": "assistant", "message": "x"}),
+        json.dumps({"type": "assistant", "message": {"id": ["m3"], "usage": {"input_tokens": 5}}}),
+        json.dumps({"type": "assistant", "message": {"id": "m4", "usage": {"input_tokens": "5"}}}),
+    ]))
+    run_hook("log_events.py", {**STOP, "agent_transcript_path": str(transcript)})
+    (line,) = logged(hub)
+    assert line["usage"] == {"input_tokens": 11, "output_tokens": 25, "cache_creation_input_tokens": 30,
+                             "cache_read_input_tokens": 7}
+
+
+def test_stop_line_has_no_usage_when_the_transcript_cannot_give_one(hub, tmp_path):
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text(json.dumps({"type": "user"}) + "\n")
+    binary = tmp_path / "binary.jsonl"
+    binary.write_bytes(b"\xff\xfe\n")
+    for path in (str(empty), str(binary), str(tmp_path), "/missing.jsonl", None, 7):
+        run_hook("log_events.py", {**STOP, "agent_transcript_path": path})
+    lines = logged(hub)
+    assert len(lines) == 6 and all("usage" not in line for line in lines)
+
+
 def test_finish_line(hub, register_project):
     register_project("demo")
     run_hook("log_events.py", finish_payload(prompt_for(hub)))

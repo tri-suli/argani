@@ -47,9 +47,37 @@ def start(payload):
     return {"agent_id": payload.get("agent_id")}
 
 
+def transcript_usage(path):
+    """Token counts summed over the assistant messages of an agent transcript, each message id once (the
+    last line of an id wins); None when the transcript is unreadable or holds no usage."""
+    if not isinstance(path, str):  # an int would be opened as a file descriptor
+        return None
+    latest = {}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                try:
+                    record = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                message = mapping(record).get("message") if mapping(record).get("type") == "assistant" else None
+                usage = mapping(mapping(message).get("usage"))
+                if isinstance(mapping(message).get("id"), str) and usage:
+                    latest[message["id"]] = usage
+    except OSError:
+        return None
+    totals = {key: sum(usage[key] for usage in latest.values() if isinstance(usage.get(key), int)
+                       and not isinstance(usage[key], bool)) for key in USAGE_COUNTS}
+    return totals if latest else None
+
+
 def stop(payload):
-    return {"agent_id": payload.get("agent_id"), "agent_transcript_path": payload.get("agent_transcript_path"),
-            "last_assistant_message": text(payload.get("last_assistant_message"))[:LAST_MESSAGE_LIMIT]}
+    fields = {"agent_id": payload.get("agent_id"), "agent_transcript_path": payload.get("agent_transcript_path"),
+              "last_assistant_message": text(payload.get("last_assistant_message"))[:LAST_MESSAGE_LIMIT]}
+    usage = transcript_usage(fields["agent_transcript_path"])
+    if usage:
+        fields["usage"] = usage
+    return fields
 
 
 def finish(payload):

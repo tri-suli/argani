@@ -190,7 +190,8 @@ describe('round overview: the human request', () => {
 
     expect(view().summary).toBe('The reviewer passed · 1 important finding · includes a request from the human');
 
-    expect(view().status.label).toBe('CHANGES');
+    // the reviewer saw the change reworked for the request and passed it: that decides the round
+    expect(view().status.label).toBe('PASS');
   });
 
   it('renders the multi-line text of a finding as markdown with its nested list', () => {

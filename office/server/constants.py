@@ -165,6 +165,8 @@ EVENT_FILE_PATTERN = "*.jsonl"
 
 FINISH_EVENT = "finish"
 
+START_EVENT = "start"
+
 STOP_EVENT = "stop"
 
 # a background agent reports this status when it is launched; its real end is the stop event

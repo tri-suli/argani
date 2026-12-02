@@ -1,8 +1,9 @@
 """Agent time and token usage per task, summed from the `finish` and `stop` events of the argani home.
 
 A synchronous agent reports its time and tokens in its `finish`. A background agent's `finish`
-(status async_launched) only marks the launch: its time is the stop's ts minus the finish's ts and its tokens
-are the usage of the `stop` with the same agent_id, which may sit in a later file.
+(status async_launched) only marks the launch and names the task: the agent's time is the sum of its runs (a
+`start` record to the next `stop` of the same agent_id, in reading order, so a run may span two files; a resumed
+agent has several) and its tokens are the usage of its last `stop`.
 """
 
 import json
@@ -11,7 +12,7 @@ from datetime import datetime, timezone
 
 from constants import (
     ASYNC_LAUNCHED_STATUS, EVENT_FILE_PATTERN, FINISH_EVENT, ISO_UTC_FORMAT, MILLISECONDS_PER_SECOND, MIN_COUNT,
-    STOP_EVENT, TOKEN_FIELDS,
+    START_EVENT, STOP_EVENT, TOKEN_FIELDS,
 )
 
 
@@ -39,7 +40,7 @@ def timestamp_seconds(value):
 
 
 def event_records(path):
-    """Every `finish` and `stop` record (a dict) of one events file, read line by line; malformed lines are skipped."""
+    """Every `finish`, `start` and `stop` record (a dict) of one events file, read line by line; malformed lines are skipped."""
 
     with path.open(encoding="utf-8", errors="replace") as handle:
         for line in handle:
@@ -48,7 +49,7 @@ def event_records(path):
             except (ValueError, RecursionError):
                 continue
 
-            if isinstance(record, dict) and record.get("event") in (FINISH_EVENT, STOP_EVENT):
+            if isinstance(record, dict) and record.get("event") in (FINISH_EVENT, START_EVENT, STOP_EVENT):
                 yield record
 
 
@@ -61,14 +62,18 @@ def add_tokens(tokens, raw):
 
 def file_events(path):
     """One events file as {"totals": {(project, slug): usage} of its synchronous finishes (`total` is filled in
-    by the reader), "launches": [(agent_id, (project, slug), ts seconds)], "stops": {agent_id: (ts seconds, usage)}}."""
+    by the reader), "launches": [(agent_id, (project, slug))], "lifecycle": [(event, agent_id, ts seconds)] of its
+    start and stop records in file order, "stops": {agent_id: usage of its last stop}}."""
 
-    events = {"totals": {}, "launches": [], "stops": {}}
+    events = {"totals": {}, "launches": [], "lifecycle": [], "stops": {}}
 
     for record in event_records(path):
-        if record["event"] == STOP_EVENT:
+        if record["event"] in (START_EVENT, STOP_EVENT):
             if isinstance(record.get("agent_id"), str):
-                events["stops"][record["agent_id"]] = (timestamp_seconds(record.get("ts")), record.get("usage"))
+                events["lifecycle"].append((record["event"], record["agent_id"], timestamp_seconds(record.get("ts"))))
+
+                if record["event"] == STOP_EVENT:
+                    events["stops"][record["agent_id"]] = record.get("usage")
 
             continue
 
@@ -81,7 +86,7 @@ def file_events(path):
 
         if record.get("status") == ASYNC_LAUNCHED_STATUS:
             if isinstance(record.get("agent_id"), str):
-                events["launches"].append((record["agent_id"], (project, slug), timestamp_seconds(record.get("ts"))))
+                events["launches"].append((record["agent_id"], (project, slug)))
 
             continue
 
@@ -90,6 +95,26 @@ def file_events(path):
         add_tokens(usage["tokens"], record.get("usage"))
 
     return events
+
+
+def run_seconds(lifecycle):
+    """{agent_id: seconds} summed over its runs: each start opens one, the next stop of that agent closes it.
+    A start without a later stop (still running), a stop without a start and a run with a bad ts count nothing."""
+
+    opened, seconds = {}, {}
+
+    for event, agent_id, at in lifecycle:
+        if event == START_EVENT:
+            opened[agent_id] = at
+
+            continue
+
+        started = opened.pop(agent_id, None)
+
+        if started is not None and at is not None:
+            seconds[agent_id] = seconds.get(agent_id, 0) + max(at - started, 0)
+
+    return seconds
 
 
 def merge_usage(totals, task, usage):
@@ -114,7 +139,7 @@ class UsageReader:
 
         totals = {}
 
-        launches, stops = [], {}
+        launches, lifecycle, stops = [], [], {}
 
         for path in sorted(events_dir.glob(EVENT_FILE_PATTERN)):
             try:
@@ -131,19 +156,18 @@ class UsageReader:
 
             launches += fresh[key]["launches"]
 
+            lifecycle += fresh[key]["lifecycle"]
+
             stops.update(fresh[key]["stops"])
 
-        for agent_id, task, launched_at in launches:  # the stop may be in a later file than its launch
-            stopped_at, raw = stops.get(agent_id, (None, None))
+        seconds = run_seconds(lifecycle)  # a run may start in one file and stop in the next
 
-            if launched_at is None or stopped_at is None:
-                continue
-
+        for agent_id, task in launches:
             usage = empty_usage()
 
-            usage["agentMilliseconds"] = count((stopped_at - launched_at) * MILLISECONDS_PER_SECOND)
+            usage["agentMilliseconds"] = count(seconds.get(agent_id, 0) * MILLISECONDS_PER_SECOND)
 
-            add_tokens(usage["tokens"], raw)
+            add_tokens(usage["tokens"], stops.get(agent_id))
 
             merge_usage(totals, task, usage)
 

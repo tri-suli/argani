@@ -113,29 +113,55 @@ def test_a_file_that_vanishes_after_the_glob_is_skipped(tmp_path, monkeypatch):
 TOKENS = {"input_tokens": 10, "output_tokens": 20, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 40}
 
 
-def launched(agent_id="agent-1", ts="2026-11-28T02:44:28Z", **extra):
-    return finish(duration=35, usage={"input_tokens": 99}, status="async_launched", agent_id=agent_id, ts=ts, **extra)
+def launched(agent_id="agent-1", **extra):
+    return finish(duration=35, usage={"input_tokens": 99}, status="async_launched", agent_id=agent_id, **extra)
 
 
-def stopped(agent_id="agent-1", ts="2026-11-28T02:54:21Z", **extra):
+def started(ts, agent_id="agent-1"):
+    return {"event": "start", "agent_id": agent_id, "ts": ts}
+
+
+def stopped(ts, agent_id="agent-1", **extra):
     return {"event": "stop", "agent_id": agent_id, "ts": ts, **extra}
 
 
-def test_a_background_agent_counts_from_its_launch_to_its_stop_with_the_usage_of_the_stop(tmp_path):
-    write(tmp_path, "a.jsonl", launched(), stopped(usage=TOKENS))
+def milliseconds(totals, task=("demo", "ship-report")):
+    return totals[task]["agentMilliseconds"]
+
+
+def test_a_background_agent_counts_its_run_with_the_usage_of_its_stop(tmp_path):
+    write(tmp_path, "a.jsonl", started("2026-11-28T02:44:28Z"), launched(), stopped("2026-11-28T02:54:21Z", usage=TOKENS))
 
     assert usage_events.UsageReader().usage_by_task(tmp_path) == {("demo", "ship-report"): {
         "agentMilliseconds": 593000, "tokens": {"input": 10, "output": 20, "cacheCreation": 30, "cacheRead": 40, "total": 100}}}
 
 
-def test_the_stop_may_be_in_a_later_file_and_unchanged_files_stay_cached(tmp_path, monkeypatch):
-    write(tmp_path, "2026-11-28.jsonl", launched())
+def test_a_resumed_agent_counts_its_runs_and_not_the_gap_and_its_last_stop_gives_the_tokens(tmp_path):
+    write(tmp_path, "a.jsonl", started("2026-11-27T15:44:45Z"), launched(), stopped("2026-11-27T15:51:13Z", usage={"input_tokens": 1}),
+          started("2026-11-27T16:26:00Z"), stopped("2026-11-27T16:26:51Z", usage=TOKENS))
+
+    totals = usage_events.UsageReader().usage_by_task(tmp_path)
+
+    assert milliseconds(totals) == (388 + 51) * 1000
+
+    assert totals[("demo", "ship-report")]["tokens"]["total"] == 100
+
+
+def test_a_run_still_open_counts_nothing_and_a_stop_without_a_start_counts_nothing(tmp_path):
+    write(tmp_path, "a.jsonl", launched(), stopped("2026-11-28T02:54:21Z"), started("2026-11-28T03:00:00Z"),
+          launched(agent_id="agent-2"), started("2026-11-28T03:00:00Z", agent_id="agent-2"))
+
+    assert milliseconds(usage_events.UsageReader().usage_by_task(tmp_path)) == 0
+
+
+def test_a_run_split_over_two_files_is_counted_and_unchanged_files_stay_cached(tmp_path, monkeypatch):
+    write(tmp_path, "2026-11-28.jsonl", started("2026-11-28T23:59:00Z"), launched())
 
     reader = usage_events.UsageReader()
 
-    assert reader.usage_by_task(tmp_path) == {("demo", "ship-report"): usage_events.empty_usage()}
+    assert milliseconds(reader.usage_by_task(tmp_path)) == 0
 
-    write(tmp_path, "2026-11-29.jsonl", stopped(ts="2026-11-29T00:00:28Z", usage=TOKENS))
+    write(tmp_path, "2026-11-29.jsonl", stopped("2026-11-29T00:01:00Z", usage=TOKENS))
 
     opened = []
 
@@ -143,32 +169,39 @@ def test_the_stop_may_be_in_a_later_file_and_unchanged_files_stay_cached(tmp_pat
 
     monkeypatch.setattr(type(tmp_path), "open", lambda self, *a, **k: opened.append(self.name) or real_open(self, *a, **k))
 
-    assert reader.usage_by_task(tmp_path)[("demo", "ship-report")]["agentMilliseconds"] == 76560000
+    assert milliseconds(reader.usage_by_task(tmp_path)) == 120000
 
     assert opened == ["2026-11-29.jsonl"]
 
 
-def test_a_stop_without_usage_adds_time_and_no_tokens_and_a_synchronous_finish_is_unchanged(tmp_path):
-    write(tmp_path, "a.jsonl", launched(), stopped(), finish(duration=1000, status="completed"))
+def test_a_synchronous_finish_is_unchanged_and_agents_without_a_launch_finish_count_nothing(tmp_path):
+    write(tmp_path, "a.jsonl", started("2026-11-28T02:44:28Z"), stopped("2026-11-28T02:54:21Z"),
+          finish(duration=1000, status="completed", agent_id="agent-1"))
 
-    totals = usage_events.UsageReader().usage_by_task(tmp_path)[("demo", "ship-report")]
+    totals = usage_events.UsageReader().usage_by_task(tmp_path)
 
-    assert totals["agentMilliseconds"] == 593000 + 1000
+    assert milliseconds(totals) == 1000
 
-    assert totals["tokens"]["total"] == 10
-
-
-@pytest.mark.parametrize("launch_ts, stop_ts", [("2026-11-28T02:54:21Z", "2026-11-28T02:44:28Z"), ("junk", "2026-11-28T02:54:21Z"),
-                                                 ("2026-11-28T02:44:28Z", None), (None, None), (5, "2026-11-28T02:54:21Z")])
-def test_bad_timestamps_or_a_negative_difference_give_nothing(tmp_path, launch_ts, stop_ts):
-    write(tmp_path, "a.jsonl", launched(ts=launch_ts), stopped(ts=stop_ts, usage=TOKENS))
-
-    assert usage_events.UsageReader().usage_by_task(tmp_path)[("demo", "ship-report")]["agentMilliseconds"] == 0
+    assert totals[("demo", "ship-report")]["tokens"]["total"] == 10
 
 
-def test_launches_and_stops_with_bad_ids_or_without_a_partner_give_nothing(tmp_path):
+@pytest.mark.parametrize("start_ts, stop_ts", [("2026-11-28T02:54:21Z", "2026-11-28T02:44:28Z"), ("junk", "2026-11-28T02:54:21Z"),
+                                                ("2026-11-28T02:44:28Z", None), (None, None), (5, "2026-11-28T02:54:21Z")])
+def test_bad_timestamps_or_a_negative_difference_give_no_time(tmp_path, start_ts, stop_ts):
+    write(tmp_path, "a.jsonl", launched(), started(start_ts), stopped(stop_ts, usage=TOKENS))
+
+    totals = usage_events.UsageReader().usage_by_task(tmp_path)
+
+    assert milliseconds(totals) == 0
+
+    assert totals[("demo", "ship-report")]["tokens"]["total"] == 100
+
+
+def test_records_with_bad_ids_or_without_a_partner_give_nothing(tmp_path):
     write(tmp_path, "a.jsonl", launched(agent_id=None), launched(agent_id=["x"]), launched(agent_id="lonely"),
-          stopped(agent_id=None, usage=TOKENS), stopped(agent_id="other", usage=TOKENS), stopped(agent_id=3),
+          started("2026-11-28T02:44:28Z", agent_id=None), stopped("2026-11-28T02:54:21Z", agent_id=None, usage=TOKENS),
+          stopped("2026-11-28T02:54:21Z", agent_id="other", usage=TOKENS), stopped("2026-11-28T02:54:21Z", agent_id=3),
           launched(project=None))
 
     assert usage_events.UsageReader().usage_by_task(tmp_path) == {("demo", "ship-report"): usage_events.empty_usage()}
+

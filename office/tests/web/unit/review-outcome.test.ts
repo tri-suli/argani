@@ -18,10 +18,13 @@ describe('round outcome', () => {
     [{ code: 'pending', security: 'pending', human: 'CHANGES' }, false, 'CHANGES'],
     [{ code: 'PASS', security: 'pending', human: 'CHANGES' }, true, null],
     [{ code: 'PASS', security: 'invalid', human: 'CHANGES' }, true, 'CHANGES'],
-    [{ code: 'PASS', security: 'PASS', human: 'CHANGES' }, true, 'CHANGES'],
+    [{ code: 'PASS', security: 'PASS', human: 'CHANGES' }, true, 'PASS'],
+    [{ code: 'PASS', security: 'PASS', human: 'CHANGES' }, false, 'PASS'],
+    [{ human: 'CHANGES' }, false, 'CHANGES'],
+    [{ human: 'PASS' }, false, 'PASS'],
     [{ code: 'CHANGES', security: 'pending', human: 'CHANGES' }, true, 'CHANGES'],
     [{ code: 'pending', security: 'pending' }, true, null],
-  ] as const)('reads %j at work=%s as %s: the request of the human alone does not decide a round whose reviewers have not all reported', (reviews, isWorking, outcome) => {
+  ] as const)('reads %j at work=%s as %s: the request of the human opens the round, and the reviewers that saw the rework decide it', (reviews, isWorking, outcome) => {
     expect(roundOutcome({ n: 1, reviews }, isWorking)).toBe(outcome);
   });
 

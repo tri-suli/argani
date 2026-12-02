@@ -267,9 +267,9 @@ def test_events_are_not_parsed_again_while_unchanged(source, monkeypatch):
 
     calls = []
 
-    original = usage_events.finish_records
+    original = usage_events.event_records
 
-    monkeypatch.setattr(usage_events, "finish_records", lambda path: calls.append(path) or original(path))
+    monkeypatch.setattr(usage_events, "event_records", lambda path: calls.append(path) or original(path))
 
     source.list_tasks()
 

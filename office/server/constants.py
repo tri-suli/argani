@@ -165,6 +165,13 @@ EVENT_FILE_PATTERN = "*.jsonl"
 
 FINISH_EVENT = "finish"
 
+STOP_EVENT = "stop"
+
+# a background agent reports this status when it is launched; its real end is the stop event
+ASYNC_LAUNCHED_STATUS = "async_launched"
+
+MILLISECONDS_PER_SECOND = 1000
+
 MIN_COUNT = 0
 
 TOKEN_FIELDS = (("input", "input_tokens"), ("output", "output_tokens"),

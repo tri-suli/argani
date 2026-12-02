@@ -235,7 +235,19 @@ function createDashboard({ poller, taskClient, boardView, historySteps, fileTree
     },
 
     get taskTitle() {
-      return this.taskPageTask?.title ?? this.taskPage.slug;
+      return boardView.plainTitle(this.taskPageTask?.title ?? this.taskPage.slug);
+    },
+
+    get taskTitleParts() {
+      return boardView.titleParts(this.taskPageTask?.title ?? this.taskPage.slug);
+    },
+
+    titleParts(title) {
+      return boardView.titleParts(title);
+    },
+
+    plainTitle(title) {
+      return boardView.plainTitle(title);
     },
 
     get taskMissing() {

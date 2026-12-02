@@ -120,7 +120,7 @@
                     · <span data-testid="row-reason" x-text="row.reason"></span><span data-testid="row-waiting" x-show="row.waiting !== ''"> · waiting <span x-text="row.waiting"></span></span><span class="font-semibold" data-testid="row-visits" x-show="row.visits !== ''"> · <span x-text="row.visits"></span></span>
                   </p>
                   <h3 class="mt-1.5 mb-1 text-[16px] leading-[1.35] font-semibold">
-                    <button type="button" class="cursor-pointer text-left font-semibold text-ink hover:underline" data-testid="row-title" :data-task="row.key" @click="openTask(row.task)" x-text="row.task.title"></button>
+                    <button type="button" class="cursor-pointer text-left font-semibold text-ink hover:underline" data-testid="row-title" :data-task="row.key" @click="openTask(row.task)"><template x-for="(part, index) in titleParts(row.task.title)" :key="index"><span class="data-[code=true]:rounded-[5px] data-[code=true]:bg-tag data-[code=true]:px-[5px] data-[code=true]:font-mono data-[code=true]:text-[0.88em]" :data-code="part.isCode" x-text="part.text"></span></template></button>
                   </h3>
                   <p class="max-w-[760px] text-[14px] text-human-body" data-testid="row-question" x-show="row.question !== null" x-text="row.question"></p>
                   <template x-for="agent in row.agents" :key="agent.id">
@@ -129,7 +129,7 @@
                     </p>
                   </template>
                 </div>
-                <div class="flex min-w-0 flex-[1_1_380px] items-stretch overflow-hidden rounded-[10px] border border-human-line bg-card">
+                <div class="flex min-w-0 flex-[1_1_380px] items-stretch overflow-hidden rounded-[10px] border border-human-line bg-card" data-testid="row-answer" x-show="row.command !== ''">
                   <code class="min-w-0 flex-1 px-3.5 py-3 font-mono text-[12px] [overflow-wrap:anywhere]" data-testid="row-command" x-text="row.command"></code>
                   <button type="button" class="min-h-11 min-w-16 cursor-pointer border-l border-human-line bg-human px-3 text-[13px] font-semibold whitespace-nowrap text-on-human" data-testid="row-copy" :aria-label="'Copy answer command for ' + row.task.title" @click="copier.copy(row.key, row.command)" x-text="copier.label(row.key)"></button>
                   <span class="sr-only" role="status" x-text="copier.key === row.key ? copier.label(row.key) : ''"></span>
@@ -159,7 +159,7 @@
                     :data-task="card.key"
                     tabindex="0"
                     role="button"
-                    :aria-label="card.task.title + ', ' + card.task.project + ' ' + card.task.slug"
+                    :aria-label="plainTitle(card.task.title) + ', ' + card.task.project + ' ' + card.task.slug"
                     @click="openTask(card.task)"
                     @keydown.enter.self.prevent="openTask(card.task)"
                     @keydown.space.self.prevent="openTask(card.task)"
@@ -171,7 +171,7 @@
                       </span>
                     </div>
                     <div class="-mt-1.5">
-                      <h3 class="feature text-[14px] leading-[1.4] font-semibold" x-text="card.task.title"></h3>
+                      <h3 class="feature text-[14px] leading-[1.4] font-semibold"><template x-for="(part, index) in titleParts(card.task.title)" :key="index"><span class="data-[code=true]:rounded-[5px] data-[code=true]:bg-tag data-[code=true]:px-[5px] data-[code=true]:font-mono data-[code=true]:text-[0.88em]" :data-code="part.isCode" x-text="part.text"></span></template></h3>
                       <p class="num mt-0.5 font-mono text-[11px] text-faint" data-testid="card-slug" x-text="card.task.slug"></p>
                     </div>
                     <div class="grid gap-1" x-show="card.rounds.length > 0">
@@ -213,7 +213,7 @@
             <template x-for="row in doneRows" :key="row.key">
               <li class="done-row border-t border-tag py-3" data-testid="done-row">
                 <p class="text-[13px] leading-[1.4]">
-                  <button type="button" class="cursor-pointer text-left font-medium hover:underline data-[cancelled=true]:text-muted data-[cancelled=true]:line-through" data-testid="done-title" :data-cancelled="row.cancelled" :data-task="row.key" @click="openTask(row.task)" x-text="row.task.title"></button>
+                  <button type="button" class="cursor-pointer text-left font-medium hover:underline data-[cancelled=true]:text-muted data-[cancelled=true]:line-through" data-testid="done-title" :data-cancelled="row.cancelled" :data-task="row.key" @click="openTask(row.task)"><template x-for="(part, index) in titleParts(row.task.title)" :key="index"><span class="data-[code=true]:rounded-[5px] data-[code=true]:bg-tag data-[code=true]:px-[5px] data-[code=true]:font-mono data-[code=true]:text-[0.88em]" :data-code="part.isCode" x-text="part.text"></span></template></button>
                 </p>
                 <p class="mt-1 font-mono text-[11px] text-faint">
                   <span class="font-semibold text-merged data-[cancelled=true]:text-muted" data-testid="done-outcome" :data-cancelled="row.cancelled"><span class="icon text-[14px] align-[-3px]" aria-hidden="true" x-text="row.icon"></span> <span x-text="row.outcome"></span></span>
@@ -234,7 +234,7 @@
             <button type="button" class="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg border border-line-strong bg-card px-2.5 font-sans text-[13px] font-medium text-ink hover:bg-hover narrow:min-h-11" data-testid="task-back" @click="leaveTask()"><span class="icon text-[16px]" aria-hidden="true">arrow_back</span>Board</button>
             <span>Argani Office</span><span aria-hidden="true">/</span><span data-testid="task-project" x-text="taskPage.project"></span><span aria-hidden="true">/</span><span class="[overflow-wrap:anywhere]" data-testid="task-slug" x-text="taskPage.slug"></span>
           </p>
-          <h1 class="max-w-[900px] outline-none text-[24px] leading-[1.25] font-bold tracking-[-0.015em] [overflow-wrap:anywhere] narrow:text-[20px]" tabindex="-1" x-ref="taskTitle" data-testid="task-title" x-text="taskTitle"></h1>
+          <h1 class="max-w-[900px] outline-none text-[24px] leading-[1.25] font-bold tracking-[-0.015em] [overflow-wrap:anywhere] narrow:text-[20px]" tabindex="-1" x-ref="taskTitle" data-testid="task-title"><template x-for="(part, index) in taskTitleParts" :key="index"><span class="data-[code=true]:rounded-[5px] data-[code=true]:bg-tag data-[code=true]:px-[5px] data-[code=true]:font-mono data-[code=true]:text-[0.88em]" :data-code="part.isCode" x-text="part.text"></span></template></h1>
           <template x-if="taskHeader !== null &amp;&amp; !taskMissing">
             <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5 font-mono text-[12px] text-muted" data-testid="task-header">
               <span class="inline-flex items-center gap-[5px] rounded-full bg-ink px-2.5 py-1 font-medium text-bg"><span class="icon text-[15px]" aria-hidden="true">view_column</span><span data-testid="task-column" x-text="taskHeader.column"></span><span data-testid="task-round" x-show="taskHeader.round !== ''" x-text="'· ' + taskHeader.round"></span></span>

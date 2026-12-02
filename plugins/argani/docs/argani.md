@@ -122,7 +122,7 @@ dates), in file order; a `spawn` without a string `tool_use_id` is never active.
 expiry: a `spawn` that never got a `finish` (the session died, the Agent call was denied, blocked by
 another hook or interrupted) stays listed until its file ages out, and an agent still running when its
 file ages out disappears early. A `finish` with `status: async_launched`
-only marks the launch of a background agent, which stays active until a `stop` with its `agent_id` is logged. `agents` ignores the project
+only marks the launch of a background agent: it is active until the last `start`/`stop` record of its `agent_id` (in reading order) is a `stop`, so an agent that is resumed is active again until its next `stop`. `agents` ignores the project
 filter: it always lists every active agent of the home. An unreadable event file or malformed line is
 skipped with a warning on stderr.
 
@@ -256,7 +256,7 @@ called and `parent_agent_type` the one that called it (`null` in the main sessio
 | `finish` | `PostToolUse` of the Agent tool | `tool_use_id`, `agent_id`, `status`, `parent_agent_type`, `duration_ms`, `project`, `slug`, `usage` (the four token counts: `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) and `totalTokens` when present |
 
 Correlation: `spawn` and `finish` share `tool_use_id`; `start`, `stop` and `finish` share `agent_id`.
-`status` of `finish` tells a launch from a completion: an agent started in the background (the factory launches its agents this way) reports `async_launched` a few milliseconds after the launch, with no `usage`, so `stop` is its real end. `board.py` therefore treats such a `finish` only as the link from `tool_use_id` to `agent_id`: the agent stays active until a `stop` with that `agent_id` appears; a `finish` with any other status ends it. The office takes the time of a background agent from its `finish` `ts` to its `stop` `ts` and its tokens from the `stop` `usage`. `ts` is UTC while the file name is the local date, so the events of one agent can straddle midnight.
+`status` of `finish` tells a launch from a completion: an agent started in the background (the factory launches its agents this way) reports `async_launched` a few milliseconds after the launch, with no `usage`, so `stop` is its real end, and a stopped agent can be resumed (a later `start` and `stop` of the same `agent_id`, with no new `spawn` or `finish`). `board.py` therefore treats such a `finish` only as the link from `tool_use_id` to `agent_id`: the agent is finished when the last `start`/`stop` record of that `agent_id` is a `stop`; a `finish` with any other status ends it. The office takes the time of a background agent as the sum of its runs (each `start` `ts` to the next `stop` `ts` of that `agent_id`; a run still open counts nothing) and its tokens from the `usage` of its last `stop` (the transcript is cumulative across a resume). `ts` is UTC while the file name is the local date, so the events of one agent can straddle midnight.
 
 ## Verified behaviour
 

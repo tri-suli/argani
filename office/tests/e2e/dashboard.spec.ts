@@ -35,6 +35,9 @@ async function changeBoard(page: Page, change: (board: { projects: { tasks: Reco
 
 const findTask = (board: { projects: { tasks: Record<string, unknown>[] }[] }, slug: string) => board.projects.flatMap((project) => project.tasks).find((task) => task.slug === slug)!;
 
+// a request the page sent just before the test ended must not fail the test from inside its route handler
+test.afterEach(async ({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+
 test.describe('with a live backend', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto(liveUrl);

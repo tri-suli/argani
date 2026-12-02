@@ -11,6 +11,9 @@ const overviewRow = (page: Page, round: number) => page.locator(`[data-testid=ro
 
 const roundToggle = (page: Page, round: number) => page.locator(`[data-testid=round-toggle][data-round="${round}"]`);
 
+// a request the page sent just before the test ended must not fail the test from inside its route handler
+test.afterEach(async ({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+
 test.describe('review round overview', () => {
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });

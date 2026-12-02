@@ -108,3 +108,67 @@ def test_a_file_that_vanishes_after_the_glob_is_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr(type(tmp_path), "glob", lambda self, pattern: [*real_glob(self, pattern), self / "gone.jsonl"])
 
     assert set(usage_events.UsageReader().usage_by_task(tmp_path)) == {("demo", "ship-report")}
+
+
+TOKENS = {"input_tokens": 10, "output_tokens": 20, "cache_creation_input_tokens": 30, "cache_read_input_tokens": 40}
+
+
+def launched(agent_id="agent-1", ts="2026-11-28T02:44:28Z", **extra):
+    return finish(duration=35, usage={"input_tokens": 99}, status="async_launched", agent_id=agent_id, ts=ts, **extra)
+
+
+def stopped(agent_id="agent-1", ts="2026-11-28T02:54:21Z", **extra):
+    return {"event": "stop", "agent_id": agent_id, "ts": ts, **extra}
+
+
+def test_a_background_agent_counts_from_its_launch_to_its_stop_with_the_usage_of_the_stop(tmp_path):
+    write(tmp_path, "a.jsonl", launched(), stopped(usage=TOKENS))
+
+    assert usage_events.UsageReader().usage_by_task(tmp_path) == {("demo", "ship-report"): {
+        "agentMilliseconds": 593000, "tokens": {"input": 10, "output": 20, "cacheCreation": 30, "cacheRead": 40, "total": 100}}}
+
+
+def test_the_stop_may_be_in_a_later_file_and_unchanged_files_stay_cached(tmp_path, monkeypatch):
+    write(tmp_path, "2026-11-28.jsonl", launched())
+
+    reader = usage_events.UsageReader()
+
+    assert reader.usage_by_task(tmp_path) == {("demo", "ship-report"): usage_events.empty_usage()}
+
+    write(tmp_path, "2026-11-29.jsonl", stopped(ts="2026-11-29T00:00:28Z", usage=TOKENS))
+
+    opened = []
+
+    real_open = type(tmp_path).open
+
+    monkeypatch.setattr(type(tmp_path), "open", lambda self, *a, **k: opened.append(self.name) or real_open(self, *a, **k))
+
+    assert reader.usage_by_task(tmp_path)[("demo", "ship-report")]["agentMilliseconds"] == 76560000
+
+    assert opened == ["2026-11-29.jsonl"]
+
+
+def test_a_stop_without_usage_adds_time_and_no_tokens_and_a_synchronous_finish_is_unchanged(tmp_path):
+    write(tmp_path, "a.jsonl", launched(), stopped(), finish(duration=1000, status="completed"))
+
+    totals = usage_events.UsageReader().usage_by_task(tmp_path)[("demo", "ship-report")]
+
+    assert totals["agentMilliseconds"] == 593000 + 1000
+
+    assert totals["tokens"]["total"] == 10
+
+
+@pytest.mark.parametrize("launch_ts, stop_ts", [("2026-11-28T02:54:21Z", "2026-11-28T02:44:28Z"), ("junk", "2026-11-28T02:54:21Z"),
+                                                 ("2026-11-28T02:44:28Z", None), (None, None), (5, "2026-11-28T02:54:21Z")])
+def test_bad_timestamps_or_a_negative_difference_give_nothing(tmp_path, launch_ts, stop_ts):
+    write(tmp_path, "a.jsonl", launched(ts=launch_ts), stopped(ts=stop_ts, usage=TOKENS))
+
+    assert usage_events.UsageReader().usage_by_task(tmp_path)[("demo", "ship-report")]["agentMilliseconds"] == 0
+
+
+def test_launches_and_stops_with_bad_ids_or_without_a_partner_give_nothing(tmp_path):
+    write(tmp_path, "a.jsonl", launched(agent_id=None), launched(agent_id=["x"]), launched(agent_id="lonely"),
+          stopped(agent_id=None, usage=TOKENS), stopped(agent_id="other", usage=TOKENS), stopped(agent_id=3),
+          launched(project=None))
+
+    assert usage_events.UsageReader().usage_by_task(tmp_path) == {("demo", "ship-report"): usage_events.empty_usage()}

@@ -41,7 +41,10 @@ fn sleeps(code: &str) -> bool {
 
 /// Whether a web test waits for real time.
 fn web_test_sleeps(code: &str) -> bool {
-    code.contains(concat!("waitFor", "Timeout")) || code.contains(concat!("set", "Timeout"))
+    let timer = concat!("set", "Timeout");
+    // `test.set..` is the time limit of a Playwright test.
+    let code = code.replace(&format!("test.{timer}("), "");
+    code.contains(concat!("waitFor", "Timeout")) || code.contains(timer)
 }
 
 /// The part of a Rust file that is test code.
@@ -117,4 +120,5 @@ fn every_way_to_wait_is_found_in_test_code() {
     ] {
         assert!(web_test_sleeps(code), "{code}");
     }
+    assert!(!web_test_sleeps(concat!("test.set", "Timeout(60_000);")));
 }

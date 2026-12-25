@@ -538,6 +538,7 @@ fn a_refused_subcommand_of_an_agent_is_recorded_and_a_fault_fails() {
         "echo broken".to_owned(),
         answer("rejected", 0),
         answer("ok", 1),
+        answer("rejected", 3),
     ] {
         let found = play_with("on-check-WEB-1", &output, check());
         assert!(found.is_err(), "{output}: {found:?}");

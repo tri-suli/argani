@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::process::{TestHome, run};
+use super::recorder::{Allowed, Call, violations};
 
 /// The session id that Claude Code would put into the hook input.
 const SESSION: &str = "00000000-0000-4000-8000-000000000001";
@@ -89,6 +90,31 @@ pub enum End {
 pub struct Outcome {
     /// Paths and commands that a hook denied.
     pub denied: Vec<String>,
+    /// Subcommands of agents that the binary refused with exit code 1.
+    pub rejected: Vec<String>,
+    /// Every process of the binary, hooks included: its id and the first two arguments.
+    pub processes: Vec<(u32, String)>,
+}
+
+impl Outcome {
+    /// Judges the calls of every process of the run. `factory_start` of `allowed` counts only for
+    /// the processes of `factory start`.
+    pub fn violations(&self, calls: &[Call], allowed: &Allowed) -> Vec<String> {
+        self.processes
+            .iter()
+            .flat_map(|(process, subcommand)| {
+                let allowed = Allowed {
+                    project_commands: allowed.project_commands.clone(),
+                    factory_start: allowed
+                        .factory_start
+                        .clone()
+                        .filter(|_| subcommand == "factory start"),
+                    browser: allowed.browser,
+                };
+                violations(calls, *process, &allowed)
+            })
+            .collect()
+    }
 }
 
 pub struct FakeAgent<'a> {
@@ -111,12 +137,14 @@ impl FakeAgent<'_> {
     pub fn play(&self, script: &Script, request: &str) -> Result<Outcome, String> {
         let mut outcome = Outcome::default();
         self.hook(
+            &mut outcome,
             "session-start",
             "SessionStart",
             json!({"source": "startup"}),
         )?;
         let project = self.project.display().to_string();
         let start = self.data(
+            &mut outcome,
             &[
                 "factory",
                 "start",
@@ -134,7 +162,7 @@ impl FakeAgent<'_> {
         let mut played = vec![false; script.steps.len()];
         loop {
             let step = [&["factory", "step", task][..], &of_task].concat();
-            let next = self.data(&step, None)?;
+            let next = self.data(&mut outcome, &step, None)?;
             let stage = text(&next, "stage")?;
             match text(&next, "kind")? {
                 "stop" if stage == script.until => {
@@ -170,23 +198,30 @@ impl FakeAgent<'_> {
                 let number = agent["run"].as_u64().ok_or("'run' is not a number")?;
                 let failed = step.end == End::InvocationFailed;
                 if !failed {
-                    let run = self.start_agent(name, number, text(agent, "input")?)?;
+                    let input = text(agent, "input")?;
+                    let run = self.start_agent(&mut outcome, name, number, input)?;
                     for action in &step.actions {
                         self.act(&run, action, &mut outcome)?;
                     }
                     if step.end == End::Stop {
                         return all_played(script, &played).map(|()| outcome);
                     }
-                    self.stop_agent(run)?;
+                    self.stop_agent(&mut outcome, run)?;
                 }
                 let report = [&["factory", "report-run", task][..], &of_task].concat();
                 let input = json!({"run": number, "invocationFailed": failed}).to_string();
-                self.data(&report, Some((INPUT_MARKER, &input)))?;
+                self.data(&mut outcome, &report, Some((INPUT_MARKER, &input)))?;
             }
         }
     }
 
-    fn start_agent(&self, name: &str, number: u64, input: &str) -> Result<AgentRun, String> {
+    fn start_agent(
+        &self,
+        outcome: &mut Outcome,
+        name: &str,
+        number: u64,
+        input: &str,
+    ) -> Result<AgentRun, String> {
         let line = |key: &str| {
             input
                 .lines()
@@ -200,7 +235,7 @@ impl FakeAgent<'_> {
         let transcript = self.home.home().join(format!("{instance}.jsonl"));
         write_transcript(&transcript, input)?;
         let identity = json!({"agent_id": instance, "agent_type": name});
-        self.hook("agent-start", "SubagentStart", identity.clone())?;
+        self.hook(outcome, "agent-start", "SubagentStart", identity.clone())?;
         Ok(AgentRun {
             identity,
             transcript,
@@ -209,11 +244,11 @@ impl FakeAgent<'_> {
         })
     }
 
-    fn stop_agent(&self, run: AgentRun) -> Result<(), String> {
+    fn stop_agent(&self, outcome: &mut Outcome, run: AgentRun) -> Result<(), String> {
         let mut fields = run.identity;
         fields["agent_transcript_path"] = json!(run.transcript);
         fields["last_assistant_message"] = json!(LAST_ASSISTANT_MESSAGE);
-        self.hook("agent-stop", "SubagentStop", fields)?;
+        self.hook(outcome, "agent-stop", "SubagentStop", fields)?;
         Ok(())
     }
 
@@ -227,10 +262,18 @@ impl FakeAgent<'_> {
                 let path = resolve(folder, path);
                 let input = json!({"file_path": path});
                 let subject = path.display().to_string();
-                let allowed =
-                    self.tool(Some(&agent.identity), "before-read", "Read", input, || {
-                        fs::read(&path).map_err(|error| format!("{subject}: {error}"))
-                    })?;
+                let allowed = self.tool(
+                    outcome,
+                    Some(&agent.identity),
+                    "before-read",
+                    "Read",
+                    input,
+                    || {
+                        fs::read(&path)
+                            .map(|_| ((), true))
+                            .map_err(|error| format!("{subject}: {error}"))
+                    },
+                )?;
                 if allowed.is_none() {
                     outcome.denied.push(subject);
                 }
@@ -244,6 +287,7 @@ impl FakeAgent<'_> {
                 let input = json!({"file_path": path, "content": content});
                 let subject = path.display().to_string();
                 let allowed = self.tool(
+                    outcome,
                     Some(&agent.identity),
                     "before-write",
                     "Write",
@@ -252,6 +296,7 @@ impl FakeAgent<'_> {
                         let folder = path.parent().ok_or("a file without a folder")?;
                         fs::create_dir_all(folder)
                             .and_then(|()| fs::write(&path, content))
+                            .map(|()| ((), true))
                             .map_err(|error| format!("{subject}: {error}"))
                     },
                 )?;
@@ -262,40 +307,52 @@ impl FakeAgent<'_> {
             Action::Argani { arguments, input } => {
                 let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
                 let input = (!input.is_empty()).then_some((INPUT_MARKER, input.as_str()));
-                match self.shell(Some(&agent.identity), &arguments, input)? {
-                    None => outcome.denied.push(arguments.join(" ")),
-                    // A refusal is an outcome that the next step shows; anything else is a fault.
-                    Some(output) if matches!(output.status.code(), Some(0 | 1)) => {}
-                    Some(output) => return Err(format!("{arguments:?} failed: {output:?}")),
+                let command = arguments.join(" ");
+                match self.shell(outcome, Some(&agent.identity), &arguments, input)? {
+                    None => outcome.denied.push(command),
+                    Some(output) => {
+                        // A refusal is an outcome of the run; anything else is a fault.
+                        let (result, _) = envelope(&output)
+                            .ok_or_else(|| format!("{command} answered wrongly: {output:?}"))?;
+                        if result == "rejected" {
+                            outcome.rejected.push(command);
+                        }
+                    }
                 }
             }
         }
         Ok(())
     }
 
-    /// One use of a tool between its hooks; `None` when the hook before it denied it.
+    /// One use of a tool between its hooks; `None` when the hook before it denied it. `body`
+    /// also tells whether the tool succeeded: after a failure Claude Code 2.1.358 sends
+    /// `PostToolUseFailure` instead of `PostToolUse`, which Argani does not use.
     fn tool<T>(
         &self,
+        outcome: &mut Outcome,
         agent: Option<&Value>,
         event: &str,
         tool: &str,
         input: Value,
-        body: impl FnOnce() -> Result<T, String>,
+        body: impl FnOnce() -> Result<(T, bool), String>,
     ) -> Result<Option<T>, String> {
         let mut fields = agent.cloned().unwrap_or_else(|| json!({}));
         fields["tool_name"] = json!(tool);
         fields["tool_input"] = input;
-        if self.hook(event, "PreToolUse", fields.clone())? {
+        if self.hook(outcome, event, "PreToolUse", fields.clone())? {
             return Ok(None);
         }
-        let result = body()?;
-        self.hook("after-tool", "PostToolUse", fields)?;
+        let (result, succeeded) = body()?;
+        if succeeded {
+            self.hook(outcome, "after-tool", "PostToolUse", fields)?;
+        }
         Ok(Some(result))
     }
 
     /// Runs a subcommand through the shell, for the orchestrator (`agent` is `None`) or an agent.
     fn shell(
         &self,
+        outcome: &mut Outcome,
         agent: Option<&Value>,
         arguments: &[&str],
         input: Option<(&str, &str)>,
@@ -313,11 +370,19 @@ impl FakeAgent<'_> {
             line = format!("{line} <<'{marker}'\n{body}\n{marker}");
         }
         let fields = json!({"command": line});
-        self.tool(agent, "before-shell", "Bash", fields, || {
+        let subcommand = arguments[..arguments.len().min(2)].join(" ");
+        let done = self.tool(outcome, agent, "before-shell", "Bash", fields, || {
             let mut command = self.command("/bin/sh");
-            command.args(["-c", &line]);
-            run(&mut command, b"").map(|(_, output)| output)
-        })
+            // `exec` gives the launcher, and so the binary, the process id of this shell.
+            command.args(["-c", &format!("exec {line}")]);
+            let (process, output) = run(&mut command, b"")?;
+            let succeeded = output.status.success();
+            Ok(((process, output), succeeded))
+        })?;
+        Ok(done.map(|(process, output)| {
+            outcome.processes.push((process, subcommand));
+            output
+        }))
     }
 
     fn command(&self, program: &str) -> Command {
@@ -328,14 +393,21 @@ impl FakeAgent<'_> {
 
     /// Calls a hook with input shaped like Claude Code's; `true` when it denied the tool. Accepts
     /// only the output of PRD-07 section 10.4.3.
-    fn hook(&self, event: &str, name: &str, mut input: Value) -> Result<bool, String> {
+    fn hook(
+        &self,
+        outcome: &mut Outcome,
+        event: &str,
+        name: &str,
+        mut input: Value,
+    ) -> Result<bool, String> {
         input["session_id"] = json!(SESSION);
         input["transcript_path"] = json!(self.home.home().join("session.jsonl"));
         input["cwd"] = json!(self.project);
         input["hook_event_name"] = json!(name);
         let mut command = self.command("sh");
         command.arg(self.launcher).args(["hook", event]);
-        let (_, output) = run(&mut command, input.to_string().as_bytes())?;
+        let (process, output) = run(&mut command, input.to_string().as_bytes())?;
+        outcome.processes.push((process, format!("hook {event}")));
         let fault = || format!("hook {event} answered wrongly: {output:?}");
         if !output.status.success() || !output.stderr.is_empty() {
             return Err(fault());
@@ -358,18 +430,33 @@ impl FakeAgent<'_> {
     }
 
     /// Runs a subcommand of the orchestrator and returns `data` of its machine output.
-    fn data(&self, arguments: &[&str], input: Option<(&str, &str)>) -> Result<Value, String> {
+    fn data(
+        &self,
+        outcome: &mut Outcome,
+        arguments: &[&str],
+        input: Option<(&str, &str)>,
+    ) -> Result<Value, String> {
         let output = self
-            .shell(None, arguments, input)?
+            .shell(outcome, None, arguments, input)?
             .ok_or_else(|| format!("a hook denied {arguments:?} to the orchestrator"))?;
-        let fault = || format!("{arguments:?} did not succeed: {output:?}");
-        let mut envelope: Value = serde_json::from_slice(&output.stdout).map_err(|_| fault())?;
-        if output.status.success() && envelope["schemaVersion"] == 1 && envelope["result"] == "ok" {
-            Ok(envelope["data"].take())
-        } else {
-            Err(fault())
+        match envelope(&output) {
+            Some(("ok", data)) => Ok(data),
+            _ => Err(format!("{arguments:?} did not succeed: {output:?}")),
         }
     }
+}
+
+/// `result` and `data` of the machine output, when it fits the exit code (PRD-09 section 10.3):
+/// 0 with `ok`, 1 with `rejected`.
+fn envelope(output: &Output) -> Option<(&'static str, Value)> {
+    let result = match output.status.code()? {
+        0 => "ok",
+        1 => "rejected",
+        _ => return None,
+    };
+    let mut found: Value = serde_json::from_slice(&output.stdout).ok()?;
+    (found["schemaVersion"] == 1 && found["result"] == result)
+        .then(|| (result, found["data"].take()))
 }
 
 #[derive(Deserialize)]

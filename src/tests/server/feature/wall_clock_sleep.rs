@@ -1,4 +1,7 @@
 //! Tests move the fake clock instead of waiting for real time (FR-QAS-010).
+//!
+//! The scan reads names, so it does not see: a loop that waits for an `Instant` to pass, a
+//! `sleep` inside the text of a shell command, or a wait hidden behind another name or a macro.
 
 mod common;
 
@@ -13,8 +16,21 @@ const THREAD: &str = "thread";
 /// Whether the code waits for real time.
 fn sleeps(code: &str) -> bool {
     let sleep = concat!("sle", "ep");
-    code.contains(&format!("{THREAD}::{sleep}"))
+    let program = |path: &str| {
+        [format!("new(\"{path}"), format!("command(\"{path}")]
+            .iter()
+            .any(|call| code.contains(&format!("{call}{sleep}\"")))
+    };
+    // `thread` under another name, as in `use std::.. as pause`.
+    let renamed = code.split(&format!("{THREAD} as ")).skip(1).any(|rest| {
+        let name = rest.split(|letter: char| !letter.is_alphanumeric() && letter != '_');
+        let name = name.into_iter().next().unwrap_or_default();
+        code.contains(&format!("{name}::{sleep}"))
+    });
+    renamed
+        || code.contains(&format!("{THREAD}::{sleep}"))
         || code.contains(concat!("park_", "timeout"))
+        || ["", "/bin/", "/usr/bin/"].into_iter().any(program)
         // A list of imports, as in `use std::..::{self, ..}`.
         || code.split(&format!("{THREAD}::{}", '{')).skip(1).any(|list| {
             let list = list.split('}').next().unwrap_or(list);
@@ -23,9 +39,15 @@ fn sleeps(code: &str) -> bool {
         })
 }
 
+/// Whether a web test waits for real time.
+fn web_test_sleeps(code: &str) -> bool {
+    code.contains(concat!("waitFor", "Timeout")) || code.contains(concat!("set", "Timeout"))
+}
+
 /// The part of a Rust file that is test code.
 fn test_code<'a>(path: &str, text: &'a str) -> Option<&'a str> {
-    if path.starts_with("tests/") || path.ends_with("/tests.rs") {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if path.starts_with("tests/") || name == "tests.rs" || name.starts_with("test_") {
         return Some(text);
     }
     // In product files only the unit tests at the end count.
@@ -37,17 +59,22 @@ fn test_code<'a>(path: &str, text: &'a str) -> Option<&'a str> {
 fn no_test_sleeps_on_the_real_clock() {
     let source = common::repository().join("src");
     let mut found = Vec::new();
-    for folder in ["app", "crates", "tests/server"] {
+    for folder in ["app", "crates", "xtask/src", "tests/server", "tests/web"] {
         for (path, entry) in snapshot(&source.join(folder)) {
             let path = format!("{folder}/{}", path.display());
             let Content::File(bytes) = entry.content else {
                 continue;
             };
-            if !path.ends_with(".rs") || EXCEPTIONS.contains(&path.as_str()) {
+            if EXCEPTIONS.contains(&path.as_str()) {
                 continue;
             }
-            let text = String::from_utf8(bytes).unwrap();
-            if test_code(&path, &text).is_some_and(sleeps) {
+            let waits = if path.ends_with(".rs") {
+                let text = String::from_utf8(bytes).unwrap();
+                test_code(&path, &text).is_some_and(sleeps)
+            } else {
+                path.ends_with(".ts") && web_test_sleeps(&String::from_utf8(bytes).unwrap())
+            };
+            if waits {
                 found.push(path);
             }
         }
@@ -63,6 +90,13 @@ fn every_way_to_wait_is_found_in_test_code() {
         format!("use std::{THREAD}::{}self, {sleep}{};", '{', '}'),
         format!("use std::{THREAD}::{}\n    {sleep},\n{};", '{', '}'),
         format!("{THREAD}::{}(time);", concat!("park_", "timeout")),
+        format!("use std::{THREAD} as pause;\npause::{sleep}(time);"),
+        format!(
+            "use std::{}{THREAD} as pause{};\npause::{sleep}(time);",
+            '{', '}'
+        ),
+        format!("Command::new(\"{sleep}\").arg(\"1\")"),
+        format!("Command::new(\"/bin/{sleep}\")"),
     ] {
         assert!(sleeps(&code), "{code}");
     }
@@ -73,4 +107,14 @@ fn every_way_to_wait_is_found_in_test_code() {
     assert!(!sleeps(&harmless));
     assert_eq!(test_code("crates/a/src/tests.rs", "body"), Some("body"));
     assert_eq!(test_code("crates/a/src/lib.rs", "body"), None);
+    assert_eq!(
+        test_code("xtask/src/test_repository.rs", "body"),
+        Some("body")
+    );
+    for code in [
+        concat!("await page.waitFor", "Timeout(100);"),
+        concat!("set", "Timeout(done, 100);"),
+    ] {
+        assert!(web_test_sleeps(code), "{code}");
+    }
 }

@@ -6,7 +6,11 @@
 //!   test, leave no record; the log of the `runner` module (phase 3) has to supply direct calls;
 //! - what a child starts through `/bin/sh -c` has another parent and is not judged;
 //! - a project command with quotes or with a variable before the program is wrongly refused when
-//!   the shell replaces itself with it.
+//!   the shell replaces itself with it;
+//! - the launcher and the binary share a process id, so what the launcher itself runs (`uname`,
+//!   `chmod`) is wrongly refused when it is recorded;
+//! - the office server is a process of its own that no test starts, so what it runs is not judged
+//!   until phase 5.
 
 use std::ffi::OsString;
 use std::fs;
@@ -15,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use super::process::{inherited_path, write_file};
+use super::process::{inherited_path, was_started, write_file};
 
 /// Subcommands of git that change a repository (PRD-14 section 10.6).
 const CHANGING_GIT_SUBCOMMANDS: [&str; 27] = [
@@ -86,6 +90,7 @@ impl Recorder {
         let recorder = Self {
             folder: tempfile::tempdir().unwrap(),
         };
+        fs::create_dir(recorder.records()).unwrap();
         recorder.wrap("git");
         recorder.wrap("sh");
         for name in ["claude", "xdg-open", "open"] {
@@ -114,45 +119,70 @@ impl Recorder {
     }
 
     fn program(&self, name: &str, then: &str) {
+        // Every call has its own file, so that parallel calls cannot mix. `ln` fails when the
+        // number is taken, which gives the files the order in which the calls were recorded.
         let script = format!(
-            "#!/bin/sh\nprintf '%s\\0' \"$#\" {name} \"$PPID\" \"$PWD\" \"$@\" >>'{}'\n{then}\n",
-            self.log().display()
+            r#"#!/bin/sh
+records='{}'
+pending="$records/pending.$$"
+printf '%s\0' "$#" {name} "$PPID" "$PWD" "$@" >"$pending"
+keep() {{
+    set -- "$records"/[0-9]*
+    number=$#
+    until /bin/ln "$pending" "$records/$number" 2>/dev/null; do
+        number=$((number + 1))
+        [ "$number" -lt 10000 ] || exit 99
+    done
+}}
+keep
+/bin/rm "$pending"
+{then}
+"#,
+            self.records().display()
         );
         let path = self.folder.path().join("programs").join(name);
         write_file(&path, script.as_bytes(), "755");
     }
 
-    fn log(&self) -> PathBuf {
+    fn records(&self) -> PathBuf {
         self.folder.path().join("calls")
     }
 
     pub fn calls(&self) -> Vec<Call> {
-        let log = match fs::read(self.log()) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
-            Err(error) => panic!("cannot read the record of calls: {error}"),
-        };
-        let mut fields = log.split_terminator('\0').map(str::to_owned);
-        let mut calls = Vec::new();
-        while let Some(count) = fields.next() {
-            let count: usize = count.parse().unwrap();
-            let program = fields.next().unwrap();
-            let parent = fields.next().unwrap().parse().unwrap();
-            let directory = fields.next().unwrap().into();
-            calls.push(Call {
-                program,
-                arguments: fields.by_ref().take(count).collect(),
-                directory,
-                parent,
-            });
-        }
-        calls
+        (1..)
+            .map_while(
+                |number: u32| match fs::read(self.records().join(number.to_string())) {
+                    Ok(bytes) => Some(parse(&String::from_utf8_lossy(&bytes))),
+                    Err(error) if error.kind() == ErrorKind::NotFound => None,
+                    Err(error) => panic!("cannot read the record of a call: {error}"),
+                },
+            )
+            .collect()
+    }
+}
+
+fn parse(record: &str) -> Call {
+    let mut fields = record.split_terminator('\0').map(str::to_owned);
+    let count: usize = fields.next().unwrap().parse().unwrap();
+    let program = fields.next().unwrap();
+    let parent = fields.next().unwrap().parse().unwrap();
+    let directory = fields.next().unwrap().into();
+    Call {
+        program,
+        arguments: fields.by_ref().take(count).collect(),
+        directory,
+        parent,
     }
 }
 
 /// One message for every call of the process `binary` that the table does not allow. What its
 /// children run is recorded but not judged.
 pub fn violations(calls: &[Call], binary: u32, allowed: &Allowed) -> Vec<String> {
+    // A wrong number would judge nothing and look like a pass.
+    assert!(
+        was_started(binary),
+        "process {binary} was not started by a test"
+    );
     calls
         .iter()
         .filter(|call| call.parent == binary && !permitted(call, allowed))

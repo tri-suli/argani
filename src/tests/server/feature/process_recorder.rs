@@ -27,6 +27,11 @@ fn run_binary(recorder: &Recorder, folder: &Path, body: &str) -> u32 {
     process
 }
 
+/// A process id that may be judged, for calls written by hand.
+fn started() -> u32 {
+    run(&mut Command::new("/bin/sh"), b"").unwrap().0
+}
+
 // req: FR-QAS-009 AC 2
 #[test]
 fn a_commit_by_the_binary_fails_and_a_push_of_the_project_passes() {
@@ -103,18 +108,20 @@ fn wrappers_record_arguments_and_only_direct_calls_are_judged() {
 
 #[test]
 fn the_table_of_programs_is_closed() {
-    let call = |line: &[&str]| Call {
+    let binary = started();
+    let call = move |line: &[&str]| Call {
         program: line[0].to_owned(),
         arguments: line[1..].iter().map(|word| (*word).to_owned()).collect(),
         directory: PathBuf::from("/work"),
-        parent: 1,
+        parent: binary,
     };
     let allowed = Allowed {
         project_commands: vec![("npm test".to_owned(), "/work".into())],
         factory_start: Some("/package/argani".into()),
         browser: true,
     };
-    let judge = |line: &[&str], allowed: &Allowed| violations(&[call(line)], 1, allowed).is_empty();
+    let judge =
+        |line: &[&str], allowed: &Allowed| violations(&[call(line)], binary, allowed).is_empty();
 
     for line in [
         &["/bin/sh", "-c", "npm test"][..],
@@ -151,7 +158,7 @@ fn the_table_of_programs_is_closed() {
         directory: "/elsewhere".into(),
         ..call(&["/bin/sh", "-c", "npm test"])
     };
-    assert_eq!(violations(&[elsewhere], 1, &allowed).len(), 1);
+    assert_eq!(violations(&[elsewhere], binary, &allowed).len(), 1);
 }
 
 #[test]
@@ -191,14 +198,15 @@ fn every_git_subcommand_that_changes_a_repository_is_named_so() {
     let subcommands = "add am apply branch checkout cherry-pick clean clone commit config fetch \
         gc init merge mv pull push rebase reset restore revert rm stash switch tag update-ref \
         worktree";
+    let binary = started();
     for subcommand in subcommands.split_whitespace() {
         let call = Call {
             program: "git".to_owned(),
             arguments: vec![subcommand.to_owned()],
             directory: "/work".into(),
-            parent: 1,
+            parent: binary,
         };
-        let found = violations(&[call], 1, &Allowed::default());
+        let found = violations(&[call], binary, &Allowed::default());
         assert!(found[0].ends_with("it changes the repository"), "{found:?}");
     }
 }
@@ -244,4 +252,37 @@ fn a_program_that_leaves_a_child_behind_has_it_killed() {
         .recv_timeout(Duration::from_secs(10))
         .unwrap()
         .unwrap();
+}
+
+#[test]
+#[should_panic(expected = "was not started")]
+fn judging_a_process_that_no_test_started_is_a_mistake() {
+    violations(&[], u32::MAX, &Allowed::default());
+}
+
+#[test]
+fn a_program_that_runs_nothing_breaks_no_rule() {
+    let folder = tempfile::tempdir().unwrap();
+    let recorder = Recorder::new();
+    let process = run_binary(&recorder, folder.path(), ":");
+    let found = violations(&recorder.calls(), process, &Allowed::default());
+    assert_eq!(found, Vec::<String>::new());
+}
+
+#[test]
+fn calls_made_at_the_same_time_are_each_recorded_whole() {
+    let folder = tempfile::tempdir().unwrap();
+    let recorder = Recorder::new();
+    let long = "a".repeat(20_000);
+    let script = format!(
+        "long={long}\ni=0\nwhile [ $i -lt 30 ]; do claude $i \"$long\" & i=$((i+1)); done\nwait"
+    );
+    run_binary(&recorder, folder.path(), &script);
+    let mut found = BTreeSet::new();
+    for call in recorder.calls() {
+        assert_eq!(call.program, "claude");
+        assert!(call.arguments.len() == 2 && call.arguments[1] == long);
+        found.insert(call.arguments[0].parse::<u32>().unwrap());
+    }
+    assert_eq!(found, (0..30).collect());
 }

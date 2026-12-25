@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::ffi::OsStr;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -11,11 +12,14 @@ use tempfile::TempDir;
 
 use common::fake_agent::{FakeAgent, Outcome, Script};
 use common::process::{TestHome, inherited_path, run_within, write_file};
+use common::recorder::{Allowed, Recorder};
 
 /// Records the arguments and input of every call, answers `factory step` with the next prepared
 /// file, and denies writes to `acceptance.md`. A file `on-<first>-<second>` replaces that.
 const STAND_IN: &str = r#"#!/bin/sh
 folder=${0%/*}
+recorded=$PATH
+PATH=/usr/bin:/bin
 number=$(($(cat "$folder/calls" 2>/dev/null | wc -l) + 1))
 cat >"$folder/input-$number"
 { for argument in "$@"; do printf '<%s>' "$argument"; done; echo; } >>"$folder/calls"
@@ -28,11 +32,12 @@ case "$1 $2" in
 "factory step")
     echo >>"$folder/steps"
     cat "$folder/step-$(($(wc -l <"$folder/steps"))).json" ;;
-"factory report-run") echo '{"schemaVersion":1,"result":"ok","messages":[],"data":{}}' ;;
 "hook before-write")
     if grep -q acceptance.md "$folder/input-$number"; then
         echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"no"}}'
     fi ;;
+"hook "*) ;;
+*) echo '{"schemaVersion":1,"result":"ok","messages":[],"data":{}}' ;;
 esac
 "#;
 
@@ -102,10 +107,14 @@ impl StandIn {
     }
 
     fn play(&self, script: &Script) -> Result<Outcome, String> {
+        self.play_with_path(script, &inherited_path())
+    }
+
+    fn play_with_path(&self, script: &Script, search_path: &OsStr) -> Result<Outcome, String> {
         FakeAgent {
             launcher: &self.launcher(),
             home: &self.home,
-            search_path: &inherited_path(),
+            search_path,
             project: &self.path("project folder"),
         }
         .play(script, "Add a \"greeting\" for $USER")
@@ -458,16 +467,6 @@ fn fs_read_is_never_denied(deny: &str) {
 }
 
 #[test]
-fn a_subcommand_of_an_agent_may_be_refused_but_not_fail() {
-    let check = || json!([{"argani": {"arguments": ["check", "WEB-1", "intent.md"]}}]);
-    play_with("on-check-WEB-1", "exit 1", check()).unwrap();
-    for failure in ["exit 2", "exit 4", "kill -KILL $$"] {
-        let found = play_with("on-check-WEB-1", failure, check());
-        assert!(found.is_err(), "{failure}: {found:?}");
-    }
-}
-
-#[test]
 fn the_orchestrator_takes_only_a_successful_envelope() {
     for envelope in [
         r#"{"schemaVersion":1,"result":"rejected","messages":[],"data":{}}"#,
@@ -503,12 +502,88 @@ fn the_fake_agent_reaches_the_binary_only_as_a_process() {
     assert!(!manifest.lines().any(|line| line == "[lib]"));
     assert!(!common::repository().join("src/app/lib.rs").exists());
     // What is left are the library crates and source files pulled in by path.
-    for source in [
-        include_str!("common/fake_agent.rs"),
-        include_str!("common/process.rs"),
-    ] {
+    let helpers = common::repository().join("src/tests/server/feature/common");
+    let mut checked = 0;
+    for entry in fs::read_dir(helpers).unwrap() {
+        let path = entry.unwrap().path();
+        let source = fs::read_to_string(&path).unwrap();
         for forbidden in ["argani_", "#[path", "include!"] {
-            assert!(!source.contains(forbidden), "{forbidden}");
+            assert!(
+                !source.contains(forbidden),
+                "{}: {forbidden}",
+                path.display()
+            );
         }
+        checked += 1;
     }
+    assert!(checked > 1);
+}
+
+#[test]
+fn a_refused_subcommand_of_an_agent_is_recorded_and_a_fault_fails() {
+    let check = || json!([{"argani": {"arguments": ["check", "WEB-1", "intent.md"]}}]);
+    let answer = |result: &str, code: u8| {
+        format!("echo '{{\"schemaVersion\":1,\"result\":\"{result}\",\"data\":{{}}}}'; exit {code}")
+    };
+    let found = play_with("on-check-WEB-1", &answer("rejected", 1), check()).unwrap();
+    assert_eq!(found.rejected, ["check WEB-1 intent.md"]);
+    let found = play_with("on-check-WEB-1", &answer("ok", 0), check()).unwrap();
+    assert_eq!(found.rejected, Vec::<String>::new());
+    for output in [
+        "exit 2".to_owned(),
+        "exit 4".to_owned(),
+        "kill -KILL $$".to_owned(),
+        "exit 0".to_owned(),
+        "exit 1".to_owned(),
+        "echo broken".to_owned(),
+        answer("rejected", 0),
+        answer("ok", 1),
+    ] {
+        let found = play_with("on-check-WEB-1", &output, check());
+        assert!(found.is_err(), "{output}: {found:?}");
+    }
+}
+
+#[test]
+fn a_shell_command_that_fails_has_no_hook_after_it() {
+    let stand_in = one_intake();
+    let rejected = r#"echo '{"schemaVersion":1,"result":"rejected","data":{}}'; exit 1"#;
+    fs::write(stand_in.path("on-check-WEB-1"), rejected).unwrap();
+    let check = json!([{"argani": {"arguments": ["check", "WEB-1", "intent.md"]}}]);
+    stand_in.play(&intake(check, "stop")).unwrap();
+    // Only the two commands of the orchestrator before the agent have one.
+    assert_eq!(stand_in.called("<hook><after-tool>").len(), 2);
+}
+
+#[test]
+fn what_every_process_of_the_binary_runs_is_judged() {
+    let stand_in = one_intake();
+    let recorder = Recorder::new();
+    let run = |program: &str| format!("PATH=$recorded; {program} >/dev/null; PATH=/usr/bin:/bin");
+    let answer = r#"echo '{"schemaVersion":1,"result":"ok","data":{}}'"#;
+    let start = format!("{}; cat \"$folder/start.json\"", run("claude --version"));
+    for (name, script) in [
+        ("on-factory-start", start),
+        ("on-hook-agent-stop", run("git --version")),
+        (
+            "on-check-WEB-1",
+            format!("{}; {answer}", run("claude --version")),
+        ),
+    ] {
+        fs::write(stand_in.path(name), script).unwrap();
+    }
+    let check = json!([{"argani": {"arguments": ["check", "WEB-1", "intent.md"]}}]);
+
+    let outcome = stand_in
+        .play_with_path(&intake(check, "report"), &recorder.search_path())
+        .unwrap();
+
+    let allowed = Allowed {
+        factory_start: Some(stand_in.launcher()),
+        ..Allowed::default()
+    };
+    let found = outcome.violations(&recorder.calls(), &allowed);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].starts_with("'claude --version'"), "{found:?}");
+    assert!(found[1].starts_with("'git --version'"), "{found:?}");
 }

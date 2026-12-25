@@ -1,18 +1,26 @@
 //! Running programs from tests: an isolated environment, a time limit, and script stand-ins.
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 use tempfile::TempDir;
 
 /// The longest any program of a test may run.
 const TIME_LIMIT: Duration = Duration::from_secs(10);
+/// Every process id that `run` started in this test process.
+static STARTED: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+
+pub fn was_started(process: u32) -> bool {
+    let started = STARTED.lock().unwrap_or_else(PoisonError::into_inner);
+    started.contains(&process)
+}
 
 /// A temporary `HOME` and `ARGANI_HOME` of one test. The argani home is not created.
 pub struct TestHome {
@@ -88,6 +96,10 @@ pub fn run_within(
         .spawn()
         .map_err(|error| format!("cannot start {command:?}: {error}"))?;
     let process = child.id();
+    STARTED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(process);
     let input = input.to_vec();
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {

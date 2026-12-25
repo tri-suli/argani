@@ -964,6 +964,10 @@
     "kind": "label",
     "text": " (mungkin maksudnya {similarKey})"
   },
+  "project-config-invalid-violation": {
+    "kind": "label",
+    "text": "kunci {key}: {problem}{suggestion}"
+  },
   "project-not-registered": {
     "kind": "error",
     "cause": "Direktori {directory} belum terdaftar sebagai proyek Argani.",

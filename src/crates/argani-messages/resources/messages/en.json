@@ -964,6 +964,10 @@
     "kind": "label",
     "text": " (did you mean {similarKey}?)"
   },
+  "project-config-invalid-violation": {
+    "kind": "label",
+    "text": "key {key}: {problem}{suggestion}"
+  },
   "project-not-registered": {
     "kind": "error",
     "cause": "The directory {directory} is not registered as an Argani project.",

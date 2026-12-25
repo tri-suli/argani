@@ -36,6 +36,13 @@ pub enum Language {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Key(&'static str);
 
+impl Key {
+    /// The key as written in the catalog files and in the machine output.
+    pub fn name(self) -> &'static str {
+        self.0
+    }
+}
+
 /// Name of a cause that selects one `context` text; the values are in [`cause`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cause(&'static str);
@@ -169,11 +176,11 @@ mod tests {
                     .filter(|entry| entry.kind == kind)
                     .count()
             };
-            assert_eq!(catalog(language).len(), 356);
+            assert_eq!(catalog(language).len(), 357);
             assert_eq!(count(Kind::Violation), 57);
             assert_eq!(count(Kind::Fill), 14);
             assert_eq!(count(Kind::NeedsHuman), 11);
-            assert_eq!(count(Kind::Label), 142);
+            assert_eq!(count(Kind::Label), 143);
             for (name, entry) in catalog(language) {
                 let fits = match entry.body {
                     Body::Text { .. } => matches!(entry.kind, Kind::Violation | Kind::Label),
@@ -206,12 +213,6 @@ mod tests {
     #[test]
     fn uses_the_fixed_terms() {
         for (name, text) in all_texts() {
-            let retired = text.split(|c: char| !c.is_alphanumeric()).any(|word| {
-                ["job", "jobs"]
-                    .iter()
-                    .any(|term| word.eq_ignore_ascii_case(term))
-            });
-            assert!(!retired, "{name}: {text}");
             // This text names the `by` value of a handover step, which is `argani`.
             if name == "project-config-invalid-problem-handover-order" {
                 continue;

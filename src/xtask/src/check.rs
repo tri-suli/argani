@@ -1,11 +1,14 @@
 //! `cargo xtask check`: preparation steps, then the stages in their fixed order.
 
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
 
 use crate::process::Toolbox;
+use crate::sample_projects;
 use crate::structure;
+use crate::{dependencies, end_to_end, plugin_validation, product, rust_tests};
 
 pub const EXIT_PASSED: u8 = 0;
 pub const EXIT_FAILED: u8 = 1;
@@ -26,7 +29,10 @@ const STAGES: [&str; 11] = [
 ];
 const NODE_PACKAGE_STAGES: [&str; 4] = ["typescript", "office-tests", "build", "end-to-end-tests"];
 const BROWSER_STAGE: &str = "end-to-end-tests";
+/// The stages whose tests work with the sample projects.
+const SAMPLE_PROJECT_STAGES: [&str; 2] = ["rust-tests", "end-to-end-tests"];
 const TOOL_VERSIONS: &str = include_str!("../data/tool-versions.toml");
+const DEFERRED_CHECKS: &str = include_str!("../data/deferred-checks.toml");
 
 /// A development tool whose version is checked before the first stage that uses it.
 struct Tool {
@@ -45,13 +51,20 @@ const TOOLS: [Tool; 5] = [
             "dependencies",
             "rust-tests",
             "build",
+            "plugin-validation",
             "end-to-end-tests",
         ],
     },
     Tool {
         name: "node",
         version_command: &["node", "--version"],
-        stages: &NODE_PACKAGE_STAGES,
+        stages: &[
+            "typescript",
+            "dependencies",
+            "office-tests",
+            "build",
+            "end-to-end-tests",
+        ],
     },
     Tool {
         name: "cargo-deny",
@@ -69,6 +82,12 @@ const TOOLS: [Tool; 5] = [
         stages: &["plugin-validation"],
     },
 ];
+
+/// The repository root is two levels above the `xtask` crate that Cargo is running. It is read at run
+/// time: checkouts that share a target directory also share the built program.
+pub fn repository_root(manifest_directory: Option<&OsStr>) -> Option<&Path> {
+    Path::new(manifest_directory?).ancestors().nth(2)
+}
 
 pub fn run(root: &Path, only: Option<&str>, tools: &mut dyn Toolbox, out: &mut dyn Write) -> u8 {
     // A closed output pipe must not change the exit code, so write errors are ignored.
@@ -99,10 +118,16 @@ pub fn run(root: &Path, only: Option<&str>, tools: &mut dyn Toolbox, out: &mut d
         );
         return EXIT_CANNOT_RUN;
     }
+    let samples = root.join("sample-projects");
+    let before = stages
+        .iter()
+        .any(|stage| SAMPLE_PROJECT_STAGES.contains(stage))
+        .then(|| sample_projects::snapshot(&samples));
     if let Err(message) = prepare(root, &stages, tools, &mut say) {
         say(message);
         return EXIT_CANNOT_RUN;
     }
+    let mut failed = None;
     for stage in stages {
         let started = Instant::now();
         let passed = run_stage(root, stage, tools, &mut say);
@@ -112,12 +137,28 @@ pub fn run(root: &Path, only: Option<&str>, tools: &mut dyn Toolbox, out: &mut d
             started.elapsed().as_secs_f64()
         ));
         if !passed {
-            say(format!("check failed at stage '{stage}'"));
-            return EXIT_FAILED;
+            failed = Some(stage);
+            break;
         }
     }
-    say("check passed".into());
-    EXIT_PASSED
+    let changed = before.map_or_else(Vec::new, |before| {
+        sample_projects::changed(&before, &sample_projects::snapshot(&samples))
+    });
+    for path in &changed {
+        say(format!(
+            "check: the tests changed 'sample-projects/{}'; they must work on a temporary copy",
+            path.display()
+        ));
+    }
+    if let Some(stage) = failed {
+        say(format!("check failed at stage '{stage}'"));
+    } else if !changed.is_empty() {
+        say("check failed: the sample projects are not as they were before the tests".into());
+    } else {
+        say("check passed".into());
+        return EXIT_PASSED;
+    }
+    EXIT_FAILED
 }
 
 fn prepare(
@@ -218,6 +259,9 @@ fn run_stage(
     say: &mut impl FnMut(String),
 ) -> bool {
     let source = root.join("src");
+    for line in deferred(stage) {
+        say(line);
+    }
     match stage {
         "structure" => {
             let violations = structure::check(root);
@@ -238,11 +282,35 @@ fn run_stage(
                 false
             }
         }
+        "dependencies" => dependencies::check(root, tools, say),
+        "rust-tests" => rust_tests::check(root, tools, say),
+        "office-tests" => tools.run(&source, &["npx", "--no-install", "vitest", "run"]),
+        "build" => product::check(root, tools, say),
+        "plugin-validation" => plugin_validation::check(root, tools, say),
+        "end-to-end-tests" => end_to_end::check(root, tools, say),
         _ => {
             say(format!("check: stage '{stage}' is not implemented yet"));
             false
         }
     }
+}
+
+/// One line per part of `stage` that no check covers yet.
+fn deferred(stage: &str) -> Vec<String> {
+    let table: toml::Table = toml::from_str(DEFERRED_CHECKS).unwrap_or_default();
+    let items = table.get("deferred").and_then(toml::Value::as_array);
+    items
+        .into_iter()
+        .flatten()
+        .filter(|item| item.get("stage").and_then(toml::Value::as_str) == Some(stage))
+        .filter_map(|item| {
+            let phase = item.get("phase")?.as_integer()?;
+            let check = item.get("check")?.as_str()?;
+            Some(format!(
+                "{stage}: not checked before release phase {phase}: {check}"
+            ))
+        })
+        .collect()
 }
 
 fn clippy(source: &Path, tools: &mut dyn Toolbox) -> bool {
@@ -269,4 +337,4 @@ fn clippy(source: &Path, tools: &mut dyn Toolbox) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

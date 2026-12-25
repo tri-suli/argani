@@ -1,0 +1,57 @@
+# Parts of a stage whose subject does not exist before a later release phase. The stage prints them, so
+# that a pass is not read as covering them. Remove an item in the change that adds the check.
+
+[[deferred]]
+stage = "dependencies"
+phase = 3
+check = "cargo-deny and the dependency list for src/tests/server/fuzz/ (the fuzz workspace does not exist)"
+
+[[deferred]]
+stage = "dependencies"
+phase = 5
+check = "httparse is a direct dependency of argani (there is no loopback client yet)"
+
+[[deferred]]
+stage = "rust-tests"
+phase = 3
+check = "100% line and region coverage of the core modules of phase 3 (they do not exist yet)"
+
+[[deferred]]
+stage = "rust-tests"
+phase = 4
+check = "100% line and region coverage of the core modules that only exist from phase 4"
+
+[[deferred]]
+stage = "office-tests"
+phase = 5
+check = "tests of the Vite partials plugin"
+
+[[deferred]]
+stage = "build"
+phase = 5
+check = "office assets embedded in the binary, licenses.txt, and inline data URIs"
+
+[[deferred]]
+stage = "build"
+phase = 5
+check = "build.rs rejects a missing or empty frontend build (FR-TEC-013 AC 2)"
+
+[[deferred]]
+stage = "build"
+phase = 7
+check = "binary size and licenses/rust-crates.txt"
+
+[[deferred]]
+stage = "end-to-end-tests"
+phase = 5
+check = "Playwright against 'argani office' (a static file server stands in) and the accessibility scan"
+
+[[deferred]]
+stage = "end-to-end-tests"
+phase = 4
+check = "the PRD-12 tests on ARGANI_TEST_RELEASE_BINARY"
+
+[[deferred]]
+stage = "end-to-end-tests"
+phase = 4
+check = "network isolation and the process recorder (FR-QAS-025 AC 1)"

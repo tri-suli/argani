@@ -1,0 +1,72 @@
+# Every direct dependency of the repository has to be listed here.
+
+[crates]
+# May be used by product crates.
+runtime = [
+    "axum",
+    "clap",
+    "globset",
+    "httparse",
+    "ignore",
+    "jiff",
+    "pulldown-cmark",
+    "rusqlite",
+    "rust-embed",
+    "rustix",
+    "serde",
+    "serde_json",
+    "sha2",
+    "similar",
+    "tokio",
+    "unicode-normalization",
+]
+# Also allowed in development dependencies, in xtask, and in the fuzz workspace.
+development = ["libfuzzer-sys", "proptest", "serde-saphyr", "tempfile", "toml", "zip"]
+
+[npm]
+runtime = [
+    "@alpinejs/csp",
+    "@fontsource/ibm-plex-mono",
+    "@fontsource/ibm-plex-sans",
+    "@material-symbols/svg-400",
+    "dompurify",
+    "marked",
+    "three",
+]
+development = [
+    "@axe-core/playwright",
+    "@playwright/test",
+    "@tailwindcss/typography",
+    "@tailwindcss/vite",
+    "@types/alpinejs",
+    "@types/node",
+    "@types/three",
+    "@vitest/coverage-v8",
+    "happy-dom",
+    "jsdom",
+    "tailwindcss",
+    "typescript",
+    "vite",
+    "vitest",
+]
+
+# Nothing here may be in the dependency graph of the binary.
+[denied]
+crates = [
+    # HTTP clients
+    "attohttpc", "curl", "curl-sys", "isahc", "minreq", "reqwest", "surf", "ureq",
+    # TLS
+    "hyper-rustls", "hyper-tls", "native-tls", "openssl", "openssl-probe", "openssl-sys", "rustls",
+    "tokio-native-tls", "tokio-rustls",
+    # DNS resolvers
+    "hickory-resolver", "trust-dns-resolver",
+    # git over the network
+    "git2", "libgit2-sys", "libssh2-sys",
+    # server protocols the office does not need
+    "h2", "tokio-tungstenite",
+]
+
+[denied.features]
+axum = ["http2", "ws"]
+hyper = ["client"]
+hyper-util = ["client", "client-legacy", "client-pool", "client-proxy", "client-proxy-system"]

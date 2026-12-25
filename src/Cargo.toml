@@ -36,7 +36,22 @@ name = "argani"
 path = "app/main.rs"
 
 [dependencies]
+argani-messages = { path = "crates/argani-messages" }
+argani-platform = { path = "crates/argani-platform" }
 clap = { version = "4.6", default-features = false, features = ["derive", "std", "help", "usage"] }
+serde = { version = "1.0", default-features = false, features = ["derive", "std"] }
+serde_json = { version = "1.0", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+tempfile = "3.27"
+
+[[test]]
+name = "lock_contract"
+path = "tests/server/feature/lock_contract.rs"
+
+[[test]]
+name = "test_interface"
+path = "tests/server/feature/test_interface.rs"
 
 [lints]
 workspace = true

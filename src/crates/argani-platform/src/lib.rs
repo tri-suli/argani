@@ -1,1 +1,31 @@
 //! Operating system access of Argani. Platform-specific code lives only in this crate.
+
+use std::path::Path;
+
+pub mod clock;
+pub mod file;
+pub mod lock;
+#[cfg(debug_assertions)]
+pub mod test_interface;
+
+/// A file operation that changes the disk; the test interface counts and records them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    CreateTemporary,
+    Write,
+    SyncFile,
+    Rename,
+    SyncDirectory,
+    Append,
+    CreateDirectory,
+}
+
+/// Called right after every operation succeeded. Does nothing in a release build.
+#[cfg_attr(
+    not(debug_assertions),
+    expect(unused_variables, reason = "only the test interface reads them")
+)]
+fn completed(operation: Operation, path: &Path) {
+    #[cfg(debug_assertions)]
+    test_interface::completed(operation, path);
+}

@@ -91,6 +91,18 @@
     "cause": "{action} for the task {task} is already running in {holder}.",
     "action": "Wait for that action to finish, then run /argani:factory {task} again."
   },
+  "action-running-action-check-drift": {
+    "kind": "label",
+    "text": "the drift check"
+  },
+  "action-running-holder-known": {
+    "kind": "label",
+    "text": "process {pid}"
+  },
+  "action-running-holder-unknown": {
+    "kind": "label",
+    "text": "another process"
+  },
   "answer-invalid": {
     "kind": "rejection",
     "cause": "The answer to question {question} ({kind}) is not valid: {problem}.",
@@ -100,6 +112,14 @@
     "kind": "success",
     "cause": "Answer for {task} {title} (project {project}).",
     "action": "{next}"
+  },
+  "answer-recorded-next-no-session": {
+    "kind": "label",
+    "text": "Run /argani:factory {task} to continue."
+  },
+  "answer-recorded-next-session": {
+    "kind": "label",
+    "text": "The orchestrator session will continue this task."
   },
   "answer-wait-timeout": {
     "kind": "info",
@@ -131,10 +151,54 @@
     "cause": "The argani terminal command was removed: {removed}.{notes}",
     "action": "Also remove the plugin with claude plugin uninstall argani@argani if you have not. Board data in {home} was not deleted; delete that folder yourself if you want to remove all board data."
   },
+  "bin-uninstalled-notes-office-running": {
+    "kind": "label",
+    "text": " The office is still running; stop it with /argani:office stop in Claude Code."
+  },
+  "bin-uninstalled-notes-path-block": {
+    "kind": "label",
+    "text": " The PATH block in {file} was not recognised; remove the line {line} yourself."
+  },
+  "bin-uninstalled-notes-skipped": {
+    "kind": "label",
+    "text": " Not found and skipped: {skipped}."
+  },
+  "bin-uninstalled-removed-none": {
+    "kind": "label",
+    "text": "nothing"
+  },
   "binary-copy-failed": {
     "kind": "warning",
     "cause": "Argani could not copy its binary to {path}: {problem}.",
     "action": "{next}"
+  },
+  "binary-copy-failed-next-disk": {
+    "kind": "label",
+    "text": "Argani commands in Claude Code still work; free some disk space, then run /argani:init again."
+  },
+  "binary-copy-failed-next-lock": {
+    "kind": "label",
+    "text": "Argani commands in Claude Code still work; run an Argani command again in a moment."
+  },
+  "binary-copy-failed-next-other": {
+    "kind": "label",
+    "text": "Argani commands in Claude Code still work; fix the problem, then run /argani:init again."
+  },
+  "binary-copy-failed-next-permission": {
+    "kind": "label",
+    "text": "Argani commands in Claude Code still work; grant write permission on {path}, then run /argani:init again."
+  },
+  "binary-copy-failed-problem-disk": {
+    "kind": "label",
+    "text": "the disk is full"
+  },
+  "binary-copy-failed-problem-lock": {
+    "kind": "label",
+    "text": "another Argani command is copying"
+  },
+  "binary-copy-failed-problem-permission": {
+    "kind": "label",
+    "text": "no permission to write"
   },
   "binary-copy-newer": {
     "kind": "warning",
@@ -182,6 +246,14 @@
     "kind": "error",
     "cause": "The diff command `{command}` for the task {task} {reason}: {output}.",
     "action": "Check diffCommand in the project configuration, then run /argani:factory {task} again."
+  },
+  "diff-command-failed-reason-exit-code": {
+    "kind": "label",
+    "text": "failed with exit code {code}"
+  },
+  "diff-command-failed-reason-timeout": {
+    "kind": "label",
+    "text": "exceeded the 120-second limit"
   },
   "drift-detected": {
     "kind": "progress",
@@ -260,10 +332,26 @@
     "cause": "The file home.json in {home} is not valid: {problem}.",
     "action": "Fix its content to be a JSON object with a positive integer schemaVersion (for example {{\"schemaVersion\": 1}}), then run the command again."
   },
+  "home-file-invalid-problem-not-object": {
+    "kind": "label",
+    "text": "it is not a readable JSON object"
+  },
+  "home-file-invalid-problem-schema-version": {
+    "kind": "label",
+    "text": "`schemaVersion` is missing or not a positive integer"
+  },
   "home-filesystem-unreliable": {
     "kind": "warning",
     "cause": "The Argani home {path} is on {kind}; file locks and atomic renames may not be reliable there.",
     "action": "If you see errors or damaged data, move the Argani home to a local disk (set ARGANI_HOME). This warning is not repeated."
+  },
+  "home-filesystem-unreliable-kind-cloud-synced": {
+    "kind": "label",
+    "text": "a cloud-synced folder"
+  },
+  "home-filesystem-unreliable-kind-network": {
+    "kind": "label",
+    "text": "a network file system"
   },
   "home-legacy-data": {
     "kind": "error",
@@ -310,6 +398,22 @@
     "cause": "The proposal is not valid: {problem}.",
     "action": "No proposal was made; the rating stays recorded."
   },
+  "improvement-invalid-problem-already-active": {
+    "kind": "label",
+    "text": "that lesson is already active"
+  },
+  "improvement-invalid-problem-shape": {
+    "kind": "label",
+    "text": "wrong shape"
+  },
+  "improvement-invalid-problem-target": {
+    "kind": "label",
+    "text": "the target is not allowed"
+  },
+  "improvement-invalid-problem-too-long": {
+    "kind": "label",
+    "text": "too long"
+  },
   "improvement-later": {
     "kind": "summary",
     "cause": "Proposal {id} postponed.",
@@ -324,6 +428,26 @@
     "kind": "info",
     "cause": "Proposal {id} for {target} ({coverage}).",
     "action": "Answer APPROVE, REJECT, or LATER; with more than one proposal, add the ID, for example APPROVE {id}."
+  },
+  "improvement-proposed-agent-runs-only": {
+    "kind": "label",
+    "text": "Applies only to Argani agent runs."
+  },
+  "improvement-proposed-coverage-all": {
+    "kind": "label",
+    "text": "all projects"
+  },
+  "improvement-proposed-coverage-project": {
+    "kind": "label",
+    "text": "project {project}"
+  },
+  "improvement-proposed-lesson": {
+    "kind": "label",
+    "text": "Lesson:"
+  },
+  "improvement-proposed-reason": {
+    "kind": "label",
+    "text": "Reason:"
   },
   "improvement-rejected": {
     "kind": "summary",
@@ -370,10 +494,34 @@
     "cause": "A lesson line in {path} is ignored: {problem}.",
     "action": "Remove that line in your own editor, outside Claude Code; change a lesson through a new proposal."
   },
+  "lessons-invalid-problem-damaged": {
+    "kind": "label",
+    "text": "damaged shape"
+  },
+  "lessons-invalid-problem-differs": {
+    "kind": "label",
+    "text": "the text differs from the approved one"
+  },
+  "lessons-invalid-problem-not-approved": {
+    "kind": "label",
+    "text": "not approved"
+  },
+  "lessons-invalid-problem-wrong-file": {
+    "kind": "label",
+    "text": "it is in the wrong file"
+  },
   "lock-timeout": {
     "kind": "rejection",
     "cause": "{target} is being changed by {holder}, which did not finish within {seconds} seconds.",
     "action": "Wait a moment, then try again."
+  },
+  "lock-timeout-holder-known": {
+    "kind": "label",
+    "text": "another action ({action}, process {pid})"
+  },
+  "lock-timeout-holder-unknown": {
+    "kind": "label",
+    "text": "another action"
   },
   "macos-version-unsupported": {
     "kind": "error",
@@ -390,20 +538,40 @@
     "cause": "{name} is also used by {other} ({location}); Argani uses {used}.",
     "action": "{next}"
   },
+  "name-conflict-next-component": {
+    "kind": "label",
+    "text": "Nothing to do; rename {other} if you want to avoid confusion."
+  },
+  "name-conflict-next-path": {
+    "kind": "label",
+    "text": "Run {used} office with its full path, or put {directory} before the directory of {location} on PATH."
+  },
   "needs-human-agent-failed": {
     "kind": "needs-human",
     "question": "Run the {agent} agent again?",
     "context": "The {agent} agent stopped twice at {stage} without a passing result. Last violations: {violations}."
+  },
+  "needs-human-agent-failed-title": {
+    "kind": "label",
+    "text": "Agent failed"
   },
   "needs-human-agent-question": {
     "kind": "needs-human",
     "question": "The {agent} agent needs your decision for {stage}.",
     "context": "To change an acceptance criterion's claim, run /argani:task revise {task} <note>; any other answer continues the spec with the claim as it is."
   },
+  "needs-human-agent-question-title": {
+    "kind": "label",
+    "text": "Decision or input needed"
+  },
   "needs-human-change-outside-task": {
     "kind": "needs-human",
     "question": "The change made after APPROVE in round {round} was rejected by review. What should be done?",
     "context": "Argani does not undo that change. Your note opens a fix round that starts with a spec check; CANCEL cancels the task."
+  },
+  "needs-human-change-outside-task-title": {
+    "kind": "label",
+    "text": "Change outside the task"
   },
   "needs-human-handover-uncertain": {
     "kind": "needs-human",
@@ -413,10 +581,18 @@
       "step-problem": "The step {step} uses {tool}, which {problem}."
     }
   },
+  "needs-human-handover-uncertain-title": {
+    "kind": "label",
+    "text": "Handover needs you"
+  },
   "needs-human-human-action-needed": {
     "kind": "needs-human",
     "question": "Run the steps for each criterion below, then answer the result: PASS or FAIL per criterion.",
     "context": "Every checklist and other criterion of round {round} passed. These criteria need your direct action ({reasons})."
+  },
+  "needs-human-human-action-needed-title": {
+    "kind": "label",
+    "text": "Your action is needed to verify"
   },
   "needs-human-project-agent-issue": {
     "kind": "needs-human",
@@ -426,10 +602,18 @@
       "mapping-ambiguous": "The paths {paths} match more than one mapping: {agents}. Fix the mapping with /argani:init and answer RETRY, or answer ARGANI."
     }
   },
+  "needs-human-project-agent-issue-title": {
+    "kind": "label",
+    "text": "Project agent cannot be used"
+  },
   "needs-human-protocol-approval": {
     "kind": "needs-human",
     "question": "The project protocol requires approval of {point} before going on. Approve?",
     "context": "Document: {file}. To change it, run /argani:task revise {task} <note>."
+  },
+  "needs-human-protocol-approval-title": {
+    "kind": "label",
+    "text": "Project protocol approval"
   },
   "needs-human-repeated-change-outside-task": {
     "kind": "needs-human",
@@ -441,15 +625,31 @@
     "question": "The {downstream} agent returned {document} for the {ordinal} time with the problems below. What should {upstream} change?",
     "context": "The two returns without you are used up. Your note goes to the {upstream} agent with these problems; to change the goal of the task, run /argani:task revise {task} <note>."
   },
+  "needs-human-returns-used-up-title": {
+    "kind": "label",
+    "text": "Document returned repeatedly"
+  },
   "needs-human-review-rounds-used-up": {
     "kind": "needs-human",
     "question": "Round {round} still has findings or failed criteria. What should the next round fix?",
     "context": "The two review rounds without you are used up. Your note opens one more round that starts with a spec check; CANCEL cancels the task."
   },
+  "needs-human-review-rounds-used-up-title": {
+    "kind": "label",
+    "text": "Review rounds used up"
+  },
   "needs-human-time-limit-above-maximum": {
     "kind": "needs-human",
     "question": "Approve a time limit of {proposed} for this task?",
     "context": "The project maximum is {maximum}. The orchestrator's reason: {reason}."
+  },
+  "needs-human-time-limit-above-maximum-title": {
+    "kind": "label",
+    "text": "Time limit above maximum"
+  },
+  "next-step-label": {
+    "kind": "label",
+    "text": "Next step:"
   },
   "no-diff-task-active": {
     "kind": "rejection",
@@ -556,6 +756,22 @@
     "cause": "The office failed to start: {problem}.",
     "action": "{next}"
   },
+  "office-start-failed-next-already-running": {
+    "kind": "label",
+    "text": "Stop it with argani office stop, then run argani office again."
+  },
+  "office-start-failed-next-not-ready": {
+    "kind": "label",
+    "text": "Fix the cause, then run argani office again."
+  },
+  "office-start-failed-problem-already-running": {
+    "kind": "label",
+    "text": "another office is still running for this argani home"
+  },
+  "office-start-failed-problem-not-ready": {
+    "kind": "label",
+    "text": "the office process was not ready within 5 seconds"
+  },
   "office-started": {
     "kind": "success",
     "cause": "Argani Office at {url}.",
@@ -565,6 +781,14 @@
     "kind": "error",
     "cause": "The office could not be stopped: {problem}.",
     "action": "Stop the `argani office serve` process of this Argani home manually, then run argani office again."
+  },
+  "office-stop-failed-problem-holder-unreadable": {
+    "kind": "label",
+    "text": "the process information of the office lock holder is unreadable"
+  },
+  "office-stop-failed-problem-still-running": {
+    "kind": "label",
+    "text": "the office process did not stop after a forced kill"
   },
   "office-stopped": {
     "kind": "success",
@@ -596,10 +820,26 @@
     "cause": "Argani could not create the argani terminal command: {problem}.",
     "action": "Run {path} office with its full path, or fix the problem and run /argani:init again."
   },
+  "path-link-failed-problem-not-created": {
+    "kind": "label",
+    "text": "{directory} could not be created: {detail}"
+  },
+  "path-link-failed-problem-other-program": {
+    "kind": "label",
+    "text": "{directory} contains an argani that belongs to another program"
+  },
+  "path-link-failed-problem-writable-by-others": {
+    "kind": "label",
+    "text": "{directory} is writable by other users"
+  },
   "path-link-missing": {
     "kind": "warning",
     "cause": "The argani command was installed in {directory}, but that directory is not on PATH.{problem}",
     "action": "Add the line {line} to your shell configuration file, then open a new terminal. Until then, run {path} office with its full path."
+  },
+  "path-link-missing-problem-block-write-failed": {
+    "kind": "label",
+    "text": " The PATH block could not be written to {file}: {detail}."
   },
   "placeholder-left": {
     "kind": "violation",
@@ -620,6 +860,110 @@
     "cause": "The configuration of project {project} is invalid: key {key}: {problem}{suggestion}.",
     "action": "Fix that value with /argani:init, or edit {file} and run the command again."
   },
+  "project-config-invalid-problem-above-limit": {
+    "kind": "label",
+    "text": "{value} is above the limit {limit}"
+  },
+  "project-config-invalid-problem-bad-pattern": {
+    "kind": "label",
+    "text": "does not match the pattern {pattern}"
+  },
+  "project-config-invalid-problem-duplicate-value": {
+    "kind": "label",
+    "text": "lists {value} more than once"
+  },
+  "project-config-invalid-problem-empty": {
+    "kind": "label",
+    "text": "must not be empty"
+  },
+  "project-config-invalid-problem-exactly-one": {
+    "kind": "label",
+    "text": "must have exactly one of {fields}"
+  },
+  "project-config-invalid-problem-folder-name-mismatch": {
+    "kind": "label",
+    "text": "must match the folder name {folder}"
+  },
+  "project-config-invalid-problem-handover-order": {
+    "kind": "label",
+    "text": "step {n} `{step}` by human is followed by `{next}` by argani, but human steps may only come after the last argani step; make the later steps human too, or give step {n} to argani"
+  },
+  "project-config-invalid-problem-immutable-prefix": {
+    "kind": "label",
+    "text": "cannot be changed once the project has tasks; the prefix stays {value}"
+  },
+  "project-config-invalid-problem-invalid-json": {
+    "kind": "label",
+    "text": "is not valid JSON at line {line}, column {column}"
+  },
+  "project-config-invalid-problem-legacy-data": {
+    "kind": "label",
+    "text": "comes from an older Argani (no schemaVersion); move {path} out of the argani home and register again"
+  },
+  "project-config-invalid-problem-missing-directory": {
+    "kind": "label",
+    "text": "directory {directory} does not exist; run again with in <dir>"
+  },
+  "project-config-invalid-problem-missing-key": {
+    "kind": "label",
+    "text": "is required"
+  },
+  "project-config-invalid-problem-missing-reference": {
+    "kind": "label",
+    "text": "refers to {value}, which is not in {source}"
+  },
+  "project-config-invalid-problem-multiline": {
+    "kind": "label",
+    "text": "must be a single line"
+  },
+  "project-config-invalid-problem-not-absolute": {
+    "kind": "label",
+    "text": "{path} must be an absolute path without `..`"
+  },
+  "project-config-invalid-problem-not-allowed-here": {
+    "kind": "label",
+    "text": "{value} is not allowed here"
+  },
+  "project-config-invalid-problem-not-allowed-value": {
+    "kind": "label",
+    "text": "value {value} is not one of the allowed values: {allowed}"
+  },
+  "project-config-invalid-problem-not-positive-integer": {
+    "kind": "label",
+    "text": "must be a positive integer"
+  },
+  "project-config-invalid-problem-not-relative": {
+    "kind": "label",
+    "text": "{path} must be relative to the project root without `..`"
+  },
+  "project-config-invalid-problem-overlaps-home": {
+    "kind": "label",
+    "text": "{path} is, is inside, or contains the argani home"
+  },
+  "project-config-invalid-problem-reserved-name": {
+    "kind": "label",
+    "text": "{value} is a reserved name"
+  },
+  "project-config-invalid-problem-unknown-key": {
+    "kind": "label",
+    "text": "is not a known key"
+  },
+  "project-config-invalid-problem-unreadable-file": {
+    "kind": "label",
+    "text": "{path} cannot be read"
+  },
+  "project-config-invalid-problem-used-by-project": {
+    "kind": "label",
+    "text": "{value} is already used by project {project}"
+  },
+  "project-config-invalid-problem-wrong-type": {
+    "kind": "label",
+    "text": "has the wrong type, expected {expected}"
+  },
+  "project-config-invalid-suggestion": {
+    "kind": "label",
+    "text": " (did you mean {similarKey}?)"
+  },
   "project-not-registered": {
     "kind": "error",
     "cause": "The directory {directory} is not registered as an Argani project.",
@@ -629,6 +973,10 @@
     "kind": "success",
     "cause": "The configuration of project {project} is saved in the Argani home. Nothing was written to the project directory.{handover}",
     "action": "Start a task with /argani:factory \"<description>\"."
+  },
+  "project-saved-handover-not-saved": {
+    "kind": "label",
+    "text": " No handover method was saved, so every task will enter Needs human at handover."
   },
   "question-choice-invalid": {
     "kind": "violation",
@@ -652,6 +1000,34 @@
     "cause": "The reason classification is not valid: {problem}.",
     "action": "The rating is not recorded; rate again, or rate in the office."
   },
+  "rating-classification-invalid-problem-incomplete": {
+    "kind": "label",
+    "text": "lines {numbers} are incomplete or duplicated"
+  },
+  "rating-classification-invalid-problem-request-missing": {
+    "kind": "label",
+    "text": "the `request` line is missing"
+  },
+  "rating-classification-invalid-problem-unknown-values": {
+    "kind": "label",
+    "text": "lines {numbers} use unknown or mismatched values"
+  },
+  "rating-level-critical": {
+    "kind": "label",
+    "text": "Critical"
+  },
+  "rating-level-major": {
+    "kind": "label",
+    "text": "Major"
+  },
+  "rating-level-minor": {
+    "kind": "label",
+    "text": "Minor"
+  },
+  "rating-level-none": {
+    "kind": "label",
+    "text": "Good point"
+  },
   "rating-none": {
     "kind": "rejection",
     "cause": "{task} {title} (project {project}) has no current rating.",
@@ -662,10 +1038,46 @@
     "cause": "Too many or too long reasons: {problem}.",
     "action": "Use at most 10 reasons of at most 500 characters each, 2,000 in total."
   },
+  "rating-reasons-too-long-problem-count": {
+    "kind": "label",
+    "text": "{count} reasons"
+  },
+  "rating-reasons-too-long-problem-reason-length": {
+    "kind": "label",
+    "text": "reason {number} has {count} characters"
+  },
+  "rating-reasons-too-long-problem-total": {
+    "kind": "label",
+    "text": "{count} characters in total"
+  },
   "rating-recorded": {
     "kind": "summary",
     "cause": "{task} {title} (project {project}) rated {score}% — {label}.",
     "action": "{next}"
+  },
+  "rating-recorded-label-acceptable-with-notes": {
+    "kind": "label",
+    "text": "Acceptable with notes"
+  },
+  "rating-recorded-label-as-expected": {
+    "kind": "label",
+    "text": "As expected"
+  },
+  "rating-recorded-label-needs-fix": {
+    "kind": "label",
+    "text": "Needs fixing"
+  },
+  "rating-recorded-label-not-as-requested": {
+    "kind": "label",
+    "text": "Not as requested"
+  },
+  "rating-recorded-next-failing": {
+    "kind": "label",
+    "text": "If it needs fixing: /argani:factory \"<description>\" --fixes {task}; or change it by rating again."
+  },
+  "rating-recorded-next-passing": {
+    "kind": "label",
+    "text": "Change it by rating again, or withdraw it with /argani:task rate {task} --withdraw."
   },
   "rating-row-invalid": {
     "kind": "rejection",
@@ -677,10 +1089,30 @@
     "cause": "No rating of {task} is waiting for this step.",
     "action": "{next}"
   },
+  "rating-step-missing-next-current-rating": {
+    "kind": "label",
+    "text": "The current rating is {score}%; rate again only if you want to change it."
+  },
+  "rating-step-missing-next-proposal": {
+    "kind": "label",
+    "text": "The rating is already recorded; nothing to do."
+  },
+  "rating-step-missing-next-rate-again": {
+    "kind": "label",
+    "text": "Rate it again: /argani:task rate {task} <reason>."
+  },
   "rating-task-not-done": {
     "kind": "rejection",
     "cause": "{task} {title} (project {project}) cannot be rated: {problem}.",
     "action": "Rate a Done, not cancelled task; see the Done column of /argani:board."
+  },
+  "rating-task-not-done-problem-cancelled": {
+    "kind": "label",
+    "text": "it was cancelled"
+  },
+  "rating-task-not-done-problem-not-done": {
+    "kind": "label",
+    "text": "not Done yet (column {column})"
   },
   "rating-withdrawn": {
     "kind": "summary",
@@ -777,6 +1209,42 @@
     "cause": "The order of the split parts of {task} is circular: {cycle}.",
     "action": "No task was created; run /argani:factory {task} again."
   },
+  "state-cancelled": {
+    "kind": "label",
+    "text": "Cancelled"
+  },
+  "state-done": {
+    "kind": "label",
+    "text": "Done"
+  },
+  "state-error": {
+    "kind": "label",
+    "text": "Error"
+  },
+  "state-info": {
+    "kind": "label",
+    "text": "Info"
+  },
+  "state-recorded": {
+    "kind": "label",
+    "text": "Recorded"
+  },
+  "state-refused": {
+    "kind": "label",
+    "text": "Refused"
+  },
+  "state-running": {
+    "kind": "label",
+    "text": "Running"
+  },
+  "state-waiting-for-you": {
+    "kind": "label",
+    "text": "Waiting for you"
+  },
+  "state-warning": {
+    "kind": "label",
+    "text": "Warning"
+  },
   "status-invalid": {
     "kind": "violation",
     "text": "There must be exactly one Status line: 'Status: draft' or 'Status: approved by <argani|human> on <YYYY-MM-DD>'."
@@ -800,6 +1268,10 @@
     "cause": "{task} {title} (project {project}): {reason}.",
     "action": "Nothing to do; this task is shown in the Done column marked as cancelled."
   },
+  "task-cancelled-reason-none": {
+    "kind": "label",
+    "text": "no reason given"
+  },
   "task-closed": {
     "kind": "rejection",
     "cause": "The task {task} is already {state} and is not reopened.",
@@ -809,6 +1281,14 @@
     "kind": "error",
     "cause": "The task data of {task} in {file} cannot be read: {problem}.",
     "action": "{fix}"
+  },
+  "task-data-invalid-fix-claim-file": {
+    "kind": "label",
+    "text": "Nothing to do; the claim file is written again when the task is run again with /argani:factory {task}."
+  },
+  "task-data-invalid-fix-task-file": {
+    "kind": "label",
+    "text": "Run /argani:factory in <working directory> {task} to write it again; split and order links are not restored."
   },
   "task-done": {
     "kind": "summary",
@@ -825,10 +1305,30 @@
     "cause": "The continuation link of {task} to {origin} {change}.",
     "action": "Nothing to do; the board shows the new link."
   },
+  "task-link-changed-change-created": {
+    "kind": "label",
+    "text": "was created as {kind}"
+  },
+  "task-link-changed-change-removed": {
+    "kind": "label",
+    "text": "was removed"
+  },
+  "task-link-changed-change-updated": {
+    "kind": "label",
+    "text": "is now {kind}"
+  },
   "task-link-detected": {
     "kind": "info",
     "cause": "Link detected: {task} is a {kind} of {origin} ({reason}).",
     "action": "If wrong, run /argani:task link {task} --type {otherKind} or /argani:task link {task} --remove {origin}."
+  },
+  "task-link-detected-kind-fix": {
+    "kind": "label",
+    "text": "fix"
+  },
+  "task-link-detected-kind-follow-up": {
+    "kind": "label",
+    "text": "follow-up"
   },
   "task-link-exists": {
     "kind": "rejection",
@@ -839,6 +1339,10 @@
     "kind": "rejection",
     "cause": "{task} has no continuation link{target}.",
     "action": "See its link with /argani:board; create a link with /argani:task link {task} --to <origin-task> --type fix|follow-up."
+  },
+  "task-link-not-found-target": {
+    "kind": "label",
+    "text": " to {origin}"
   },
   "task-link-rejected": {
     "kind": "warning",
@@ -880,10 +1384,30 @@
     "cause": "Split: {newTask} {title} (from {task}; {reason}).",
     "action": "Run /argani:factory {newTask} to work on it{order}."
   },
+  "task-split-order-after": {
+    "kind": "label",
+    "text": " after {previous} is Done"
+  },
+  "task-split-reason-ac-limit": {
+    "kind": "label",
+    "text": "AC limit {limit}"
+  },
+  "task-split-reason-independent-areas": {
+    "kind": "label",
+    "text": "independent areas"
+  },
+  "task-split-reason-separate-results": {
+    "kind": "label",
+    "text": "separately deliverable results"
+  },
   "task-started": {
     "kind": "success",
     "cause": "{task} {title}{relation}.",
     "action": "Nothing to do; the factory is working on this task in this session."
+  },
+  "task-started-relation-fix": {
+    "kind": "label",
+    "text": " (fix of {origin})"
   },
   "task-taken-over": {
     "kind": "info",
@@ -894,6 +1418,50 @@
     "kind": "error",
     "cause": "Task {task} cannot be read: {problem}.",
     "action": "{fix}"
+  },
+  "task-unreadable-fix-invalid-folder-name": {
+    "kind": "label",
+    "text": "Rename the folder {file} to <nn>-<slug> with a number not yet used in that project, or move that folder out of tasks/."
+  },
+  "task-unreadable-fix-repair-or-cancel": {
+    "kind": "label",
+    "text": "Fix {file}, or cancel the task: /argani:task cancel {task}."
+  },
+  "task-unreadable-fix-revision-stopped": {
+    "kind": "label",
+    "text": "Run /argani:task revise {task} <note> (write the note again; the earlier note was not saved)."
+  },
+  "task-unreadable-fix-unreadable": {
+    "kind": "label",
+    "text": "Fix {file}."
+  },
+  "task-unreadable-problem-invalid-folder-name": {
+    "kind": "label",
+    "text": "the task folder name {file} is not valid"
+  },
+  "task-unreadable-problem-invalid-round": {
+    "kind": "label",
+    "text": "{file} is not a valid round"
+  },
+  "task-unreadable-problem-missing": {
+    "kind": "label",
+    "text": "{file} is missing"
+  },
+  "task-unreadable-problem-revision-stopped": {
+    "kind": "label",
+    "text": "revision {number} stopped before it finished"
+  },
+  "task-unreadable-problem-unknown-layout": {
+    "kind": "label",
+    "text": "the task files in {file} do not match any known state"
+  },
+  "task-unreadable-problem-unreadable": {
+    "kind": "label",
+    "text": "{file} cannot be read"
+  },
+  "task-unreadable-title": {
+    "kind": "label",
+    "text": "Task cannot be read"
   },
   "time-limit-exceeded": {
     "kind": "warning",

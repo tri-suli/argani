@@ -91,6 +91,18 @@
     "cause": "{action} untuk task {task} sedang berjalan di {holder}.",
     "action": "Tunggu aksi itu selesai, lalu jalankan /argani:factory {task} lagi."
   },
+  "action-running-action-check-drift": {
+    "kind": "label",
+    "text": "pemeriksaan drift"
+  },
+  "action-running-holder-known": {
+    "kind": "label",
+    "text": "proses {pid}"
+  },
+  "action-running-holder-unknown": {
+    "kind": "label",
+    "text": "proses lain"
+  },
   "answer-invalid": {
     "kind": "rejection",
     "cause": "Jawaban untuk pertanyaan {question} ({kind}) tidak sah: {problem}.",
@@ -100,6 +112,14 @@
     "kind": "success",
     "cause": "Jawaban untuk {task} {title} (proyek {project}).",
     "action": "{next}"
+  },
+  "answer-recorded-next-no-session": {
+    "kind": "label",
+    "text": "Jalankan /argani:factory {task} untuk melanjutkan."
+  },
+  "answer-recorded-next-session": {
+    "kind": "label",
+    "text": "Sesi orkestrator akan melanjutkan task ini."
   },
   "answer-wait-timeout": {
     "kind": "info",
@@ -131,10 +151,54 @@
     "cause": "Perintah argani di terminal dicopot: {removed}.{notes}",
     "action": "Copot juga plugin dengan claude plugin uninstall argani@argani bila belum. Data board di {home} tidak dihapus; hapus folder itu sendiri bila Anda ingin menghapus semua data board."
   },
+  "bin-uninstalled-notes-office-running": {
+    "kind": "label",
+    "text": " Office masih berjalan; hentikan dengan /argani:office stop di Claude Code."
+  },
+  "bin-uninstalled-notes-path-block": {
+    "kind": "label",
+    "text": " Blok PATH di {file} tidak dikenali; hapus sendiri baris {line}."
+  },
+  "bin-uninstalled-notes-skipped": {
+    "kind": "label",
+    "text": " Tidak ditemukan dan dilewati: {skipped}."
+  },
+  "bin-uninstalled-removed-none": {
+    "kind": "label",
+    "text": "tidak ada"
+  },
   "binary-copy-failed": {
     "kind": "warning",
     "cause": "Argani tidak bisa menyalin binary ke {path}: {problem}.",
     "action": "{next}"
+  },
+  "binary-copy-failed-next-disk": {
+    "kind": "label",
+    "text": "Perintah Argani di Claude Code tetap berjalan; kosongkan ruang disk lalu jalankan /argani:init lagi."
+  },
+  "binary-copy-failed-next-lock": {
+    "kind": "label",
+    "text": "Perintah Argani di Claude Code tetap berjalan; jalankan perintah Argani lagi beberapa saat lagi."
+  },
+  "binary-copy-failed-next-other": {
+    "kind": "label",
+    "text": "Perintah Argani di Claude Code tetap berjalan; perbaiki masalah itu lalu jalankan /argani:init lagi."
+  },
+  "binary-copy-failed-next-permission": {
+    "kind": "label",
+    "text": "Perintah Argani di Claude Code tetap berjalan; beri izin tulis pada {path} lalu jalankan /argani:init lagi."
+  },
+  "binary-copy-failed-problem-disk": {
+    "kind": "label",
+    "text": "disk penuh"
+  },
+  "binary-copy-failed-problem-lock": {
+    "kind": "label",
+    "text": "perintah Argani lain sedang menyalin"
+  },
+  "binary-copy-failed-problem-permission": {
+    "kind": "label",
+    "text": "tidak ada izin menulis"
   },
   "binary-copy-newer": {
     "kind": "warning",
@@ -182,6 +246,14 @@
     "kind": "error",
     "cause": "Perintah diff `{command}` untuk task {task} {reason}: {output}.",
     "action": "Periksa diffCommand di konfigurasi proyek, lalu jalankan /argani:factory {task} lagi."
+  },
+  "diff-command-failed-reason-exit-code": {
+    "kind": "label",
+    "text": "gagal dengan exit code {code}"
+  },
+  "diff-command-failed-reason-timeout": {
+    "kind": "label",
+    "text": "melewati batas 120 detik"
   },
   "drift-detected": {
     "kind": "progress",
@@ -260,10 +332,26 @@
     "cause": "Berkas home.json di {home} tidak sah: {problem}.",
     "action": "Perbaiki isinya menjadi objek JSON dengan schemaVersion bilangan bulat positif (misalnya {{\"schemaVersion\": 1}}), lalu ulangi perintah."
   },
+  "home-file-invalid-problem-not-object": {
+    "kind": "label",
+    "text": "bukan JSON objek yang terbaca"
+  },
+  "home-file-invalid-problem-schema-version": {
+    "kind": "label",
+    "text": "`schemaVersion` tidak ada atau bukan bilangan bulat positif"
+  },
   "home-filesystem-unreliable": {
     "kind": "warning",
     "cause": "Argani home {path} berada di {kind}; kunci berkas dan penggantian nama atomik di sana mungkin tidak andal.",
     "action": "Bila ada galat atau data tampak rusak, pindahkan argani home ke disk lokal (isi ARGANI_HOME). Peringatan ini tidak diulang."
+  },
+  "home-filesystem-unreliable-kind-cloud-synced": {
+    "kind": "label",
+    "text": "folder yang disinkronkan layanan awan"
+  },
+  "home-filesystem-unreliable-kind-network": {
+    "kind": "label",
+    "text": "sistem berkas jaringan"
   },
   "home-legacy-data": {
     "kind": "error",
@@ -310,6 +398,22 @@
     "cause": "Usulan tidak sah: {problem}.",
     "action": "Tidak ada usulan yang dibuat; penilaian tetap tercatat."
   },
+  "improvement-invalid-problem-already-active": {
+    "kind": "label",
+    "text": "pelajaran itu sudah aktif"
+  },
+  "improvement-invalid-problem-shape": {
+    "kind": "label",
+    "text": "bentuknya salah"
+  },
+  "improvement-invalid-problem-target": {
+    "kind": "label",
+    "text": "sasarannya tidak sah"
+  },
+  "improvement-invalid-problem-too-long": {
+    "kind": "label",
+    "text": "terlalu panjang"
+  },
   "improvement-later": {
     "kind": "summary",
     "cause": "Usulan {id} ditunda.",
@@ -324,6 +428,26 @@
     "kind": "info",
     "cause": "Usulan {id} untuk {target} ({coverage}).",
     "action": "Jawab APPROVE (setujui), REJECT (tolak), atau LATER (putuskan nanti); bila ada lebih dari satu usulan, sertakan ID, misalnya APPROVE {id}."
+  },
+  "improvement-proposed-agent-runs-only": {
+    "kind": "label",
+    "text": "Hanya berlaku pada jalan Agen Argani."
+  },
+  "improvement-proposed-coverage-all": {
+    "kind": "label",
+    "text": "semua proyek"
+  },
+  "improvement-proposed-coverage-project": {
+    "kind": "label",
+    "text": "proyek {project}"
+  },
+  "improvement-proposed-lesson": {
+    "kind": "label",
+    "text": "Pelajaran:"
+  },
+  "improvement-proposed-reason": {
+    "kind": "label",
+    "text": "Alasan:"
   },
   "improvement-rejected": {
     "kind": "summary",
@@ -370,10 +494,34 @@
     "cause": "Baris pelajaran di {path} diabaikan: {problem}.",
     "action": "Hapus baris itu di editor Anda sendiri, di luar Claude Code; ubah isi pelajaran lewat usulan baru."
   },
+  "lessons-invalid-problem-damaged": {
+    "kind": "label",
+    "text": "bentuknya rusak"
+  },
+  "lessons-invalid-problem-differs": {
+    "kind": "label",
+    "text": "teksnya berbeda dari yang disetujui"
+  },
+  "lessons-invalid-problem-not-approved": {
+    "kind": "label",
+    "text": "belum disetujui"
+  },
+  "lessons-invalid-problem-wrong-file": {
+    "kind": "label",
+    "text": "berada di berkas yang salah"
+  },
   "lock-timeout": {
     "kind": "rejection",
     "cause": "{target} sedang diubah oleh {holder}, yang belum selesai dalam {seconds} detik.",
     "action": "Tunggu sebentar, lalu ulangi."
+  },
+  "lock-timeout-holder-known": {
+    "kind": "label",
+    "text": "aksi lain ({action}, proses {pid})"
+  },
+  "lock-timeout-holder-unknown": {
+    "kind": "label",
+    "text": "aksi lain"
   },
   "macos-version-unsupported": {
     "kind": "error",
@@ -390,20 +538,40 @@
     "cause": "{name} juga dipakai oleh {other} ({location}); Argani memakai {used}.",
     "action": "{next}"
   },
+  "name-conflict-next-component": {
+    "kind": "label",
+    "text": "Tidak ada yang perlu dilakukan; ganti nama {other} bila ingin menghindari kebingungan."
+  },
+  "name-conflict-next-path": {
+    "kind": "label",
+    "text": "Jalankan {used} office dengan path lengkap, atau letakkan {directory} sebelum direktori {location} di PATH."
+  },
   "needs-human-agent-failed": {
     "kind": "needs-human",
     "question": "Coba jalankan Agen {agent} lagi?",
     "context": "Agen {agent} berhenti dua kali di {stage} tanpa hasil yang lulus. Pelanggaran terakhir: {violations}."
+  },
+  "needs-human-agent-failed-title": {
+    "kind": "label",
+    "text": "Agen gagal"
   },
   "needs-human-agent-question": {
     "kind": "needs-human",
     "question": "Agen {agent} butuh keputusan Anda untuk {stage}.",
     "context": "Untuk mengubah klaim AC, jalankan /argani:task revise {task} <catatan>; jawaban lain berarti spec dilanjutkan dengan klaim apa adanya."
   },
+  "needs-human-agent-question-title": {
+    "kind": "label",
+    "text": "Keputusan atau data dibutuhkan"
+  },
   "needs-human-change-outside-task": {
     "kind": "needs-human",
     "question": "Perubahan setelah APPROVE di ronde {round} ditolak review. Apa yang harus dilakukan?",
     "context": "Perubahan itu tidak dibatalkan Argani. Catatan Anda membuka ronde perbaikan yang diawali spec check; CANCEL membatalkan task."
+  },
+  "needs-human-change-outside-task-title": {
+    "kind": "label",
+    "text": "Perubahan di luar task"
   },
   "needs-human-handover-uncertain": {
     "kind": "needs-human",
@@ -413,10 +581,18 @@
       "step-problem": "Langkah {step} memakai {tool} yang {problem}."
     }
   },
+  "needs-human-handover-uncertain-title": {
+    "kind": "label",
+    "text": "Penyerahan butuh Anda"
+  },
   "needs-human-human-action-needed": {
     "kind": "needs-human",
     "question": "Jalankan langkah untuk setiap AC di bawah, lalu jawab hasilnya: PASS atau FAIL per AC.",
     "context": "Semua checklist dan AC lain ronde {round} lulus. AC ini butuh aksi langsung Anda ({reasons})."
+  },
+  "needs-human-human-action-needed-title": {
+    "kind": "label",
+    "text": "Aksi Anda dibutuhkan untuk verifikasi"
   },
   "needs-human-project-agent-issue": {
     "kind": "needs-human",
@@ -426,10 +602,18 @@
       "mapping-ambiguous": "Path {paths} cocok dengan lebih dari satu pemetaan: {agents}. Perbaiki pemetaan lewat /argani:init lalu jawab RETRY, atau jawab ARGANI."
     }
   },
+  "needs-human-project-agent-issue-title": {
+    "kind": "label",
+    "text": "Subagen proyek tidak bisa dipakai"
+  },
   "needs-human-protocol-approval": {
     "kind": "needs-human",
     "question": "Protokol proyek mewajibkan persetujuan {point} sebelum dilanjutkan. Setujui?",
     "context": "Dokumen: {file}. Untuk mengubahnya, jalankan /argani:task revise {task} <catatan>."
+  },
+  "needs-human-protocol-approval-title": {
+    "kind": "label",
+    "text": "Persetujuan protokol proyek"
   },
   "needs-human-repeated-change-outside-task": {
     "kind": "needs-human",
@@ -441,15 +625,31 @@
     "question": "Agen {downstream} mengembalikan {document} untuk ke-{ordinal} kalinya dengan masalah di bawah. Apa yang harus diubah {upstream}?",
     "context": "Dua pengembalian tanpa Anda sudah terpakai. Catatan Anda diteruskan ke Agen {upstream} bersama masalah ini; untuk mengubah tujuan task, jalankan /argani:task revise {task} <catatan>."
   },
+  "needs-human-returns-used-up-title": {
+    "kind": "label",
+    "text": "Dokumen dikembalikan berulang"
+  },
   "needs-human-review-rounds-used-up": {
     "kind": "needs-human",
     "question": "Ronde {round} masih punya temuan atau AC yang gagal. Apa yang harus diperbaiki di ronde berikutnya?",
     "context": "Dua ronde review tanpa Anda sudah terpakai. Catatan Anda membuka satu ronde lagi yang diawali spec check; CANCEL membatalkan task."
   },
+  "needs-human-review-rounds-used-up-title": {
+    "kind": "label",
+    "text": "Ronde review habis"
+  },
   "needs-human-time-limit-above-maximum": {
     "kind": "needs-human",
     "question": "Setujui batas waktu {proposed} untuk task ini?",
     "context": "Batas maksimal proyek {maximum}. Alasan orkestrator: {reason}."
+  },
+  "needs-human-time-limit-above-maximum-title": {
+    "kind": "label",
+    "text": "Batas waktu melebihi maksimal"
+  },
+  "next-step-label": {
+    "kind": "label",
+    "text": "Langkah berikut:"
   },
   "no-diff-task-active": {
     "kind": "rejection",
@@ -556,6 +756,22 @@
     "cause": "Office gagal dijalankan: {problem}.",
     "action": "{next}"
   },
+  "office-start-failed-next-already-running": {
+    "kind": "label",
+    "text": "Hentikan dengan argani office stop lalu jalankan lagi argani office."
+  },
+  "office-start-failed-next-not-ready": {
+    "kind": "label",
+    "text": "Perbaiki sebabnya lalu jalankan lagi argani office."
+  },
+  "office-start-failed-problem-already-running": {
+    "kind": "label",
+    "text": "office lain masih hidup untuk argani home ini"
+  },
+  "office-start-failed-problem-not-ready": {
+    "kind": "label",
+    "text": "proses office tidak siap dalam 5 detik"
+  },
   "office-started": {
     "kind": "success",
     "cause": "Argani Office di {url}.",
@@ -565,6 +781,14 @@
     "kind": "error",
     "cause": "Office tidak bisa dihentikan: {problem}.",
     "action": "Hentikan proses `argani office serve` milik argani home ini secara manual, lalu jalankan argani office lagi."
+  },
+  "office-stop-failed-problem-holder-unreadable": {
+    "kind": "label",
+    "text": "keterangan proses pemegang kunci office tidak terbaca"
+  },
+  "office-stop-failed-problem-still-running": {
+    "kind": "label",
+    "text": "proses office tidak berhenti setelah dihentikan paksa"
   },
   "office-stopped": {
     "kind": "success",
@@ -596,10 +820,26 @@
     "cause": "Argani tidak bisa membuat perintah argani di terminal: {problem}.",
     "action": "Jalankan {path} office dengan path lengkap, atau perbaiki masalah itu lalu jalankan /argani:init lagi."
   },
+  "path-link-failed-problem-not-created": {
+    "kind": "label",
+    "text": "{directory} tidak bisa dibuat: {detail}"
+  },
+  "path-link-failed-problem-other-program": {
+    "kind": "label",
+    "text": "{directory} berisi argani milik program lain"
+  },
+  "path-link-failed-problem-writable-by-others": {
+    "kind": "label",
+    "text": "{directory} bisa ditulis pengguna lain"
+  },
   "path-link-missing": {
     "kind": "warning",
     "cause": "Perintah argani dipasang di {directory}, tetapi direktori itu belum ada di PATH.{problem}",
     "action": "Tambahkan baris {line} ke berkas konfigurasi shell Anda, lalu buka terminal baru. Sebelum itu, jalankan {path} office dengan path lengkap."
+  },
+  "path-link-missing-problem-block-write-failed": {
+    "kind": "label",
+    "text": " Blok PATH tidak bisa ditulis ke {file}: {detail}."
   },
   "placeholder-left": {
     "kind": "violation",
@@ -620,6 +860,110 @@
     "cause": "Konfigurasi proyek {project} tidak valid: kunci {key}: {problem}{suggestion}.",
     "action": "Perbaiki nilai itu lewat /argani:init, atau sunting {file} lalu ulangi perintah."
   },
+  "project-config-invalid-problem-above-limit": {
+    "kind": "label",
+    "text": "{value} di atas batas {limit}"
+  },
+  "project-config-invalid-problem-bad-pattern": {
+    "kind": "label",
+    "text": "tidak sesuai pola {pattern}"
+  },
+  "project-config-invalid-problem-duplicate-value": {
+    "kind": "label",
+    "text": "memuat {value} lebih dari sekali"
+  },
+  "project-config-invalid-problem-empty": {
+    "kind": "label",
+    "text": "tidak boleh kosong"
+  },
+  "project-config-invalid-problem-exactly-one": {
+    "kind": "label",
+    "text": "harus memuat tepat satu dari {fields}"
+  },
+  "project-config-invalid-problem-folder-name-mismatch": {
+    "kind": "label",
+    "text": "harus sama dengan nama folder {folder}"
+  },
+  "project-config-invalid-problem-handover-order": {
+    "kind": "label",
+    "text": "langkah ke-{n} `{step}` oleh human diikuti `{next}` oleh argani, padahal langkah human hanya boleh sesudah langkah argani terakhir; jadikan langkah sesudahnya human juga, atau serahkan langkah ke-{n} kepada argani"
+  },
+  "project-config-invalid-problem-immutable-prefix": {
+    "kind": "label",
+    "text": "tidak bisa diubah sesudah proyek punya task; awalan tetap {value}"
+  },
+  "project-config-invalid-problem-invalid-json": {
+    "kind": "label",
+    "text": "bukan JSON yang sah di baris {line}, kolom {column}"
+  },
+  "project-config-invalid-problem-legacy-data": {
+    "kind": "label",
+    "text": "berasal dari Argani lama (tanpa schemaVersion); pindahkan {path} keluar dari argani home lalu daftarkan ulang"
+  },
+  "project-config-invalid-problem-missing-directory": {
+    "kind": "label",
+    "text": "direktori {directory} tidak ada; ulangi dengan in <dir>"
+  },
+  "project-config-invalid-problem-missing-key": {
+    "kind": "label",
+    "text": "wajib ada"
+  },
+  "project-config-invalid-problem-missing-reference": {
+    "kind": "label",
+    "text": "merujuk {value} yang tidak ada di {source}"
+  },
+  "project-config-invalid-problem-multiline": {
+    "kind": "label",
+    "text": "harus satu baris"
+  },
+  "project-config-invalid-problem-not-absolute": {
+    "kind": "label",
+    "text": "{path} harus path absolut tanpa `..`"
+  },
+  "project-config-invalid-problem-not-allowed-here": {
+    "kind": "label",
+    "text": "{value} tidak boleh dipakai di sini"
+  },
+  "project-config-invalid-problem-not-allowed-value": {
+    "kind": "label",
+    "text": "nilai {value} tidak ada di daftar yang sah: {allowed}"
+  },
+  "project-config-invalid-problem-not-positive-integer": {
+    "kind": "label",
+    "text": "harus bilangan bulat positif"
+  },
+  "project-config-invalid-problem-not-relative": {
+    "kind": "label",
+    "text": "{path} harus path relatif terhadap akar proyek tanpa `..`"
+  },
+  "project-config-invalid-problem-overlaps-home": {
+    "kind": "label",
+    "text": "{path} sama dengan, di dalam, atau memuat argani home"
+  },
+  "project-config-invalid-problem-reserved-name": {
+    "kind": "label",
+    "text": "{value} adalah nama yang dicadangkan"
+  },
+  "project-config-invalid-problem-unknown-key": {
+    "kind": "label",
+    "text": "tidak dikenal"
+  },
+  "project-config-invalid-problem-unreadable-file": {
+    "kind": "label",
+    "text": "{path} tidak bisa dibaca"
+  },
+  "project-config-invalid-problem-used-by-project": {
+    "kind": "label",
+    "text": "{value} sudah dipakai proyek {project}"
+  },
+  "project-config-invalid-problem-wrong-type": {
+    "kind": "label",
+    "text": "tipenya salah, seharusnya {expected}"
+  },
+  "project-config-invalid-suggestion": {
+    "kind": "label",
+    "text": " (mungkin maksudnya {similarKey})"
+  },
   "project-not-registered": {
     "kind": "error",
     "cause": "Direktori {directory} belum terdaftar sebagai proyek Argani.",
@@ -629,6 +973,10 @@
     "kind": "success",
     "cause": "Konfigurasi proyek {project} disimpan di argani home. Tidak ada yang ditulis ke direktori proyek.{handover}",
     "action": "Mulai task dengan /argani:factory \"<deskripsi>\"."
+  },
+  "project-saved-handover-not-saved": {
+    "kind": "label",
+    "text": " Cara penyerahan tidak disimpan, sehingga setiap task akan masuk Needs human saat penyerahan."
   },
   "question-choice-invalid": {
     "kind": "violation",
@@ -652,6 +1000,34 @@
     "cause": "Klasifikasi alasan tidak sah: {problem}.",
     "action": "Penilaian belum tercatat; nilai lagi, atau nilai lewat office."
   },
+  "rating-classification-invalid-problem-incomplete": {
+    "kind": "label",
+    "text": "baris {numbers} tidak lengkap atau ganda"
+  },
+  "rating-classification-invalid-problem-request-missing": {
+    "kind": "label",
+    "text": "baris `request` tidak ada"
+  },
+  "rating-classification-invalid-problem-unknown-values": {
+    "kind": "label",
+    "text": "baris {numbers} memakai nilai yang tidak dikenal atau tidak berpasangan"
+  },
+  "rating-level-critical": {
+    "kind": "label",
+    "text": "Kritis"
+  },
+  "rating-level-major": {
+    "kind": "label",
+    "text": "Besar"
+  },
+  "rating-level-minor": {
+    "kind": "label",
+    "text": "Kecil"
+  },
+  "rating-level-none": {
+    "kind": "label",
+    "text": "Hal baik"
+  },
   "rating-none": {
     "kind": "rejection",
     "cause": "{task} {title} (proyek {project}) tidak punya penilaian yang berlaku.",
@@ -662,10 +1038,46 @@
     "cause": "Alasan terlalu banyak atau terlalu panjang: {problem}.",
     "action": "Pakai paling banyak 10 alasan, masing-masing paling banyak 500 karakter, total 2.000 karakter."
   },
+  "rating-reasons-too-long-problem-count": {
+    "kind": "label",
+    "text": "{count} alasan"
+  },
+  "rating-reasons-too-long-problem-reason-length": {
+    "kind": "label",
+    "text": "alasan {number} punya {count} karakter"
+  },
+  "rating-reasons-too-long-problem-total": {
+    "kind": "label",
+    "text": "total {count} karakter"
+  },
   "rating-recorded": {
     "kind": "summary",
     "cause": "{task} {title} (proyek {project}) dinilai {score}% — {label}.",
     "action": "{next}"
+  },
+  "rating-recorded-label-acceptable-with-notes": {
+    "kind": "label",
+    "text": "Sesuai dengan catatan"
+  },
+  "rating-recorded-label-as-expected": {
+    "kind": "label",
+    "text": "Hasil sesuai"
+  },
+  "rating-recorded-label-needs-fix": {
+    "kind": "label",
+    "text": "Perlu diperbaiki"
+  },
+  "rating-recorded-label-not-as-requested": {
+    "kind": "label",
+    "text": "Tidak sesuai"
+  },
+  "rating-recorded-next-failing": {
+    "kind": "label",
+    "text": "Bila perlu diperbaiki: /argani:factory \"<deskripsi>\" --fixes {task}; atau ubah dengan menilai lagi."
+  },
+  "rating-recorded-next-passing": {
+    "kind": "label",
+    "text": "Ubah dengan menilai lagi, atau tarik dengan /argani:task rate {task} --withdraw."
   },
   "rating-row-invalid": {
     "kind": "rejection",
@@ -677,10 +1089,30 @@
     "cause": "Tidak ada penilaian {task} yang menunggu langkah ini.",
     "action": "{next}"
   },
+  "rating-step-missing-next-current-rating": {
+    "kind": "label",
+    "text": "Penilaian yang berlaku {score}%; nilai lagi hanya bila ingin mengubahnya."
+  },
+  "rating-step-missing-next-proposal": {
+    "kind": "label",
+    "text": "Penilaian sudah tercatat; tidak ada yang perlu dilakukan."
+  },
+  "rating-step-missing-next-rate-again": {
+    "kind": "label",
+    "text": "Nilai lagi: /argani:task rate {task} <alasan>."
+  },
   "rating-task-not-done": {
     "kind": "rejection",
     "cause": "{task} {title} (proyek {project}) tidak bisa dinilai: {problem}.",
     "action": "Nilai task Done yang tidak batal; lihat kolom Done di /argani:board."
+  },
+  "rating-task-not-done-problem-cancelled": {
+    "kind": "label",
+    "text": "sudah dibatalkan"
+  },
+  "rating-task-not-done-problem-not-done": {
+    "kind": "label",
+    "text": "belum Done (kolom {column})"
   },
   "rating-withdrawn": {
     "kind": "summary",
@@ -777,6 +1209,42 @@
     "cause": "Urutan bagian pemecahan {task} melingkar: {cycle}.",
     "action": "Tidak ada task yang dibuat; jalankan /argani:factory {task} lagi."
   },
+  "state-cancelled": {
+    "kind": "label",
+    "text": "Dibatalkan"
+  },
+  "state-done": {
+    "kind": "label",
+    "text": "Selesai"
+  },
+  "state-error": {
+    "kind": "label",
+    "text": "Galat"
+  },
+  "state-info": {
+    "kind": "label",
+    "text": "Info"
+  },
+  "state-recorded": {
+    "kind": "label",
+    "text": "Tercatat"
+  },
+  "state-refused": {
+    "kind": "label",
+    "text": "Ditolak"
+  },
+  "state-running": {
+    "kind": "label",
+    "text": "Berjalan"
+  },
+  "state-waiting-for-you": {
+    "kind": "label",
+    "text": "Menunggu Anda"
+  },
+  "state-warning": {
+    "kind": "label",
+    "text": "Peringatan"
+  },
   "status-invalid": {
     "kind": "violation",
     "text": "Baris Status harus tepat satu: 'Status: draft' atau 'Status: approved by <argani|human> on <YYYY-MM-DD>'."
@@ -800,6 +1268,10 @@
     "cause": "{task} {title} (proyek {project}): {reason}.",
     "action": "Tidak ada yang perlu dilakukan; task ini tampil di kolom Done dengan penanda batal."
   },
+  "task-cancelled-reason-none": {
+    "kind": "label",
+    "text": "tanpa alasan"
+  },
   "task-closed": {
     "kind": "rejection",
     "cause": "Task {task} sudah {state} dan tidak dibuka ulang.",
@@ -809,6 +1281,14 @@
     "kind": "error",
     "cause": "Data task {task} di {file} tidak terbaca: {problem}.",
     "action": "{fix}"
+  },
+  "task-data-invalid-fix-claim-file": {
+    "kind": "label",
+    "text": "Tidak ada yang perlu dilakukan; berkas klaim ditulis ulang saat task dijalankan lagi dengan /argani:factory {task}."
+  },
+  "task-data-invalid-fix-task-file": {
+    "kind": "label",
+    "text": "Jalankan /argani:factory in <direktori kerja> {task} untuk menulisnya ulang; tautan pemecahan dan urutan tidak dipulihkan."
   },
   "task-done": {
     "kind": "summary",
@@ -825,10 +1305,30 @@
     "cause": "Tautan lanjutan {task} ke {origin} {change}.",
     "action": "Tidak ada yang perlu dilakukan; board menampilkan tautan yang baru."
   },
+  "task-link-changed-change-created": {
+    "kind": "label",
+    "text": "dibuat sebagai {kind}"
+  },
+  "task-link-changed-change-removed": {
+    "kind": "label",
+    "text": "dihapus"
+  },
+  "task-link-changed-change-updated": {
+    "kind": "label",
+    "text": "kini {kind}"
+  },
   "task-link-detected": {
     "kind": "info",
     "cause": "Tautan dikenali: {task} adalah {kind} dari {origin} ({reason}).",
     "action": "Bila salah, jalankan /argani:task link {task} --type {otherKind} atau /argani:task link {task} --remove {origin}."
+  },
+  "task-link-detected-kind-fix": {
+    "kind": "label",
+    "text": "perbaikan (fix)"
+  },
+  "task-link-detected-kind-follow-up": {
+    "kind": "label",
+    "text": "lanjutan (follow-up)"
   },
   "task-link-exists": {
     "kind": "rejection",
@@ -839,6 +1339,10 @@
     "kind": "rejection",
     "cause": "{task} tidak punya tautan lanjutan{target}.",
     "action": "Lihat tautannya dengan /argani:board; buat tautan dengan /argani:task link {task} --to <task-asal> --type fix|follow-up."
+  },
+  "task-link-not-found-target": {
+    "kind": "label",
+    "text": " ke {origin}"
   },
   "task-link-rejected": {
     "kind": "warning",
@@ -880,10 +1384,30 @@
     "cause": "Dipecah: {newTask} {title} (dari {task}; {reason}).",
     "action": "Jalankan /argani:factory {newTask} untuk mengerjakannya{order}."
   },
+  "task-split-order-after": {
+    "kind": "label",
+    "text": " setelah {previous} Done"
+  },
+  "task-split-reason-ac-limit": {
+    "kind": "label",
+    "text": "batas AC {limit}"
+  },
+  "task-split-reason-independent-areas": {
+    "kind": "label",
+    "text": "area yang tidak saling bergantung"
+  },
+  "task-split-reason-separate-results": {
+    "kind": "label",
+    "text": "hasil yang bisa diserahkan terpisah"
+  },
   "task-started": {
     "kind": "success",
     "cause": "{task} {title}{relation}.",
     "action": "Tidak ada yang perlu dilakukan; factory mengerjakan task ini di sesi ini."
+  },
+  "task-started-relation-fix": {
+    "kind": "label",
+    "text": " (perbaikan {origin})"
   },
   "task-taken-over": {
     "kind": "info",
@@ -894,6 +1418,50 @@
     "kind": "error",
     "cause": "Task {task} tidak terbaca: {problem}.",
     "action": "{fix}"
+  },
+  "task-unreadable-fix-invalid-folder-name": {
+    "kind": "label",
+    "text": "Ganti nama folder {file} menjadi <nn>-<slug> dengan nomor yang belum dipakai di proyek itu, atau pindahkan folder itu keluar dari tasks/."
+  },
+  "task-unreadable-fix-repair-or-cancel": {
+    "kind": "label",
+    "text": "Perbaiki {file}, atau batalkan task: /argani:task cancel {task}."
+  },
+  "task-unreadable-fix-revision-stopped": {
+    "kind": "label",
+    "text": "Jalankan /argani:task revise {task} <catatan> (tulis lagi catatannya; catatan sebelumnya belum tersimpan)."
+  },
+  "task-unreadable-fix-unreadable": {
+    "kind": "label",
+    "text": "Perbaiki {file}."
+  },
+  "task-unreadable-problem-invalid-folder-name": {
+    "kind": "label",
+    "text": "nama folder task {file} tidak sah"
+  },
+  "task-unreadable-problem-invalid-round": {
+    "kind": "label",
+    "text": "{file} bukan ronde yang sah"
+  },
+  "task-unreadable-problem-missing": {
+    "kind": "label",
+    "text": "{file} tidak ada"
+  },
+  "task-unreadable-problem-revision-stopped": {
+    "kind": "label",
+    "text": "revisi {number} terhenti sebelum selesai"
+  },
+  "task-unreadable-problem-unknown-layout": {
+    "kind": "label",
+    "text": "susunan berkas task di {file} tidak dikenal"
+  },
+  "task-unreadable-problem-unreadable": {
+    "kind": "label",
+    "text": "{file} tidak bisa dibaca"
+  },
+  "task-unreadable-title": {
+    "kind": "label",
+    "text": "Task tidak terbaca"
   },
   "time-limit-exceeded": {
     "kind": "warning",

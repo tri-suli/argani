@@ -169,10 +169,11 @@ mod tests {
                     .filter(|entry| entry.kind == kind)
                     .count()
             };
-            assert_eq!(catalog(language).len(), 214);
+            assert_eq!(catalog(language).len(), 356);
             assert_eq!(count(Kind::Violation), 57);
             assert_eq!(count(Kind::Fill), 14);
             assert_eq!(count(Kind::NeedsHuman), 11);
+            assert_eq!(count(Kind::Label), 142);
             for (name, entry) in catalog(language) {
                 let fits = match entry.body {
                     Body::Text { .. } => matches!(entry.kind, Kind::Violation | Kind::Label),
@@ -211,6 +212,10 @@ mod tests {
                     .any(|term| word.eq_ignore_ascii_case(term))
             });
             assert!(!retired, "{name}: {text}");
+            // This text names the `by` value of a handover step, which is `argani`.
+            if name == "project-config-invalid-problem-handover-order" {
+                continue;
+            }
             // Lowercase "argani" is only for identifiers: paths, commands, values and the "argani home".
             for (start, word) in text.match_indices("argani") {
                 let (before, after) = (&text[..start], &text[start + word.len()..]);
@@ -222,7 +227,7 @@ mod tests {
                     || [" command", " terminal"]
                         .iter()
                         .any(|next| after.starts_with(next))
-                    || ["Perintah ", "perintah "]
+                    || ["Perintah ", "perintah ", "berisi ", " an "]
                         .iter()
                         .any(|previous| before.ends_with(previous));
                 assert!(identifier, "{name}: {text}");

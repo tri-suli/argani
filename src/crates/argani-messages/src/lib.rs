@@ -195,7 +195,7 @@ mod tests {
         assert!(all_texts().all(|(_, text)| !text.trim().is_empty()));
     }
 
-    // req: NFR-UXF-006
+    // req: NFR-UXF-006, FR-QAS-005 AC 3
     #[test]
     fn has_no_ansi_codes_or_emoji() {
         for (name, text) in all_texts() {

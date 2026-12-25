@@ -286,3 +286,18 @@ fn calls_made_at_the_same_time_are_each_recorded_whole() {
     }
     assert_eq!(found, (0..30).collect());
 }
+
+#[test]
+fn what_the_runner_reports_is_judged_like_a_wrapped_call() {
+    let recorder = Recorder::new();
+    let binary = started();
+    let line = serde_json::json!({
+        "program": "/bin/sh", "arguments": ["-c", "npm publish"],
+        "directory": "/work", "parent": binary,
+    });
+    fs::write(recorder.runner_log(), format!("{line}\n")).unwrap();
+
+    let found = violations(&recorder.calls(), binary, &Allowed::default());
+
+    assert_eq!(found, ["'/bin/sh -c npm publish' in /work is not allowed"]);
+}

@@ -3,7 +3,8 @@
 //!
 //! Limits of this layer:
 //! - programs run by absolute path (`/bin/sh`), and programs that are not on the `PATH` of the
-//!   test, leave no record; the log of the `runner` module (phase 3) has to supply direct calls;
+//!   test, are recorded only when the `runner` module of a debug binary starts them and the test
+//!   gives the binary `ARGANI_TEST_RUNNER_LOG` set to `runner_log()`;
 //! - what a child starts through `/bin/sh -c` has another parent and is not judged;
 //! - a project command with quotes or with a variable before the program is wrongly refused when
 //!   the shell replaces itself with it;
@@ -148,8 +149,14 @@ keep
         self.folder.path().join("calls")
     }
 
+    /// The value of `ARGANI_TEST_RUNNER_LOG` for the binary under test.
+    pub fn runner_log(&self) -> PathBuf {
+        self.folder.path().join("runner.jsonl")
+    }
+
+    /// What the wrappers saw, then what the `runner` module reported.
     pub fn calls(&self) -> Vec<Call> {
-        (1..)
+        let mut calls: Vec<Call> = (1..)
             .map_while(
                 |number: u32| match fs::read(self.records().join(number.to_string())) {
                     Ok(bytes) => Some(parse(&String::from_utf8_lossy(&bytes))),
@@ -157,7 +164,30 @@ keep
                     Err(error) => panic!("cannot read the record of a call: {error}"),
                 },
             )
-            .collect()
+            .collect();
+        let log = match fs::read_to_string(self.runner_log()) {
+            Ok(log) => log,
+            Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
+            Err(error) => panic!("cannot read the log of the runner: {error}"),
+        };
+        calls.extend(log.lines().map(parse_runner_line));
+        calls
+    }
+}
+
+fn parse_runner_line(line: &str) -> Call {
+    let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+    let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
+    Call {
+        program: text(&entry["program"]),
+        arguments: entry["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(text)
+            .collect(),
+        directory: text(&entry["directory"]).into(),
+        parent: entry["parent"].as_u64().unwrap().try_into().unwrap(),
     }
 }
 

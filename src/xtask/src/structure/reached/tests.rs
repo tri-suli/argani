@@ -46,6 +46,13 @@ fn reports_an_office_test_in_a_file_that_vitest_skips() {
     let file = "src/tests/web/unit/board.ts";
     repository.write(file, "export const pattern = /a/.test('a');\n");
     repository.omits("never runs");
-    repository.write(file, "test('shows the board', () => {});\n");
-    repository.reports(&format!("structure: '{file}' holds a test that never runs"));
+    repository.write(
+        file,
+        "export const test = base.extend({}); test.extend({});\n",
+    );
+    repository.omits("never runs");
+    for call in ["test(", "it.only(", "test.each([1])("] {
+        repository.write(file, &format!("{call}'shows the board', () => {{}});\n"));
+        repository.reports(&format!("structure: '{file}' holds a test that never runs"));
+    }
 }

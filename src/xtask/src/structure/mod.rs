@@ -7,7 +7,7 @@ mod interface;
 mod language;
 mod naming;
 mod office;
-mod reached;
+pub mod reached;
 mod release;
 pub mod repository;
 mod root;

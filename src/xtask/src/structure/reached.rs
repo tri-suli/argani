@@ -1,6 +1,6 @@
 //! Every Rust file is compiled and every office test is run, so that no test is silently left out.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::docs::resolve;
 use super::repository::{DATA_FOLDERS, Report, Repository};
@@ -9,6 +9,14 @@ use super::tokens::{Kind, Language, Token, closing, follows, lex};
 const WEB_TESTS: &str = "src/tests/web/";
 
 pub fn check(repository: &Repository, report: &mut Report) {
+    for (path, reason) in never_run(repository) {
+        report.add(&path, format!("structure: '{path}' {reason}"));
+    }
+}
+
+/// Files whose tests never run, each with the reason and the way out.
+pub fn never_run(repository: &Repository) -> BTreeMap<String, &'static str> {
+    let mut found = BTreeMap::new();
     let is_data = |path: &str| DATA_FOLDERS.iter().any(|folder| path.starts_with(folder));
     let mut waiting = crate_roots(repository);
     let mut reached: BTreeSet<String> = BTreeSet::new();
@@ -21,7 +29,7 @@ pub fn check(repository: &Repository, report: &mut Report) {
     }
     for path in repository.files_in("src/", ".rs") {
         if !is_data(path) && !reached.contains(path) {
-            report.add(path, format!("structure: '{path}' is not part of any crate, so its tests never run; declare it with 'mod' or remove it"));
+            found.insert(path.to_owned(), "is not part of any crate, so its tests never run; declare it with 'mod' or remove it");
         }
     }
     for path in repository.files_in(WEB_TESTS, ".ts") {
@@ -34,15 +42,24 @@ pub fn check(repository: &Repository, report: &mut Report) {
         );
         let holds_test = (0..tokens.len()).any(|index| {
             let member = index > 0 && tokens[index - 1].is(".");
-            ["test", "it", "describe"]
+            let named = ["test", "it", "describe"]
                 .iter()
-                .any(|name| !member && follows(&tokens, index, &[name, "("]))
-                && tokens.get(index + 2).is_some_and(|t| t.kind == Kind::Text)
+                .any(|name| tokens[index].is(name));
+            let titled = follows(&tokens, index + 1, &["("])
+                && tokens.get(index + 2).is_some_and(|t| t.kind == Kind::Text);
+            // `test.extend(...)` makes a helper; `test.only`, `test.each`, and the like are tests.
+            let modified = follows(&tokens, index + 1, &["."])
+                && tokens.get(index + 2).is_some_and(|t| !t.is("extend"));
+            named && !member && (titled || modified)
         });
         if holds_test {
-            report.add(path, format!("structure: '{path}' holds a test that never runs; rename the file to end in '.test.ts'"));
+            found.insert(
+                path.to_owned(),
+                "holds a test that never runs; rename the file to end in '.test.ts'",
+            );
         }
     }
+    found
 }
 
 /// The files that Cargo compiles first: conventional names and the paths of declared targets.

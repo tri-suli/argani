@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::process::Toolbox;
+use crate::structure::reached::never_run;
 use crate::structure::repository::{DATA_FOLDERS, Repository};
 use crate::structure::tokens::Language;
 use data::{Item, Requirements, Status};
@@ -229,6 +230,7 @@ fn suites_of(path: &str) -> &'static [Suite] {
 }
 
 fn read_tests(repository: &Repository, items: &BTreeMap<&str, &Item>, trace: &mut Trace) {
+    let never_run = never_run(repository);
     for path in &repository.files {
         if !path.starts_with("src/") || DATA_FOLDERS.iter().any(|f| path.starts_with(f)) {
             continue;
@@ -250,6 +252,12 @@ fn read_tests(repository: &Repository, items: &BTreeMap<&str, &Item>, trace: &mu
                 continue;
             };
             check_names(&place, &marker, items, &mut trace.violations);
+            if let Some(reason) = never_run.get(path) {
+                trace.violations.push(format!(
+                    "traceability: '{place}' has a marker, but '{path}' {reason}"
+                ));
+                continue;
+            }
             let Some(test) = found.test else {
                 trace.notes.push(format!("traceability: '{place}' has a marker that is not directly above a test, so it proves nothing"));
                 continue;

@@ -58,6 +58,16 @@ impl Fixture {
         fixture
     }
 
+    /// Writes a test file and the manifest entry that makes Cargo build it.
+    fn write_target(&self, file: &str, source: &str) {
+        let path = file.strip_prefix("src/tests/server/").unwrap();
+        self.repository.write(
+            "src/tests/server/fuzz/Cargo.toml",
+            &format!("[[test]]\nname = \"a\"\npath = \"../{path}\"\n"),
+        );
+        self.repository.write(file, source);
+    }
+
     fn git(&self, arguments: &[&str]) {
         self.repository.git(arguments);
     }
@@ -280,7 +290,7 @@ fn a_verification_row_needs_a_test_in_its_suite() {
 #[test]
 fn suites_follow_the_test_location() {
     let fixture = Fixture::new(&[row("NFR-ART-001", "Disetujui", true, "pr nightly release")]);
-    fixture.repository.write(
+    fixture.write_target(
         "src/tests/server/feature/stage_model.rs",
         &test_with("req: NFR-ART-001"),
     );
@@ -288,7 +298,7 @@ fn suites_follow_the_test_location() {
     fixture
         .repository
         .remove("src/tests/server/feature/stage_model.rs");
-    fixture.repository.write(
+    fixture.write_target(
         "src/tests/server/fuzz/fuzz_targets/parser.rs",
         "// req: NFR-ART-001\nfuzz_target!(|data: &[u8]| {});\n",
     );
@@ -795,7 +805,7 @@ fn suite_markers_and_locations() {
     assert!(fixture.report().contains("src/app/app.rs:3 (release)"));
 
     let fixture = Fixture::new(&[row("NFR-ART-001", "Disetujui", true, "pr nightly")]);
-    fixture.repository.write(
+    fixture.write_target(
         "src/tests/server/feature/stage_conformance/main.rs",
         &test_with("req: NFR-ART-001"),
     );
@@ -843,5 +853,23 @@ fn a_marker_above_a_test_in_a_comment_does_not_pass_to_the_next_test() {
             !owned(&format!("{marker}{comment}{next}"), TypeScript),
             "{comment}"
         );
+    }
+}
+
+// req: FR-QAS-001 AC 1
+#[test]
+fn a_marker_in_a_file_that_never_runs_fails() {
+    for file in [
+        "src/crates/argani-core/src/board/tests.rs",
+        "src/tests/server/feature/board.rs",
+    ] {
+        let fixture = Fixture::new(&[item("FR-BRD-013", true)]);
+        fixture
+            .repository
+            .write(file, &test_with("req: FR-BRD-013 AC 1"));
+        fixture.fails(&format!(
+            "'{file}:1' has a marker, but '{file}' is not part of any crate"
+        ));
+        fixture.fails("'FR-BRD-013' is enforced but has no enabled test");
     }
 }

@@ -44,14 +44,16 @@ fn ignores_tags_of_another_history() {
 // req: FR-REL-011 AC 3, FR-REL-011 AC 6
 #[test]
 fn requires_an_entry_when_product_files_change_after_a_release() {
-    let repository = released("1.1.0-dev");
-    repository.write("src/app/app.rs", "pub fn run() {}\npub fn stop() {}\n");
-    repository.reports("'src/app/app.rs' changed since 'v1.0.0' without a CHANGELOG entry");
-    repository.write(
-        "CHANGELOG.md",
-        "## [Unreleased]\n\n### Added\n\n- A stop command.\n",
-    );
-    repository.omits(WITHOUT_ENTRY);
+    for version in ["1.0.0", "1.1.0-dev"] {
+        let repository = released(version);
+        repository.write("src/app/app.rs", "pub fn run() {}\npub fn stop() {}\n");
+        repository.reports("'src/app/app.rs' changed since 'v1.0.0' without a CHANGELOG entry");
+        repository.write(
+            "CHANGELOG.md",
+            "## [Unreleased]\n\n### Added\n\n- A stop command.\n",
+        );
+        repository.omits(WITHOUT_ENTRY);
+    }
 }
 
 // req: FR-REL-011 AC 4, FR-REL-011 AC 7

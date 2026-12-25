@@ -103,6 +103,24 @@ fn requires_core_calls_to_run_off_the_runtime() {
     repository.reports("calls argani_core outside spawn_blocking");
 }
 
+// req: FR-ARC-002 AC 1
+#[test]
+fn keeps_the_interface_layer_away_from_the_file_functions() {
+    let repository = TestRepository::new();
+    let app = "src/app/cli/result.rs";
+    repository.write(app, "use argani_platform::lock::LockError;\n");
+    repository.write(CORE, "use argani_platform::file::write_atomic;\n");
+    repository.omits("file functions of argani-platform");
+    for code in [
+        "use argani_platform::file::write_atomic;\n",
+        "use argani_platform::{file, lock::LockError};\n",
+        "fn a() { argani_platform::file::append_line(path, line, true); }\n",
+    ] {
+        repository.write(app, code);
+        repository.reports("'src/app/cli/result.rs:1' uses the file functions of argani-platform");
+    }
+}
+
 // req: FR-ARC-002 AC 3
 #[test]
 fn reads_hook_input_fields_only_in_the_hook_module() {

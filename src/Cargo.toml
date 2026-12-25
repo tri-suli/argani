@@ -1,0 +1,42 @@
+[workspace]
+members = ["crates/*", "xtask"]
+default-members = [".", "crates/argani-core", "crates/argani-messages", "crates/argani-platform"]
+
+[workspace.package]
+version = "1.0.0-dev"
+edition = "2024"
+rust-version = "1.101.0"
+license = "MIT"
+repository = "https://github.com/tri-suli/argani"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+strip = true
+
+[package]
+name = "argani"
+description = "Autonomous artifact-driven software factory for Claude Code."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "argani"
+path = "app/main.rs"
+
+[dependencies]
+clap = { version = "4.6", default-features = false, features = ["derive", "std", "help", "usage"] }
+
+[lints]
+workspace = true

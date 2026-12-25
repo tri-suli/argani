@@ -53,5 +53,9 @@ path = "tests/server/feature/lock_contract.rs"
 name = "test_interface"
 path = "tests/server/feature/test_interface.rs"
 
+[[test]]
+name = "launcher"
+path = "tests/server/feature/launcher.rs"
+
 [lints]
 workspace = true

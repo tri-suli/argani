@@ -1,0 +1,6 @@
+{
+  "name": "argani",
+  "owner": { "name": "tri-suli" },
+  "description": "Argani: autonomous artifact-driven software factory for Claude Code.",
+  "plugins": []
+}

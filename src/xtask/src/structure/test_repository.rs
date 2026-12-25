@@ -115,6 +115,12 @@ impl TestRepository {
                 "# Release checklist\n",
             ),
             (
+                ".github/workflows/check.yml",
+                "jobs:\n  check:\n    steps:\n      - run: npm ci\n        working-directory: src\n      \
+                - run: npx playwright install --with-deps --only-shell chromium\n        working-directory: src\n      \
+                - run: cargo xtask check\n",
+            ),
+            (
                 ".github/workflows/nightly.yml",
                 "jobs:\n  nightly:\n    steps:\n      - run: cargo xtask nightly\n",
             ),

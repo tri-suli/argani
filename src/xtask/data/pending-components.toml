@@ -3,10 +3,6 @@
 # Remove an item in the change that adds the entry.
 
 [[pending]]
-entry = ".github/workflows/check.yml"
-phase = 2
-
-[[pending]]
 entry = "src/app/hook/events/before_write.rs"
 phase = 3
 

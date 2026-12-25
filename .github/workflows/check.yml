@@ -1,0 +1,71 @@
+name: check
+
+on:
+  push:
+    branches: [develop, main, "release/**", "hotfix/**"]
+  pull_request:
+    branches: [develop, main, "release/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      # Every platform reports its own result.
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+          - target: aarch64-apple-darwin
+            runner: macos-15
+    steps:
+      # The changelog and commit checks read the history and the release tags.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.14"
+      - run: rustup toolchain install
+      - run: rustup target add ${{ matrix.target }}
+      # These versions must match src/xtask/data/tool-versions.toml; `cargo xtask check` compares them.
+      - run: cargo install --locked cargo-deny --version 0.22.3
+      - run: cargo install --locked cargo-llvm-cov --version 0.9.4
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      # Playwright comes from the lockfile, so its packages are installed before the browser.
+      - run: npm ci
+        working-directory: src
+      - run: npx playwright install --with-deps --only-shell chromium
+        working-directory: src
+      - run: cargo xtask check
+
+  # Pull requests to main need this status. Those that change the marketplace get it from the installation test.
+  marketplace-status:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      # The merge commit and its first parent, which is the tip of main.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: marketplace-unchanged
+        continue-on-error: true
+        run: git diff --quiet HEAD^1 HEAD -- .claude-plugin/marketplace.json
+      - if: steps.marketplace-unchanged.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh api repos/${{ github.repository }}/statuses/${{ github.event.pull_request.head.sha }}
+          -f state=success -f context=marketplace-install-test
+          -f description="The marketplace is unchanged"

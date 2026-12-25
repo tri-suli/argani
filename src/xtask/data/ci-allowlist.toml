@@ -16,4 +16,6 @@ run = [
     "npm ci",
     "npx playwright install --with-deps --only-shell chromium",
     "npm install --global @anthropic-ai/claude-code@",
+    "git diff --quiet HEAD^1 HEAD -- .claude-plugin/marketplace.json",
+    "gh api repos/${{ github.repository }}/statuses/${{ github.event.pull_request.head.sha }}",
 ]

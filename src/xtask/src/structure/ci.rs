@@ -6,7 +6,8 @@ use serde::Deserialize;
 use serde_saphyr::Spanned;
 
 use super::repository::{Report, Repository};
-use super::tokens::{Language, Token, closing, follows, lex};
+use super::source::production_tokens;
+use super::tokens::{Kind, Language, Token, closing, follows, lex};
 
 const WORKFLOWS: &str = ".github/workflows/";
 const PULL_REQUEST_WORKFLOW: &str = ".github/workflows/check.yml";
@@ -130,7 +131,8 @@ pub fn check(repository: &Repository, report: &mut Report) {
             configured_retries(path, &lex(&text, Language::TypeScript), report);
         }
     }
-    // In test files only the options of `describe.configure(...)` can switch retries on.
+    // In test files the options of a test, after its title, and `describe.configure(...)` can switch
+    // retries on.
     for path in repository.files_in("src/tests/web/", ".ts") {
         let tokens = lex(
             &repository.text(path).unwrap_or_default(),
@@ -138,6 +140,28 @@ pub fn check(repository: &Repository, report: &mut Report) {
         );
         for open in (0..tokens.len()).filter(|i| follows(&tokens, *i, &["configure", "("])) {
             configured_retries(path, &tokens[open + 1..=closing(&tokens, open + 1)], report);
+        }
+        for title in 1..tokens.len() {
+            if tokens[title - 1].is("(")
+                && tokens[title].kind == Kind::Text
+                && follows(&tokens, title + 1, &[",", "{"])
+            {
+                let options = &tokens[title + 2..=closing(&tokens, title + 2)];
+                configured_retries(path, options, report);
+            }
+        }
+    }
+    // The test commands that this tool starts.
+    for path in repository.files_in("src/xtask/src/", ".rs") {
+        if path.ends_with("/tests.rs") {
+            continue;
+        }
+        for token in production_tokens(&repository.text(path).unwrap_or_default()) {
+            let option = token.text.strip_prefix("--").unwrap_or_default();
+            let name = option.split('=').next().unwrap_or_default();
+            if token.kind == Kind::Text && ["retry", "retries"].contains(&name) {
+                retry(path, token.line, report);
+            }
         }
     }
 }
@@ -196,7 +220,13 @@ fn repeated_tests(path: &str, workflow: &Workflow, report: &mut Report) {
         condition
             .as_ref()
             .and_then(serde_json::Value::as_str)
-            .is_some_and(|text| text.contains("failure()") || text.contains("always()"))
+            .is_some_and(|text| {
+                let text: String = text.to_ascii_lowercase().split_whitespace().collect();
+                // Without a status function a task runs only after a success.
+                ["failure(", "always(", "cancelled(", "success("]
+                    .iter()
+                    .any(|function| text.contains(function))
+            })
     };
     let ignores =
         |value: &Option<serde_json::Value>| value.as_ref().is_some_and(|value| *value != false);

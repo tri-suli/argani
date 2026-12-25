@@ -224,7 +224,8 @@ fn npm(source: &Path) -> Vec<String> {
     let read = |file: &str| -> Option<Value> {
         serde_json::from_str(&std::fs::read_to_string(source.join(file)).ok()?).ok()
     };
-    let (Some(manifest), Some(lock)) = (read("package.json"), read("package-lock.json")) else {
+    let lock = read("package-lock.json").filter(|lock| lock["packages"].is_object());
+    let (Some(manifest), Some(lock)) = (read("package.json"), lock) else {
         return vec![
             "dependencies: src/package.json or src/package-lock.json cannot be read; restore both files"
                 .into(),
@@ -268,10 +269,18 @@ fn npm(source: &Path) -> Vec<String> {
         // A bundled package is part of the tarball of the package that carries it.
         let registry = package["resolved"]
             .as_str()
-            .is_some_and(|url| url.starts_with(REGISTRY));
-        if !registry && package["inBundle"] != true {
+            .is_some_and(|url| url.starts_with(REGISTRY))
+            && package["integrity"].is_string();
+        let bundled = package["inBundle"] == true && package["resolved"].is_null();
+        if !registry && !bundled {
             violations.push(format!(
-                "dependencies: npm package '{name}' does not come from the npm registry; install it from {REGISTRY}"
+                "dependencies: npm package '{name}' does not come from the npm registry with an integrity hash; install it from {REGISTRY}"
+            ));
+        }
+        // Only an alias has a name of its own.
+        if let Some(real) = package["name"].as_str().filter(|real| *real != name) {
+            violations.push(format!(
+                "dependencies: npm package '{name}' is really '{real}'; depend on it by its own name"
             ));
         }
     }

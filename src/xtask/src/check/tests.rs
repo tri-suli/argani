@@ -401,7 +401,6 @@ fn stage_result(stage: &str, files: &[(&str, &str)]) -> u8 {
 const END_TO_END: &str = "src/tests/server/feature/end_to_end/main.rs";
 const CORE: &str = "src/crates/argani-core/src/lib.rs";
 const PLATFORM: &str = "src/crates/argani-platform/src/lib.rs";
-const UNSAFE: &str = "pub fn read(p: *const u8) -> u8 {\n    unsafe { *p }\n}\n";
 
 // req: FR-TEC-014 AC 2
 #[test]
@@ -425,18 +424,26 @@ fn clippy_rejects_unwrap_outside_tests() {
 // req: FR-TEC-019 AC 1, FR-TEC-019 AC 2, FR-TEC-019 AC 4
 #[test]
 fn clippy_restricts_unsafe_code_per_crate() {
-    assert_eq!(stage_result("clippy", &[(CORE, UNSAFE)]), EXIT_FAILED);
-    let allowed = "pub fn read(p: *const u8) -> u8 {\n    // SAFETY: the caller passes a valid pointer.\n    #[expect(unsafe_code, reason = \"the pointer is valid\")]\n    unsafe {\n        *p\n    }\n}\n";
-    let undocumented = allowed.replace("    // SAFETY: the caller passes a valid pointer.\n", "");
-    let allow = "#![expect(clippy::not_unsafe_ptr_arg_deref, reason = \"test input\")]\n";
-    assert_eq!(
-        stage_result("clippy", &[(PLATFORM, &format!("{allow}{allowed}"))]),
-        EXIT_PASSED
+    // The code breaks no other lint, so only the level of `unsafe_code` can reject it.
+    let documented = "pub fn stop() {\n    // SAFETY: the callers never run it.\n    unsafe { std::hint::unreachable_unchecked() }\n}\n";
+    let expected = documented.replace(
+        "    unsafe",
+        "    #[expect(unsafe_code, reason = \"test input\")]\n    unsafe",
     );
-    assert_eq!(
-        stage_result("clippy", &[(PLATFORM, &format!("{allow}{undocumented}"))]),
-        EXIT_FAILED
-    );
+    let undocumented = expected.replace("    // SAFETY: the callers never run it.\n", "");
+    for (path, code, result) in [
+        (CORE, documented, EXIT_FAILED),
+        (CORE, &expected, EXIT_FAILED),
+        (PLATFORM, documented, EXIT_FAILED),
+        (PLATFORM, &expected, EXIT_PASSED),
+        (PLATFORM, &undocumented, EXIT_FAILED),
+    ] {
+        assert_eq!(
+            stage_result("clippy", &[(path, code)]),
+            result,
+            "{path}: {code}"
+        );
+    }
 }
 
 // req: FR-STR-009 AC 7

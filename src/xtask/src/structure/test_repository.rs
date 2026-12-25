@@ -137,7 +137,7 @@ impl TestRepository {
                 "{}\n",
             ),
             ("src/tests/server/fixtures/.gitkeep", ""),
-            ("src/tests/server/feature/common/mod.rs", ""),
+            ("src/tests/server/feature/common/.gitkeep", ""),
             ("src/tests/web/unit/.gitkeep", ""),
             ("src/tests/web/integration/.gitkeep", ""),
             ("src/tests/web/e2e/.gitkeep", ""),

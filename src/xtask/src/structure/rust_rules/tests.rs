@@ -43,6 +43,8 @@ fn keeps_operating_system_code_in_the_platform_crate() {
             "uses '{what}', which depends on the operating system"
         ));
     }
+    repository.write(CORE, "use std::os;\nfn a() { os::fd::x(); }\n");
+    repository.reports("uses 'std::os', which depends on the operating system");
 }
 
 // req: FR-TEC-009 AC 1

@@ -1,0 +1,124 @@
+//! Every Rust file is compiled and every office test is run, so that no test is silently left out.
+
+use std::collections::BTreeSet;
+
+use super::docs::resolve;
+use super::repository::{DATA_FOLDERS, Report, Repository};
+use super::tokens::{Kind, Language, Token, closing, follows, lex};
+
+const WEB_TESTS: &str = "src/tests/web/";
+
+pub fn check(repository: &Repository, report: &mut Report) {
+    let is_data = |path: &str| DATA_FOLDERS.iter().any(|folder| path.starts_with(folder));
+    let mut waiting = crate_roots(repository);
+    let mut reached: BTreeSet<String> = BTreeSet::new();
+    while let Some(path) = waiting.pop() {
+        if let Some(text) = repository.text(&path)
+            && reached.insert(path.clone())
+        {
+            waiting.extend(modules(&path, &lex(&text, Language::Rust)));
+        }
+    }
+    for path in repository.files_in("src/", ".rs") {
+        if !is_data(path) && !reached.contains(path) {
+            report.add(path, format!("structure: '{path}' is not part of any crate, so its tests never run; declare it with 'mod' or remove it"));
+        }
+    }
+    for path in repository.files_in(WEB_TESTS, ".ts") {
+        if is_data(path) || path.ends_with(".test.ts") {
+            continue;
+        }
+        let tokens = lex(
+            &repository.text(path).unwrap_or_default(),
+            Language::TypeScript,
+        );
+        let holds_test = (0..tokens.len()).any(|index| {
+            let member = index > 0 && tokens[index - 1].is(".");
+            ["test", "it", "describe"]
+                .iter()
+                .any(|name| !member && follows(&tokens, index, &[name, "("]))
+                && tokens.get(index + 2).is_some_and(|t| t.kind == Kind::Text)
+        });
+        if holds_test {
+            report.add(path, format!("structure: '{path}' holds a test that never runs; rename the file to end in '.test.ts'"));
+        }
+    }
+}
+
+/// The files that Cargo compiles first: conventional names and the paths of declared targets.
+fn crate_roots(repository: &Repository) -> Vec<String> {
+    let mut roots = Vec::new();
+    for manifest in repository.files_in("src/", "Cargo.toml") {
+        let conventional = ["build.rs", "src/lib.rs", "src/main.rs"].map(str::to_owned);
+        let table: toml::Table = repository
+            .text(manifest)
+            .and_then(|text| toml::from_str(&text).ok())
+            .unwrap_or_default();
+        let declared = ["lib", "bin", "test", "bench", "example"]
+            .iter()
+            .filter_map(|kind| table.get(*kind))
+            .flat_map(|value| match value.as_array() {
+                Some(targets) => targets.iter().collect(),
+                None => vec![value],
+            })
+            .filter_map(|target| target.get("path")?.as_str().map(str::to_owned));
+        roots.extend(
+            conventional
+                .into_iter()
+                .chain(declared)
+                .map(|path| resolve(manifest, &path)),
+        );
+    }
+    roots
+}
+
+/// The files that the `mod name;` declarations of a file may load.
+// shortcut: a file module inside an inline module is not followed; extend when one appears.
+fn modules(path: &str, tokens: &[Token]) -> Vec<String> {
+    let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = file.trim_end_matches(".rs");
+    // Only the files that own their folder load modules from beside them. The entry point of a test
+    // target or a fuzz target has any name, so both places are tried.
+    let folders = [folder.to_owned(), format!("{folder}/{stem}")];
+    let owns_folder = ["main", "lib", "mod", "build"].contains(&stem);
+    let is_entry_point = path.starts_with("src/tests/server/");
+    let folders = match (owns_folder, is_entry_point) {
+        (true, _) => &folders[..1],
+        (false, true) => &folders[..],
+        (false, false) => &folders[1..],
+    };
+    let mut found = Vec::new();
+    let mut attributes: Vec<&Token> = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        if follows(tokens, index, &["#", "["]) {
+            let end = closing(tokens, index + 1);
+            attributes.extend(&tokens[index..end]);
+            index = end + 1;
+            continue;
+        }
+        let name = tokens.get(index + 1);
+        if tokens[index].is("mod")
+            && tokens.get(index + 2).is_some_and(|t| t.is(";"))
+            && let Some(name) = name
+        {
+            for folder in folders {
+                found.push(format!("{folder}/{}.rs", name.text));
+                found.push(format!("{folder}/{}/mod.rs", name.text));
+            }
+            let named = attributes
+                .windows(3)
+                .filter(|part| part[0].is("path") && part[1].is("=") && part[2].kind == Kind::Text);
+            found.extend(named.map(|part| resolve(path, &part[2].text)));
+        }
+        // Attributes belong to the next item; a visibility may stand between them.
+        if tokens[index].is(";") || tokens[index].is("{") || tokens[index].is("}") {
+            attributes.clear();
+        }
+        index += 1;
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests;

@@ -7,6 +7,7 @@ mod interface;
 mod language;
 mod naming;
 mod office;
+mod reached;
 mod release;
 pub mod repository;
 mod root;
@@ -33,6 +34,7 @@ pub fn check(root: &Path) -> Vec<String> {
             language::check(&repository, &mut report);
             docs::check(&repository, &mut report);
             workspace::check(&repository, &mut report);
+            reached::check(&repository, &mut report);
             rust_rules::check(&repository, &mut report);
             interface::check(&repository, &mut report);
             office::check(&repository, &mut report);

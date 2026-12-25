@@ -32,6 +32,8 @@ const SYSTEM_PATHS: [&[&str]; 6] = [
     &["rustix"],
     &["libc"],
 ];
+/// Importing the module itself would hide which system is used.
+const SYSTEM_MODULE: [&str; 2] = ["std", "os"];
 const SYSTEM_CONDITIONS: [&str; 5] = [
     "unix",
     "windows",
@@ -167,6 +169,9 @@ fn operating_system(path: &str, tokens: &[Token], paths: &[PathUse], report: &mu
         report.add_at(path, line, format!("structure: '{path}:{line}' uses '{what}', which depends on the operating system; move it into argani-platform"));
     };
     for used in paths {
+        if used.segments == SYSTEM_MODULE {
+            add(used.line, "std::os");
+        }
         if let Some(prefix) = SYSTEM_PATHS.iter().find(|prefix| used.starts_with(prefix)) {
             add(used.line, &prefix.join("::"));
         }

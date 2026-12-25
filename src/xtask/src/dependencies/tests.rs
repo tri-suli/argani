@@ -312,8 +312,7 @@ fn rejected_advisory(extra: &str) {
 #[test]
 fn reports_an_npm_package_with_another_license_or_source_or_without_a_listing() {
     let root = TempDir::new().unwrap();
-    let registry =
-        |license: &str| json!({"license": license, "resolved": format!("{REGISTRY}a.tgz")});
+    let registry = |license: &str| json!({"license": license, "resolved": format!("{REGISTRY}a.tgz"), "integrity": "sha512-a"});
     let lock = json!({"packages": {
         "": {},
         "node_modules/dual": registry("(MPL-2.0 OR GPL-3.0)"),
@@ -323,6 +322,9 @@ fn reports_an_npm_package_with_another_license_or_source_or_without_a_listing() 
         "node_modules/copyleft": registry("MIT AND GPL-3.0"),
         "node_modules/font": registry("OFL-1.1"),
         "node_modules/vite": {"license": "MIT", "resolved": "git+ssh://host/vite.git"},
+        "node_modules/hidden": {"license": "MIT", "resolved": "git+ssh://host/a.git", "inBundle": true},
+        "node_modules/unhashed": {"license": "MIT", "resolved": format!("{REGISTRY}a.tgz")},
+        "node_modules/alias": {"name": "leftpad", "license": "MIT", "resolved": format!("{REGISTRY}a.tgz"), "integrity": "sha512-a"},
     }});
     let manifest = json!({"dependencies": {"vite": "1"}, "devDependencies": {"leftpad": "1"}});
     write(
@@ -341,10 +343,19 @@ fn reports_an_npm_package_with_another_license_or_source_or_without_a_listing() 
         "'copyleft' has the license 'MIT AND GPL-3.0'",
         "'font' has the license 'OFL-1.1'",
         "'vite' does not come from the npm registry",
+        "'hidden' does not come from the npm registry",
+        "'unhashed' does not come from the npm registry",
+        "'alias' is really 'leftpad'",
     ] {
         assert!(violations.contains(part), "{part}: {violations}");
     }
-    assert_eq!(violations.lines().count(), 5, "{violations}");
+    assert_eq!(violations.lines().count(), 8, "{violations}");
+    // The old lockfile format lists its packages elsewhere.
+    write(
+        root.path(),
+        &[("package-lock.json", "{\"dependencies\": {}}")],
+    );
+    assert!(npm(root.path())[0].contains("cannot be read"));
 }
 
 /// A package with its features and its dependencies with their kind.

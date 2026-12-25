@@ -156,7 +156,7 @@ pub fn scan(source: &str, language: Language) -> Vec<Found> {
         .collect();
     for definition in definitions {
         let mut first = definition.start;
-        while comment(first - 1).is_some() {
+        while comment(first - 1).is_some_and(|text| !is_disabled_code(text)) {
             first -= 1;
         }
         for marker in &mut found {
@@ -166,6 +166,16 @@ pub fn scan(source: &str, language: Language) -> Vec<Found> {
         }
     }
     found
+}
+
+/// A test in a comment keeps its own marker, which must not pass to the next test.
+fn is_disabled_code(comment: &str) -> bool {
+    let text = comment.trim_start();
+    let text = text.strip_prefix("pub ").unwrap_or(text);
+    let text = text.strip_prefix("async ").unwrap_or(text);
+    ["#[", "fn ", "test(", "test.", "it(", "it.", "describe("]
+        .iter()
+        .any(|start| text.starts_with(start))
 }
 
 /// Whether a `cfg` predicate holds when tests are built; `None` when it depends on the platform

@@ -356,6 +356,9 @@ fn a_fix_commit_without_an_issue_fails() {
         "commit {} 'fix: repair #3 in the subject only' names no issue",
         &commit[..12]
     ));
+    let fixture = Fixture::new(&[]);
+    fixture.commit("fix: typo\n\nFix-exempt: -");
+    fixture.fails("names no issue");
 }
 
 // req: FR-QAS-014 AC 4
@@ -814,4 +817,31 @@ fn fixtures_other_versions_and_other_commit_types_are_left_alone() {
         &data(&[], "").replace(r#""schemaVersion": 1"#, r#""schemaVersion": 2"#),
     );
     fixture.fails("schemaVersion must be 1");
+}
+
+// req: FR-QAS-002 AC 1
+#[test]
+fn a_marker_above_a_test_in_a_comment_does_not_pass_to_the_next_test() {
+    use crate::structure::tokens::Language::{Rust, TypeScript};
+    let owned = |source: &str, language| markers::scan(source, language)[0].test.is_some();
+    let marker = "// req: FR-BRD-013\n";
+    let next = "#[test]\nfn other() {}\n";
+    assert!(owned(&format!("{marker}// Explains it.\n{next}"), Rust));
+    for comment in ["// #[test]\n// fn old() {}\n", "// pub async fn old() {}\n"] {
+        assert!(
+            !owned(&format!("{marker}{comment}{next}"), Rust),
+            "{comment}"
+        );
+    }
+    let next = "test('other', () => {});\n";
+    assert!(owned(&format!("{marker}{next}"), TypeScript));
+    for comment in [
+        "// test('old', () => {});\n",
+        "// it.only('old', () => {});\n",
+    ] {
+        assert!(
+            !owned(&format!("{marker}{comment}{next}"), TypeScript),
+            "{comment}"
+        );
+    }
 }

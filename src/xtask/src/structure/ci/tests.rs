@@ -131,6 +131,14 @@ fn reads_retries_from_typescript_code_only() {
             "src/tests/web/e2e/board.test.ts",
             "test.describe.configure({ retries: 2 });\n",
         ),
+        (
+            "src/tests/web/unit/board.test.ts",
+            "test('a', { timeout: 5, retry: 2 }, () => {});\n",
+        ),
+        (
+            "src/xtask/src/check.rs",
+            "const TESTS: [&str; 3] = [\"vitest\", \"run\", \"--retry=3\"];\n",
+        ),
     ] {
         let repository = TestRepository::new();
         repository.write(path, code);
@@ -153,6 +161,8 @@ fn reports_the_tests_repeated_after_a_failure() {
     for (job, step) in [
         ("    needs: check\n    if: ${{ failure() }}\n", ""),
         ("    needs: check\n    if: always()\n", ""),
+        ("    needs: check\n    if: ${{ !success() }}\n", ""),
+        ("    needs: check\n    if: ${{ !Cancelled () }}\n", ""),
         ("", "        if: ${{ failure() }}\n"),
         ("", "        continue-on-error: true\n"),
         ("    continue-on-error: true\n", ""),

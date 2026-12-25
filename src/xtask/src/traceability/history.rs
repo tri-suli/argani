@@ -185,6 +185,11 @@ fn issues(text: &str) -> Vec<u32> {
 const REFERENCE: &str = "Fix-reference:";
 const EXEMPT: &str = "Fix-exempt:";
 
+/// A dash or a dot explains nothing.
+fn is_reason(text: &str) -> bool {
+    text.chars().any(char::is_alphabetic)
+}
+
 /// The `<sha> <rest>` of a trailer that points to another commit.
 fn pointer(value: &str) -> Option<(&str, &str)> {
     let (sha, rest) = value.trim().split_once(' ')?;
@@ -239,7 +244,7 @@ pub fn fixes(repository: &Repository, base: &str) -> Result<(Vec<Fix>, Vec<Refer
             } else if let Some(value) = line.strip_prefix(EXEMPT) {
                 match pointer(value) {
                     Some((sha, reason)) => exemptions.push((sha.to_owned(), reason.to_owned())),
-                    None => exempt = Some(value.trim().to_owned()).filter(|v| !v.is_empty()),
+                    None => exempt = Some(value.trim().to_owned()).filter(|v| is_reason(v)),
                 }
             } else {
                 own.push_str(line);
@@ -266,7 +271,7 @@ pub fn fixes(repository: &Repository, base: &str) -> Result<(Vec<Fix>, Vec<Refer
         }
         if let Some((_, reason)) = exemptions
             .iter()
-            .find(|(sha, reason)| fix.commit.starts_with(sha.as_str()) && !reason.is_empty())
+            .find(|(sha, reason)| fix.commit.starts_with(sha.as_str()) && is_reason(reason))
         {
             fix.exempt = Some(reason.clone());
         }

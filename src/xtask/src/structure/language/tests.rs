@@ -2,7 +2,7 @@ use super::super::test_repository::TestRepository;
 
 const OTHER_SCRIPT: &str = "is a shell script other than src/launcher/argani.sh";
 
-// req: FR-STR-014 AC 1, FR-TEC-001 AC 2
+// req: FR-STR-014 AC 1, FR-STR-014 AC 3, FR-TEC-001 AC 2
 #[test]
 fn reports_python_and_other_interpreters() {
     let repository = TestRepository::new();
@@ -44,7 +44,7 @@ fn reports_every_other_shell_script() {
     }
 }
 
-// req: FR-STR-014 AC 3, FR-STR-014 AC 7
+// req: FR-STR-014 AC 7
 #[test]
 fn reports_the_interpreter_inside_fixtures_too() {
     let repository = TestRepository::new();

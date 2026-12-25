@@ -8,13 +8,13 @@ mod language;
 mod naming;
 mod office;
 mod release;
-mod repository;
+pub mod repository;
 mod root;
 mod rust_rules;
 mod source;
 #[cfg(test)]
-mod test_repository;
-mod tokens;
+pub mod test_repository;
+pub mod tokens;
 mod workspace;
 
 use std::path::Path;

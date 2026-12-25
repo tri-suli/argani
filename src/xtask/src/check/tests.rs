@@ -248,13 +248,12 @@ fn stops_at_the_first_failed_stage() {
 fn never_passes_a_stage_that_is_not_implemented() {
     let root = frontend();
     let mut tools = Recorder::complete(root.path());
-    let (code, text) = output(root.path(), Some("traceability"), &mut tools);
-    assert_eq!(code, EXIT_FAILED, "{text}");
-    assert!(
-        text.contains("check: stage 'traceability' is not implemented yet"),
-        "{text}"
-    );
-    assert!(!text.contains("passed"), "{text}");
+    let mut said = Vec::new();
+    let passed = run_stage(root.path(), "other", &mut tools, &mut |line| {
+        said.push(line)
+    });
+    assert!(!passed, "{said:?}");
+    assert_eq!(said, ["check: stage 'other' is not implemented yet"]);
 }
 
 // req: FR-STR-001

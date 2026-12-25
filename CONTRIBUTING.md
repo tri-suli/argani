@@ -28,6 +28,20 @@ The versions of the development tools are listed in `src/xtask/data/tool-version
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). Versions
 follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## Tests and fixes
+
+A test that proves a requirement carries a one-line marker comment directly above it, such as
+`// req: FR-ART-018 AC 12, NFR-ART-001`. A regression test names its issue with `// bug: #142`.
+
+The body of a `fix:` commit names the issue it repairs, and a test marked `bug:` with that number must exist.
+A fix that needs no test says why in its body with `Fix-exempt: <reason>`. A commit that is already pushed
+is corrected by a follow-up commit with one of these trailers:
+
+- `Fix-reference: <sha> #<n>` names the issue of the earlier commit.
+- `Fix-exempt: <sha> <reason>` says why the earlier commit needs no test.
+
+`cargo xtask requirements-trace` checks the markers and these commits, as the `traceability` stage does.
+
 ## Branches
 
 - `main` is the protected default branch. `develop` is the development branch.

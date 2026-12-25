@@ -8,7 +8,7 @@ use std::time::Instant;
 use crate::process::Toolbox;
 use crate::sample_projects;
 use crate::structure;
-use crate::{dependencies, end_to_end, plugin_validation, product, rust_tests};
+use crate::{dependencies, end_to_end, plugin_validation, product, rust_tests, traceability};
 
 pub const EXIT_PASSED: u8 = 0;
 pub const EXIT_FAILED: u8 = 1;
@@ -288,6 +288,7 @@ fn run_stage(
         "build" => product::check(root, tools, say),
         "plugin-validation" => plugin_validation::check(root, tools, say),
         "end-to-end-tests" => end_to_end::check(root, tools, say),
+        "traceability" => traceability::stage(root, tools, say),
         _ => {
             say(format!("check: stage '{stage}' is not implemented yet"));
             false

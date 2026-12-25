@@ -11,10 +11,11 @@ mod product;
 mod rust_tests;
 mod sample_projects;
 mod structure;
+mod traceability;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask check [--stage <stage>] | build | release-build | benchmark [--gate <target>=<first>,<second>...] | nightly [--part <name> [--report-failures]]";
+const USAGE: &str = "usage: cargo xtask check [--stage <stage>] | requirements-trace | build | release-build | benchmark [--gate <target>=<first>,<second>...] | nightly [--part <name> [--report-failures]]";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -28,6 +29,12 @@ fn main() -> ExitCode {
     let code = match arguments.as_slice() {
         ["check"] => check::run(root, None, tools, &mut std::io::stdout()),
         ["check", "--stage", stage] => check::run(root, Some(stage), tools, &mut std::io::stdout()),
+        ["requirements-trace"] => traceability::command(
+            root,
+            &traceability::environment,
+            tools,
+            &mut std::io::stdout(),
+        ),
         ["build"] => product::command(root, product::Kind::Local, tools),
         ["release-build"] => product::command(root, product::Kind::Distribution, tools),
         ["benchmark"] => benchmark::run(

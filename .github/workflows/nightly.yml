@@ -3,9 +3,15 @@ name: nightly
 on:
   schedule:
     - cron: "0 18 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
+  issues: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  NIGHTLY_LOG: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
 jobs:
   nightly:
@@ -15,4 +21,25 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: develop
-      - run: cargo xtask nightly
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.14"
+      - run: rustup toolchain install
+      # These versions must match src/xtask/data/tool-versions.toml.
+      - run: rustup toolchain install nightly-2026-12-25 --profile minimal --component llvm-tools
+      - run: cargo install --locked cargo-deny --version 0.22.3
+      - run: cargo install --locked cargo-llvm-cov --version 0.9.4
+      - run: cargo xtask nightly --part dependency-audit --report-failures
+      # Each part reports its own result, whatever the one before it says.
+      - if: ${{ !cancelled() }}
+        run: cargo xtask nightly --part branch-coverage --report-failures
+
+  windows-build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: develop
+      - run: rustup toolchain install
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: cargo xtask nightly --part windows-build --report-failures

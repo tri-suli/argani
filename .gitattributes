@@ -1,0 +1,5 @@
+* text=auto eol=lf
+# Test data keeps its exact bytes, including line endings.
+/src/tests/server/fixtures/** -text
+/src/tests/web/fixtures/** -text
+/sample-projects/** -text

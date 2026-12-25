@@ -1,6 +1,8 @@
 //! What the package launcher does, shown by running `src/launcher/argani.sh` in a temporary package
 //! with a stand-in `uname` on PATH.
 
+mod common;
+
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
@@ -9,6 +11,9 @@ use std::process::{Command, Output, Stdio};
 
 use argani_messages::{Body, Key, Language, entry, fill, key};
 use tempfile::TempDir;
+
+use common::directory::{Snapshot, snapshot};
+use common::process::write_file;
 
 const SOURCE: &str = include_str!("../../../launcher/argani.sh");
 const SUPPORTED: &str = "Linux x86_64, Linux aarch64, macOS x86_64, macOS aarch64";
@@ -30,21 +35,6 @@ for argument in "$@"; do printf '<%s>\n' "$argument"; done
 echo diagnostic >&2
 exit 7
 "#;
-
-/// Writes through a child process: a file this process still holds open for writing can make
-/// the execution of it fail with "text file busy" when tests run in parallel.
-fn write_file(path: &Path, content: &[u8], mode: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut writer = Command::new("/bin/sh")
-        .args(["-c", r#"cat >"$1" && chmod "$2" "$1""#, "sh"])
-        .arg(path)
-        .arg(mode)
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    writer.stdin.take().unwrap().write_all(content).unwrap();
-    assert!(writer.wait().unwrap().success());
-}
 
 /// The shells the launcher is tried with; `sh` is what Claude Code calls.
 fn shells() -> Vec<&'static str> {
@@ -129,29 +119,6 @@ esac
         let _ = fs::remove_file(calls);
         text.lines().map(str::to_owned).collect()
     }
-
-    /// Every entry below the package with its mode and content.
-    fn snapshot(&self) -> Vec<(PathBuf, u32, Vec<u8>)> {
-        let mut entries = Vec::new();
-        let mut folders = vec![self.root.path().to_path_buf()];
-        while let Some(folder) = folders.pop() {
-            for found in fs::read_dir(folder).unwrap() {
-                let path = found.unwrap().path();
-                // The record of the stand-in tools is not part of the package.
-                if path.ends_with("calls") {
-                    continue;
-                }
-                let mode = fs::metadata(&path).unwrap().permissions().mode();
-                if path.is_dir() {
-                    folders.push(path.clone());
-                }
-                let content = fs::read(&path).unwrap_or_default();
-                entries.push((path, mode, content));
-            }
-        }
-        entries.sort();
-        entries
-    }
 }
 
 fn texts(language: Language, key: Key) -> (&'static str, &'static str) {
@@ -182,6 +149,13 @@ fn message(key: Key, values: &[(&str, &str)]) -> String {
             )
         })
         .concat()
+}
+
+/// The package without the record of the stand-in tools.
+fn package_files(package: &Package) -> Snapshot {
+    let mut entries = snapshot(package.root.path());
+    entries.remove(Path::new("calls"));
+    entries
 }
 
 fn assert_failure(output: &Output, expected: &str) {
@@ -314,7 +288,7 @@ fn a_binary_without_the_executable_bit_gets_it_for_the_owner_and_runs() {
 fn an_unsupported_platform_is_reported_in_both_languages() {
     let package = Package::new();
     package.install(LINUX_TARGET, "755");
-    let before = package.snapshot();
+    let before = package_files(&package);
     for system in ["FreeBSD amd64", "Linux riscv64", ""] {
         let expected = message(
             key::PLATFORM_UNSUPPORTED,
@@ -324,7 +298,7 @@ fn an_unsupported_platform_is_reported_in_both_languages() {
             assert_failure(&package.run(shell, system, "", &["board"]), &expected);
         }
     }
-    assert_eq!(package.snapshot(), before);
+    assert_eq!(package_files(&package), before);
 }
 
 // req: FR-DST-003 AC 7
@@ -356,11 +330,11 @@ fn a_binary_that_is_missing_or_stays_unrunnable_means_an_incomplete_package() {
     for package in [&missing, &folder_instead, &locked] {
         let path = package.binary(LINUX_TARGET).display().to_string();
         let expected = message(key::PACKAGE_INCOMPLETE, &[("path", &path)]);
-        let before = package.snapshot();
+        let before = package_files(package);
         for shell in shells() {
             assert_failure(&package.run(shell, LINUX, "", &["board"]), &expected);
         }
-        assert_eq!(package.snapshot(), before);
+        assert_eq!(package_files(package), before);
     }
 }
 

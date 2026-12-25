@@ -1,0 +1,22 @@
+{
+  "until": "done",
+  "steps": [
+    {
+      "stage": "needs-intake",
+      "agent": "argani:intake",
+      "actions": [
+        {"read": {"path": "request.md"}},
+        {"write": {"path": "intent.md", "content": "# Intent\n"}},
+        {"write": {"path": "acceptance.md", "content": "PASS\n"}},
+        {"write": {"folder": "working", "path": "greeting.txt", "content": "hello\n"}},
+        {"argani": {"arguments": ["check", "WEB-1", "intent.md"]}},
+        {
+          "argani": {
+            "arguments": ["task", "record-acceptance", "WEB-1", "two words"],
+            "input": "{\"result\": \"PASS\"}"
+          }
+        }
+      ]
+    }
+  ]
+}

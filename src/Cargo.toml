@@ -57,5 +57,25 @@ path = "tests/server/feature/test_interface.rs"
 name = "launcher"
 path = "tests/server/feature/launcher.rs"
 
+[[test]]
+name = "sample_projects"
+path = "tests/server/feature/sample_projects.rs"
+
+[[test]]
+name = "directory_comparison"
+path = "tests/server/feature/directory_comparison.rs"
+
+[[test]]
+name = "process_recorder"
+path = "tests/server/feature/process_recorder.rs"
+
+[[test]]
+name = "fake_agent"
+path = "tests/server/feature/fake_agent.rs"
+
+[[test]]
+name = "wall_clock_sleep"
+path = "tests/server/feature/wall_clock_sleep.rs"
+
 [lints]
 workspace = true

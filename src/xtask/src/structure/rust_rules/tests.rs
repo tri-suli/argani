@@ -114,6 +114,7 @@ fn keeps_the_interface_layer_away_from_the_file_functions() {
     for code in [
         "use argani_platform::file::write_atomic;\n",
         "use argani_platform::{file, lock::LockError};\n",
+        "use argani_platform::*;\n",
         "fn a() { argani_platform::file::append_line(path, line, true); }\n",
     ] {
         repository.write(app, code);

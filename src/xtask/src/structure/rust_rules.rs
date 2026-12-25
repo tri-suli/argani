@@ -214,7 +214,8 @@ fn operating_system(path: &str, tokens: &[Token], paths: &[PathUse], report: &mu
 /// The interface layer reaches the files of the Argani home only through the core.
 fn home_files(path: &str, paths: &[PathUse], report: &mut Report) {
     for used in paths {
-        if used.starts_with(&["argani_platform", "file"]) {
+        let glob = used.starts_with(&["argani_platform", "*"]);
+        if glob || used.starts_with(&["argani_platform", "file"]) {
             let line = used.line;
             report.add_at(path, line, format!("structure: '{path}:{line}' uses the file functions of argani-platform in the interface layer; call argani-core instead"));
         }

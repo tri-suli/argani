@@ -87,6 +87,7 @@ pub fn check(repository: &Repository, report: &mut Report) {
         }
         if path.starts_with("src/app/") {
             async_runtime(path, &paths, report);
+            home_files(path, &paths, report);
             loopback(path, &tokens, &paths, report);
         }
         if path.starts_with(CONTROLLERS) {
@@ -206,6 +207,16 @@ fn operating_system(path: &str, tokens: &[Token], paths: &[PathUse], report: &mu
         });
         if let Some(program) = program.filter(|t| SYSTEM_PROGRAMS.contains(&t.text.as_str())) {
             add(program.line, &program.text);
+        }
+    }
+}
+
+/// The interface layer reaches the files of the Argani home only through the core.
+fn home_files(path: &str, paths: &[PathUse], report: &mut Report) {
+    for used in paths {
+        if used.starts_with(&["argani_platform", "file"]) {
+            let line = used.line;
+            report.add_at(path, line, format!("structure: '{path}:{line}' uses the file functions of argani-platform in the interface layer; call argani-core instead"));
         }
     }
 }

@@ -4,13 +4,12 @@
 use std::cell::RefCell;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Operation, completed, file};
+use crate::{Operation, completed, file, system};
 
 const WAIT_LIMIT: Duration = Duration::from_secs(10);
 const RETRY_INTERVAL: Duration = Duration::from_millis(10);
@@ -221,13 +220,10 @@ impl ActionLocks {
             .map_or(Ok(()), file::create_directory)
             .and_then(|()| {
                 // The file is never removed or renamed: that would split the lock in two.
-                OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .create(true)
-                    .truncate(false)
-                    .mode(0o600)
-                    .open(&path)
+                let mut options = OpenOptions::new();
+                options.read(true).write(true).create(true).truncate(false);
+                system::private_file(&mut options);
+                options.open(&path)
             });
         match opened {
             Ok(file) => Ok((file, path)),

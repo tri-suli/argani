@@ -19,9 +19,11 @@ panic = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [dependencies]
-rustix = { version = "1.1", features = ["fs"] }
 serde = { version = "1.0", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "1.0", default-features = false, features = ["std"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["fs"] }
 
 [dev-dependencies]
 tempfile = "3.27"

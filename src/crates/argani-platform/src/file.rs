@@ -2,10 +2,10 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use crate::system::{private_directory, private_file, sync_to_disk};
 use crate::{Operation, clock, completed};
 
 const TEMPORARY_PREFIX: &str = ".tmp-";
@@ -21,7 +21,7 @@ pub fn create_directory(path: &Path) -> io::Result<()> {
         .take_while(|folder| !folder.as_os_str().is_empty() && !folder.is_dir())
         .collect();
     for folder in missing.into_iter().rev() {
-        match fs::DirBuilder::new().mode(0o700).create(folder) {
+        match private_directory().create(folder) {
             Ok(()) => completed(Operation::CreateDirectory, folder),
             // Another process was faster.
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists && folder.is_dir() => {}
@@ -54,7 +54,7 @@ pub fn write_atomic(path: &Path, contents: &[u8], sync_directory: bool) -> io::R
     options.write(true).create_new(true);
     if permissions.is_some() {
         // Never more open than the target, not even before its mode is copied.
-        options.mode(0o600);
+        private_file(&mut options);
     }
     let mut file = options.open(&temporary)?;
     completed(Operation::CreateTemporary, &temporary);
@@ -129,11 +129,6 @@ pub fn append_line(path: &Path, line: &str, sync: bool) -> io::Result<()> {
         completed(Operation::SyncFile, path);
     }
     Ok(())
-}
-
-/// Plain `fsync`. `File::sync_all` is `F_FULLFSYNC` on macOS, which is too costly (FR-ARC-007).
-fn sync_to_disk(file: &File) -> io::Result<()> {
-    Ok(rustix::fs::fsync(file)?)
 }
 
 /// Best effort: a leftover that cannot be removed does not fail the write.

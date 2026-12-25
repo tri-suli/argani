@@ -5,7 +5,9 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-pub use crate::system::is_network_file_system;
+pub use crate::system::{
+    is_executable, is_network_file_system, open_without_following, path_bytes, path_from_bytes,
+};
 use crate::system::{private_directory, private_file, sync_to_disk};
 use crate::{Operation, clock, completed};
 
@@ -129,6 +131,29 @@ pub fn append_line(path: &Path, line: &str, sync: bool) -> io::Result<()> {
         sync_to_disk(&file)?;
         completed(Operation::SyncFile, path);
     }
+    Ok(())
+}
+
+/// Creates a new private file from a stream and makes its content durable. For a file that only
+/// becomes visible when its folder is renamed into place; every other write uses `write_atomic`.
+pub fn create_file(path: &Path, contents: &mut impl Read) -> io::Result<()> {
+    #[cfg(debug_assertions)]
+    crate::test_interface::check_name(path)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    private_file(&mut options);
+    let mut file = options.open(path)?;
+    io::copy(contents, &mut file)?;
+    completed(Operation::Write, path);
+    sync_to_disk(&file)?;
+    completed(Operation::SyncFile, path);
+    Ok(())
+}
+
+/// Makes the names in a folder durable.
+pub fn sync_directory(path: &Path) -> io::Result<()> {
+    sync_to_disk(&File::open(path)?)?;
+    completed(Operation::SyncDirectory, path);
     Ok(())
 }
 

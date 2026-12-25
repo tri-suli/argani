@@ -5,6 +5,7 @@ use std::path::Path;
 pub mod clock;
 pub mod file;
 pub mod lock;
+pub mod process;
 #[cfg_attr(unix, path = "system/unix.rs")]
 #[cfg_attr(windows, path = "system/windows.rs")]
 mod system;

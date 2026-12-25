@@ -1,9 +1,10 @@
 //! Windows is not supported yet. This file only lets the nightly check build the product for
 //! Windows, which finds Unix code outside this crate.
 
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::fs::{DirBuilder, File, Metadata, OpenOptions};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus};
 
 pub fn private_directory() -> DirBuilder {
     DirBuilder::new()
@@ -17,4 +18,40 @@ pub fn sync_to_disk(file: &File) -> io::Result<()> {
 
 pub fn is_network_file_system(_path: &Path) -> io::Result<bool> {
     Ok(false)
+}
+
+pub fn shell_command(text: &str) -> Command {
+    let mut command = Command::new("cmd");
+    command.arg("/C").arg(text);
+    command
+}
+
+pub fn own_process_group(_command: &mut Command) {}
+
+pub fn terminate_group(_child: &Child) {}
+
+pub fn kill_group(_child: &Child) {}
+
+pub fn group_is_alive(_child: &Child) -> bool {
+    false
+}
+
+pub fn exit_code(status: ExitStatus) -> i32 {
+    status.code().unwrap_or(1)
+}
+
+pub fn path_bytes(path: &Path) -> &[u8] {
+    path.as_os_str().as_encoded_bytes()
+}
+
+pub fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
+    String::from_utf8_lossy(&bytes).into_owned().into()
+}
+
+pub fn is_executable(_metadata: &Metadata) -> bool {
+    false
+}
+
+pub fn open_without_following(path: &Path) -> io::Result<File> {
+    File::open(path)
 }

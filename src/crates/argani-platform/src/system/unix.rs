@@ -1,9 +1,16 @@
 //! File functions that need the Unix interface.
 
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::ffi::OsString;
+use std::fs::{DirBuilder, File, Metadata, OpenOptions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::Path;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus};
+
+use rustix::fs::OFlags;
+use rustix::process::{Pid, Signal};
 
 /// A builder for folders that only their owner can open.
 pub fn private_directory() -> DirBuilder {
@@ -42,4 +49,60 @@ pub fn is_network_file_system(path: &Path) -> io::Result<bool> {
         .collect();
     let name = String::from_utf8_lossy(&name);
     Ok(["nfs", "smbfs", "afpfs", "webdav"].contains(&&*name) || name.contains("fuse"))
+}
+
+/// The system shell, never `$SHELL` of the user, running a command text of a project.
+pub fn shell_command(text: &str) -> Command {
+    let mut command = Command::new("/bin/sh");
+    command.arg("-c").arg(text);
+    command
+}
+
+/// Makes the child the leader of a process group of its own.
+pub fn own_process_group(command: &mut Command) {
+    command.process_group(0);
+}
+
+/// Asks every process of the group that `child` leads to end.
+pub fn terminate_group(child: &Child) {
+    // Fails when the group is already empty, which is what is wanted.
+    let _ = rustix::process::kill_process_group(Pid::from_child(child), Signal::TERM);
+}
+
+/// Ends every process of the group that `child` leads.
+pub fn kill_group(child: &Child) {
+    let _ = rustix::process::kill_process_group(Pid::from_child(child), Signal::KILL);
+}
+
+pub fn group_is_alive(child: &Child) -> bool {
+    rustix::process::test_kill_process_group(Pid::from_child(child)).is_ok()
+}
+
+/// The exit code as a shell reports it: 128 plus the signal for a process that a signal ended.
+pub fn exit_code(status: ExitStatus) -> i32 {
+    status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or_default())
+}
+
+pub fn path_bytes(path: &Path) -> &[u8] {
+    path.as_os_str().as_bytes()
+}
+
+pub fn path_from_bytes(bytes: Vec<u8>) -> PathBuf {
+    OsString::from_vec(bytes).into()
+}
+
+/// The execute bit of the owner, as git reads it.
+pub fn is_executable(metadata: &Metadata) -> bool {
+    metadata.permissions().mode() & 0o100 != 0
+}
+
+/// Opens a file for reading; fails on a symbolic link and does not wait on a pipe.
+pub fn open_without_following(path: &Path) -> io::Result<File> {
+    let flags = (OFlags::NOFOLLOW | OFlags::NONBLOCK).bits();
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(flags as i32)
+        .open(path)
 }

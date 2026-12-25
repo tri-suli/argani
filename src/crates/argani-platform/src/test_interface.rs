@@ -1,7 +1,11 @@
 //! Test interface of debug builds. A release build does not contain this module.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::ffi::OsStr;
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -12,6 +16,8 @@ use crate::Operation;
 const CRASH_AFTER_FILE_OPERATION: &str = "ARGANI_TEST_CRASH_AFTER_FILE_OPERATION";
 /// Path of a file holding the current time, for example `2026-12-12T09:30:00.000Z`.
 const CLOCK_FILE: &str = "ARGANI_TEST_CLOCK_FILE";
+/// Path of the file that gets one JSON line for every program the `runner` module starts.
+const RUNNER_LOG: &str = "ARGANI_TEST_RUNNER_LOG";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Step {
@@ -28,6 +34,50 @@ pub fn record<T>(action: impl FnOnce() -> T) -> (T, Vec<Step>) {
     RECORDING.set(Some(Vec::new()));
     let result = action();
     (result, RECORDING.take().unwrap_or_default())
+}
+
+thread_local! {
+    static REFUSE_NON_UTF_8: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `action` as if the file system refused names that are not UTF-8 on this thread.
+pub fn refuse_non_utf8_names<T>(action: impl FnOnce() -> T) -> T {
+    REFUSE_NON_UTF_8.set(true);
+    let result = action();
+    REFUSE_NON_UTF_8.set(false);
+    result
+}
+
+pub(crate) fn check_name(path: &Path) -> std::io::Result<()> {
+    if REFUSE_NON_UTF_8.get() && path.to_str().is_none() {
+        return Err(std::io::ErrorKind::InvalidFilename.into());
+    }
+    Ok(())
+}
+
+/// Adds one line for a program that the `runner` module started to the file that
+/// `ARGANI_TEST_RUNNER_LOG` names, for the process recorder of the tests.
+pub(crate) fn started(command: &Command) {
+    let Some(log) = std::env::var_os(RUNNER_LOG) else {
+        return;
+    };
+    let text = |value: &OsStr| value.to_string_lossy().into_owned();
+    let line = serde_json::json!({
+        "program": text(command.get_program()),
+        "arguments": command.get_args().map(text).collect::<Vec<_>>(),
+        "directory": command.get_current_dir().map(|folder| text(folder.as_os_str())),
+        "parent": std::process::id(),
+    });
+    // One write, so that lines of parallel processes do not mix. Not a counted file operation.
+    let written = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&log)
+        .and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
+    // A record that is lost would let a forbidden program pass.
+    if written.is_err() {
+        stop(&log);
+    }
 }
 
 pub(crate) fn completed(operation: Operation, path: &Path) {
@@ -85,7 +135,7 @@ fn replace(file: &Path, text: &str) -> std::io::Result<()> {
 }
 
 fn stop(file: &std::ffi::OsStr) -> ! {
-    eprintln!("cannot use the clock file {}", file.display());
+    eprintln!("cannot use the test file {}", file.display());
     std::process::abort()
 }
 

@@ -1,0 +1,122 @@
+{
+  "action-running": {
+    "en": {
+      "action": "Wait for that action to finish, then run /argani:factory {task} again.",
+      "cause": "{action} for the task {task} is already running in {holder}.",
+      "kind": "rejection"
+    },
+    "id": {
+      "action": "Tunggu aksi itu selesai, lalu jalankan /argani:factory {task} lagi.",
+      "cause": "{action} untuk task {task} sedang berjalan di {holder}.",
+      "kind": "rejection"
+    }
+  },
+  "claude-code-version-low": {
+    "en": {
+      "action": "Update Claude Code; Argani keeps running, but its behaviour is not tested on this version.",
+      "cause": "Claude Code {found} is older than the minimum version {minimum} tested for Argani.",
+      "kind": "warning"
+    },
+    "id": {
+      "action": "Perbarui Claude Code; Argani tetap dijalankan, tetapi perilakunya belum teruji di versi ini.",
+      "cause": "Claude Code {found} lebih lama dari versi minimum {minimum} yang diuji untuk Argani.",
+      "kind": "warning"
+    }
+  },
+  "command-result-discarded": {
+    "en": {
+      "action": "The command may have had effects outside Argani; check them if needed, then run the next step.",
+      "cause": "A command for the task {task} was already run, but the task changed in the meantime, so the result was discarded.",
+      "kind": "info"
+    },
+    "id": {
+      "action": "Perintah itu mungkin berefek di luar Argani; periksa hasilnya bila perlu, lalu jalankan langkah berikutnya.",
+      "cause": "Sebuah perintah untuk task {task} sudah dijalankan, tetapi task berubah selama itu sehingga hasilnya dibuang.",
+      "kind": "info"
+    }
+  },
+  "diff-command-failed": {
+    "en": {
+      "action": "Check diffCommand in the project configuration, then run /argani:factory {task} again.",
+      "cause": "The diff command `{command}` for the task {task} {reason}: {output}.",
+      "kind": "error"
+    },
+    "id": {
+      "action": "Periksa diffCommand di konfigurasi proyek, lalu jalankan /argani:factory {task} lagi.",
+      "cause": "Perintah diff `{command}` untuk task {task} {reason}: {output}.",
+      "kind": "error"
+    }
+  },
+  "home-filesystem-unreliable": {
+    "en": {
+      "action": "If you see errors or damaged data, move the Argani home to a local disk (set ARGANI_HOME). This warning is not repeated.",
+      "cause": "The Argani home {path} is on {kind}; file locks and atomic renames may not be reliable there.",
+      "kind": "warning"
+    },
+    "id": {
+      "action": "Bila ada galat atau data tampak rusak, pindahkan argani home ke disk lokal (isi ARGANI_HOME). Peringatan ini tidak diulang.",
+      "cause": "Argani home {path} berada di {kind}; kunci berkas dan penggantian nama atomik di sana mungkin tidak andal.",
+      "kind": "warning"
+    }
+  },
+  "internal-error": {
+    "en": {
+      "action": "Run this command again; if it happens again, report this error with the full output.",
+      "cause": "Argani {version} ({target}) hit an internal error in {subcommand}.",
+      "kind": "error"
+    },
+    "id": {
+      "action": "Jalankan perintah ini lagi; bila terulang, laporkan galat ini beserta keluaran lengkapnya.",
+      "cause": "Argani {version} ({target}) mengalami galat internal pada {subcommand}.",
+      "kind": "error"
+    }
+  },
+  "io-error": {
+    "en": {
+      "action": "Check the permissions and disk space, then run this command again.",
+      "cause": "Argani cannot read or write {file}: {problem}.",
+      "kind": "error"
+    },
+    "id": {
+      "action": "Periksa izin dan ruang disk, lalu jalankan perintah ini lagi.",
+      "cause": "Argani tidak bisa membaca atau menulis {file}: {problem}.",
+      "kind": "error"
+    }
+  },
+  "lock-timeout": {
+    "en": {
+      "action": "Wait a moment, then try again.",
+      "cause": "{target} is being changed by {holder}, which did not finish within {seconds} seconds.",
+      "kind": "rejection"
+    },
+    "id": {
+      "action": "Tunggu sebentar, lalu ulangi.",
+      "cause": "{target} sedang diubah oleh {holder}, yang belum selesai dalam {seconds} detik.",
+      "kind": "rejection"
+    }
+  },
+  "office-stop-failed": {
+    "en": {
+      "action": "Stop the `argani office serve` process of this Argani home manually, then run argani office again.",
+      "cause": "The office could not be stopped: {problem}.",
+      "kind": "error"
+    },
+    "id": {
+      "action": "Hentikan proses `argani office serve` milik argani home ini secara manual, lalu jalankan argani office lagi.",
+      "cause": "Office tidak bisa dihentikan: {problem}.",
+      "kind": "error"
+    }
+  },
+  "snapshot-diff-timeout": {
+    "en": {
+      "action": "Run /argani:factory {task} again when the computer is less busy; if it keeps happening, cancel it with /argani:task cancel {task}.",
+      "cause": "Comparing the project {project} with the snapshot of the task {task} exceeded the 120-second limit; the snapshot is not damaged and was not changed.",
+      "kind": "error"
+    },
+    "id": {
+      "action": "Jalankan /argani:factory {task} lagi saat komputer tidak sibuk; bila terus terulang, batalkan dengan /argani:task cancel {task}.",
+      "cause": "Perbandingan proyek {project} dengan snapshot task {task} melewati batas 120 detik; snapshot tidak rusak dan tidak diubah.",
+      "kind": "error"
+    }
+  }
+}

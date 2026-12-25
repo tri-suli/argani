@@ -1,0 +1,9 @@
+# Versions of the development tools that no lockfile pins. `cargo xtask check` compares them with what is installed.
+cargo-deny = "0.22.3"
+cargo-llvm-cov = "0.9.4"
+cargo-fuzz = "0.13.2"
+# Major and minor version.
+node = "24.14"
+claude-code = "2.1.358"
+# Toolchain of the nightly suite only.
+nightly = "nightly-2026-12-25"

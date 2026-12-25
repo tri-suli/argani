@@ -1,0 +1,123 @@
+# Required entries that do not exist yet because their component is built in a later release phase.
+# The `structure` stage reports a required entry as missing only when it is not listed here.
+# Remove an item in the change that adds the entry.
+
+[[pending]]
+entry = ".github/workflows/check.yml"
+phase = 2
+
+[[pending]]
+entry = "src/app/hook/events/before_write.rs"
+phase = 3
+
+[[pending]]
+entry = "src/app/hook/events/before_shell.rs"
+phase = 3
+
+[[pending]]
+entry = "src/app/hook/events/agent_start.rs"
+phase = 3
+
+[[pending]]
+entry = "src/app/hook/events/agent_stop.rs"
+phase = 3
+
+[[pending]]
+entry = "src/app/hook/events/after_tool.rs"
+phase = 3
+
+[[pending]]
+entry = "src/app/hook/events/session_start.rs"
+phase = 3
+
+[[pending]]
+entry = "src/app/hook/events/before_read.rs"
+phase = 3
+
+[[pending]]
+entry = "plugins/argani/hooks/hooks.json"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/skills/init/SKILL.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/skills/factory/SKILL.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/skills/task/SKILL.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/skills/board/SKILL.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/skills/office/SKILL.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/skills/qa/SKILL.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/agents/intake.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/agents/spec-writer.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/agents/builder.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/agents/reviewer.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/agents/verifier.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/agents/approver.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/checklists/code.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/checklists/security.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/checklists/compliance.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/checklists/ux.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/checklists/ui-design.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/checklists/citation.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/checklists/format.md"
+phase = 4
+
+[[pending]]
+entry = "plugins/argani/skills/proposal/SKILL.md"
+phase = 6
+
+[[pending]]
+entry = ".github/workflows/release.yml"
+phase = 7

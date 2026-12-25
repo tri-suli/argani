@@ -1,0 +1,19 @@
+# Workflow steps that may run without going through `cargo xtask`.
+# `uses` entries are action names without the version. A `run` command is allowed when it is an entry, or an
+# entry followed by arguments. An entry ending in "@" must be followed by a version number.
+uses = [
+    "actions/checkout",
+    "actions/setup-node",
+    "actions/upload-artifact",
+    "actions/download-artifact",
+]
+run = [
+    "cargo install --locked cargo-deny",
+    "cargo install --locked cargo-llvm-cov",
+    "cargo install --locked cargo-fuzz",
+    "rustup target add",
+    "rustup toolchain install",
+    "npm ci",
+    "npx playwright install --with-deps --only-shell chromium",
+    "npm install --global @anthropic-ai/claude-code@",
+]

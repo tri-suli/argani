@@ -137,3 +137,39 @@ fn reads_retries_from_typescript_code_only() {
         repository.reports(&format!("structure: '{path}:1' retries automatically"));
     }
 }
+
+// req: FR-QAS-020 AC 1
+#[test]
+fn reports_the_tests_repeated_after_a_failure() {
+    let repeated = |job: &str, step: &str| {
+        format!(
+            "{}  again:\n    runs-on: ubuntu-24.04\n{job}    steps:\n      - run: cargo xtask check\n{step}",
+            workflow("")
+        )
+    };
+    let repository = TestRepository::new();
+    repository.write(CHECK, &repeated("    needs: check\n", ""));
+    repository.omits("retries automatically");
+    for (job, step) in [
+        ("    needs: check\n    if: ${{ failure() }}\n", ""),
+        ("    needs: check\n    if: always()\n", ""),
+        ("", "        if: ${{ failure() }}\n"),
+        ("", "        continue-on-error: true\n"),
+        ("    continue-on-error: true\n", ""),
+    ] {
+        repository.write(CHECK, &repeated(job, step));
+        repository.reports("retries automatically");
+    }
+}
+
+#[test]
+fn allows_a_failure_to_be_ignored_outside_xtask_steps() {
+    let repository = TestRepository::new();
+    repository.write(
+        CHECK,
+        &workflow(
+            "      - continue-on-error: true\n        run: git diff --quiet HEAD^1 HEAD -- .claude-plugin/marketplace.json\n      - if: ${{ always() }}\n        run: cargo xtask benchmark --gate\n",
+        ),
+    );
+    repository.omits("retries automatically");
+}

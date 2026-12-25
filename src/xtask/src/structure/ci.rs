@@ -25,6 +25,10 @@ struct Workflow {
 #[derive(Deserialize)]
 struct Job {
     uses: Option<Spanned<String>>,
+    #[serde(rename = "if")]
+    condition: Option<serde_json::Value>,
+    #[serde(rename = "continue-on-error")]
+    ignored_failure: Option<serde_json::Value>,
     #[serde(default)]
     steps: Vec<Step>,
 }
@@ -35,6 +39,10 @@ struct Step {
     run: Option<Spanned<String>>,
     #[serde(rename = "working-directory")]
     working_directory: Option<String>,
+    #[serde(rename = "if")]
+    condition: Option<serde_json::Value>,
+    #[serde(rename = "continue-on-error")]
+    ignored_failure: Option<serde_json::Value>,
 }
 
 struct Allowlist {
@@ -105,6 +113,7 @@ pub fn check(repository: &Repository, report: &mut Report) {
         match serde_saphyr::from_str::<Workflow>(&text) {
             Ok(workflow) => {
                 steps(path, &workflow, &allowlist, report);
+                repeated_tests(path, &workflow, report);
                 if path == PULL_REQUEST_WORKFLOW {
                     pull_request_steps(path, &workflow, report);
                 }
@@ -178,6 +187,36 @@ fn pull_request_steps(path: &str, workflow: &Workflow, report: &mut Report) {
 
 fn retry(path: &str, line: usize, report: &mut Report) {
     report.add_at(path, line, format!("structure: '{path}:{line}' retries automatically; remove the retry and fix the unstable test"));
+}
+
+/// A check that runs again after a failure, or whose failure is ignored, hides an unstable test.
+/// The benchmark is the one task that may be measured again, so it is not covered.
+fn repeated_tests(path: &str, workflow: &Workflow, report: &mut Report) {
+    let after_failure = |condition: &Option<serde_json::Value>| {
+        condition
+            .as_ref()
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|text| text.contains("failure()") || text.contains("always()"))
+    };
+    let ignores =
+        |value: &Option<serde_json::Value>| value.as_ref().is_some_and(|value| *value != false);
+    for job in workflow.jobs.values() {
+        for step in &job.steps {
+            let Some(script) = &step.run else { continue };
+            let runs = |task: &str| {
+                let mut commands = script.value.split(['\n', ';', '&', '|']).map(str::trim);
+                commands.any(|command| starts_with_command(command, task))
+            };
+            let repeats = runs("cargo xtask check")
+                && (after_failure(&job.condition) || after_failure(&step.condition));
+            let hidden = runs("cargo xtask")
+                && (ignores(&job.ignored_failure) || ignores(&step.ignored_failure));
+            if repeats || hidden {
+                let line = usize::try_from(script.referenced.line()).unwrap_or_default();
+                retry(path, line, report);
+            }
+        }
+    }
 }
 
 /// Failing tests are never retried until they pass.

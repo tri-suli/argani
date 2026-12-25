@@ -1,0 +1,207 @@
+use std::path::Path;
+
+use tempfile::TempDir;
+
+use super::*;
+use crate::check::tests::Recorder;
+
+const COVERAGE: &str =
+    "rustup run nightly-2026-12-25 cargo llvm-cov --workspace --exclude xtask --branch --locked";
+const WINDOWS: &str = "cargo check --locked --target x86_64-pc-windows-msvc";
+const NOT_YET: [(&str, u8); 5] = [
+    ("models", 3),
+    ("conformance", 3),
+    ("concurrency", 3),
+    ("fuzzing", 3),
+    ("office-load", 5),
+];
+
+fn output(root: &Path, part: Option<&str>, tools: &mut Recorder) -> (u8, String) {
+    let mut out = Vec::new();
+    let code = run(root, part, None, tools, &mut out);
+    (code, String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn measures_branch_coverage_with_the_pinned_nightly_toolchain() {
+    let mut tools = Recorder::default();
+    let (code, text) = output(
+        Path::new("/repository"),
+        Some("branch-coverage"),
+        &mut tools,
+    );
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(tools.commands, [COVERAGE]);
+}
+
+#[test]
+fn checks_the_product_for_the_windows_target() {
+    let mut tools = Recorder::default();
+    let (code, text) = output(Path::new("/repository"), Some("windows-build"), &mut tools);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(tools.commands, [WINDOWS]);
+}
+
+#[test]
+fn audits_the_dependencies_with_the_stage_of_the_pull_request_check() {
+    let root = TempDir::new().unwrap();
+    let mut tools = Recorder::complete(root.path());
+    let (code, text) = output(root.path(), Some("dependency-audit"), &mut tools);
+    // This repository is empty, so the stage fails, and the part must say so.
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("nightly: dependency-audit: failed"), "{text}");
+    for command in ["cargo deny", "npm audit"] {
+        assert!(
+            tools.commands.iter().any(|line| line.starts_with(command)),
+            "{command}: {text}"
+        );
+    }
+}
+
+#[test]
+fn prints_the_parts_that_have_no_object_yet() {
+    for (part, phase) in NOT_YET {
+        let mut tools = Recorder::default();
+        let (code, text) = output(Path::new("/repository"), Some(part), &mut tools);
+        assert_eq!(code, 2, "{text}");
+        assert!(tools.commands.is_empty());
+        assert!(
+            text.contains(&format!(
+                "nightly: {part}: not available before release phase {phase}"
+            )),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn runs_every_part_and_fails_when_one_fails() {
+    let root = TempDir::new().unwrap();
+    let mut tools = Recorder::complete(root.path());
+    tools.failing = Some("rustup".into());
+    let (code, text) = output(root.path(), None, &mut tools);
+    assert_eq!(code, 1, "{text}");
+    for command in ["cargo deny", COVERAGE, WINDOWS] {
+        assert!(
+            tools.commands.iter().any(|line| line.starts_with(command)),
+            "{command}: {text}"
+        );
+    }
+    for (part, phase) in NOT_YET {
+        assert!(text.contains(&format!(
+            "nightly: {part}: not available before release phase {phase}"
+        )));
+    }
+    assert!(text.contains("nightly: branch-coverage: failed"), "{text}");
+    assert!(
+        text.contains("rustup toolchain install nightly-2026-12-25"),
+        "{text}"
+    );
+    assert!(text.contains("nightly: windows-build: passed"), "{text}");
+}
+
+#[test]
+fn rejects_an_unknown_part() {
+    let mut tools = Recorder::default();
+    let (code, text) = output(Path::new("/repository"), Some("everything"), &mut tools);
+    assert_eq!(code, 2);
+    assert!(
+        text.contains("dependency-audit, branch-coverage, windows-build"),
+        "{text}"
+    );
+}
+
+#[test]
+fn fails_when_the_windows_build_fails() {
+    let mut tools = Recorder {
+        failing: Some("cargo check".into()),
+        ..Recorder::default()
+    };
+    let (code, text) = output(Path::new("/repository"), Some("windows-build"), &mut tools);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("nightly: windows-build: failed"), "{text}");
+}
+
+const LIST: &str = "gh issue list --label ci-failure --state open --limit 200 --json number,title";
+const LOG: &str = "https://example.test/runs/7";
+
+/// Runs `part` with issue reporting, against a `gh` that knows the given open issues.
+fn reported(part: &str, issues: Option<&str>, failing: &str) -> (u8, String, Vec<String>) {
+    let mut tools = Recorder {
+        failing: Some(failing.into()),
+        ..Recorder::default()
+    };
+    tools
+        .outputs
+        .insert("git rev-parse HEAD".into(), "abc123\n".into());
+    if let Some(issues) = issues {
+        tools.outputs.insert(LIST.into(), issues.into());
+    }
+    let mut out = Vec::new();
+    let code = run(
+        Path::new("/repository"),
+        Some(part),
+        Some(LOG),
+        &mut tools,
+        &mut out,
+    );
+    let commands = tools
+        .commands
+        .into_iter()
+        .filter(|line| line.starts_with("gh "))
+        .collect();
+    (code, String::from_utf8(out).unwrap(), commands)
+}
+
+#[test]
+fn opens_an_issue_for_a_failed_part() {
+    let other = r#"[{"number": 3, "title": "nightly: branch-coverage failed"}]"#;
+    let (code, text, commands) = reported("windows-build", Some(other), "cargo check");
+    assert_eq!(code, 1, "{text}");
+    let [create] = commands.as_slice() else {
+        panic!("{commands:?}");
+    };
+    let start = "gh issue create --label ci-failure --title nightly: windows-build failed --body ";
+    assert!(create.starts_with(start), "{create}");
+    for input in ["abc123", "cargo xtask nightly --part windows-build", LOG] {
+        assert!(create.contains(input), "{input}: {create}");
+    }
+}
+
+#[test]
+fn updates_the_open_issue_of_a_part_instead_of_opening_another() {
+    let open = r#"[{"number": 8, "title": "nightly: windows-build failed"}]"#;
+    let (_, _, commands) = reported("windows-build", Some(open), "cargo check");
+    let [comment] = commands.as_slice() else {
+        panic!("{commands:?}");
+    };
+    assert!(
+        comment.starts_with("gh issue comment 8 --body "),
+        "{comment}"
+    );
+    assert!(comment.contains("abc123"), "{comment}");
+}
+
+#[test]
+fn files_no_issue_for_a_part_that_passed() {
+    let (code, _, commands) = reported("windows-build", Some("[]"), "nothing");
+    assert_eq!(code, 0);
+    assert!(commands.is_empty(), "{commands:?}");
+}
+
+#[test]
+fn says_when_the_issue_cannot_be_filed() {
+    // Without the list there is no telling whether the issue exists, so none is created.
+    let (code, text, commands) = reported("windows-build", None, "cargo check");
+    assert_eq!(code, 1);
+    assert!(commands.is_empty(), "{commands:?}");
+    assert!(
+        text.contains("the issue for 'windows-build' was not filed"),
+        "{text}"
+    );
+    let (_, text, _) = reported("windows-build", Some("[]"), "");
+    assert!(
+        text.contains("the issue for 'windows-build' was not filed"),
+        "{text}"
+    );
+}

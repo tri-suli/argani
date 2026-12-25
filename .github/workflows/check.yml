@@ -47,6 +47,68 @@ jobs:
         working-directory: src
       - run: cargo xtask check
 
+  # Performance targets, on the reference machine and on macOS. A failed run is measured once more from
+  # the start on a new job, because shared machines vary; the job 'benchmark' judges the two runs.
+  benchmark-linux:
+    name: benchmark-measure (x86_64-unknown-linux-musl)
+    runs-on: ubuntu-24.04
+    env:
+      TARGET: x86_64-unknown-linux-musl
+    steps: &measure-steps
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.14"
+      - run: rustup toolchain install
+      - run: rustup target add ${{ env.TARGET }}
+      - run: cargo xtask benchmark
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ github.job }}
+          path: src/target/benchmark/report.txt
+
+  benchmark-linux-second:
+    name: benchmark-measure (x86_64-unknown-linux-musl) second run
+    needs: benchmark-linux
+    if: ${{ failure() }}
+    runs-on: ubuntu-24.04
+    env:
+      TARGET: x86_64-unknown-linux-musl
+      BENCHMARK_RUN: second, after a failed first run
+    steps: *measure-steps
+
+  benchmark-macos:
+    name: benchmark-measure (aarch64-apple-darwin)
+    runs-on: macos-15
+    env:
+      TARGET: aarch64-apple-darwin
+    steps: *measure-steps
+
+  benchmark-macos-second:
+    name: benchmark-measure (aarch64-apple-darwin) second run
+    needs: benchmark-macos
+    if: ${{ failure() }}
+    runs-on: macos-15
+    env:
+      TARGET: aarch64-apple-darwin
+      BENCHMARK_RUN: second, after a failed first run
+    steps: *measure-steps
+
+  # Required check. It always runs, because a skipped job counts as passed.
+  benchmark:
+    name: benchmark
+    needs: [benchmark-linux, benchmark-linux-second, benchmark-macos, benchmark-macos-second]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - run: >-
+          cargo xtask benchmark --gate
+          x86_64-unknown-linux-musl=${{ needs.benchmark-linux.result }},${{ needs.benchmark-linux-second.result }}
+          aarch64-apple-darwin=${{ needs.benchmark-macos.result }},${{ needs.benchmark-macos-second.result }}
+
   # Pull requests to main need this status. Those that change the marketplace get it from the installation test.
   marketplace-status:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'

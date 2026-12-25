@@ -1,8 +1,10 @@
 //! Development tasks of the Argani repository, run as `cargo xtask <command>`.
 
+mod benchmark;
 mod check;
 mod dependencies;
 mod end_to_end;
+mod nightly;
 mod plugin_validation;
 mod process;
 mod product;
@@ -12,7 +14,7 @@ mod structure;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask check [--stage <stage>] | build | release-build";
+const USAGE: &str = "usage: cargo xtask check [--stage <stage>] | build | release-build | benchmark [--gate <target>=<first>,<second>...] | nightly [--part <name> [--report-failures]]";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -28,6 +30,22 @@ fn main() -> ExitCode {
         ["check", "--stage", stage] => check::run(root, Some(stage), tools, &mut std::io::stdout()),
         ["build"] => product::command(root, product::Kind::Local, tools),
         ["release-build"] => product::command(root, product::Kind::Distribution, tools),
+        ["benchmark"] => benchmark::run(
+            root,
+            std::env::var("BENCHMARK_RUN").ok().as_deref(),
+            tools,
+            &mut benchmark::time_process,
+            &mut std::io::stdout(),
+        ),
+        ["benchmark", "--gate", results @ ..] => benchmark::gate(results, &mut std::io::stdout()),
+        ["nightly"] => nightly::run(root, None, None, tools, &mut std::io::stdout()),
+        ["nightly", "--part", part] => {
+            nightly::run(root, Some(part), None, tools, &mut std::io::stdout())
+        }
+        ["nightly", "--part", part, "--report-failures"] => {
+            let log = std::env::var("NIGHTLY_LOG").unwrap_or_else(|_| "not given".into());
+            nightly::run(root, Some(part), Some(&log), tools, &mut std::io::stdout())
+        }
         _ => {
             eprintln!("{USAGE}");
             check::EXIT_CANNOT_RUN

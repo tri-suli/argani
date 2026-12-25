@@ -141,7 +141,7 @@ fn build(
     Ok(binary)
 }
 
-fn copy(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn copy(from: &Path, to: &Path) -> Result<(), String> {
     let copied = || -> std::io::Result<()> {
         if let Some(folder) = to.parent() {
             std::fs::create_dir_all(folder)?;

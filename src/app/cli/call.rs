@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use argani_core::events::{Envelope, Source};
 use argani_core::guard::project_info;
 use argani_core::home::{self, ArganiHome, TaskCode};
-use argani_messages::{Language, cause_action, key};
+use argani_messages::{Language, key};
 use argani_platform::clock;
 use serde_json::{Map, json};
 
@@ -60,21 +60,6 @@ pub fn warn_about_agent_session() {
     }
 }
 
-/// The `event-log-unwritable` warning, on standard error.
-fn warn_about_event_log(home: &ArganiHome, language: Language, name: &str, error: &std::io::Error) {
-    let command = format!("argani {name}");
-    let problem = error.to_string();
-    let events = home.events_folder().display().to_string();
-    let values = [
-        ("command", command.as_str()),
-        ("problem", &problem),
-        ("events", &events),
-    ];
-    if let Some((cause, action)) = cause_action(language, key::EVENT_LOG_UNWRITABLE, &values) {
-        let _ = writeln!(std::io::stderr(), "{cause}\n{action}");
-    }
-}
-
 /// The answer and the event of an internal error. `location` is a source line of Argani; nothing
 /// of the input goes into any of them (FR-QAS-027).
 pub fn internal_error(
@@ -106,7 +91,12 @@ pub fn internal_error(
         );
         // The message is shown also when the event log cannot be written (FR-BRD-016).
         if let Err(error) = home.write_event(now, &envelope, fields) {
-            warn_about_event_log(home, language, name, &error);
+            let events = home.events_folder();
+            let _ = writeln!(
+                std::io::stderr(),
+                "argani: the event log in {} cannot be written: {error}",
+                events.display()
+            );
         }
     }
     let values = [

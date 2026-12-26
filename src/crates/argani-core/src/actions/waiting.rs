@@ -6,7 +6,7 @@ use crate::factory::SessionId;
 use crate::home::{FoundTask, Timestamp};
 use crate::stage::{self, Stage, Waiting};
 
-use super::direction::{Via, cancellation};
+use super::direction::{Via, cancellation, open};
 use super::framework::{Actions, Current, Plan, Refusal, Result, Write, fenced, text};
 use super::spec_check::copies;
 
@@ -324,23 +324,12 @@ fn missing_entry(actions: &Actions<'_>, task: &FoundTask, current: &Current) -> 
     })
 }
 
-fn refuse_closed(task: &FoundTask, current: &Current) -> Result<()> {
-    match current.stage {
-        Stage::Done | Stage::Cancelled => Err(Refusal::TaskClosed {
-            task: task.code.clone(),
-            cancelled: current.stage == Stage::Cancelled,
-        }
-        .into()),
-        _ => Ok(()),
-    }
-}
-
 impl Actions<'_> {
     /// Records what the task waits for, and keeps the copies that a spec check compares with.
     /// Running it twice writes nothing the second time.
     pub fn sync(&self, task: &FoundTask, session: Option<&SessionId>) -> Result<Stage> {
         self.write_task_of(session, task, |current| {
-            refuse_closed(task, current)?;
+            open(task, current)?;
             let writes = match missing_entry(self, task, current) {
                 Some(entry) => vec![entry],
                 None => copies(current),
@@ -356,18 +345,22 @@ impl Actions<'_> {
     pub fn answer(&self, task: &FoundTask, answer: &Answer) -> Result<Stage> {
         self.write_task(task, |current| {
             let content = text(current, NEEDS_HUMAN);
-            let open = reading::visits(content)
+            let entry = reading::visits(content)
                 .pop()
                 .filter(|visit| !visit.answered);
-            // A task whose handover was written but not yet its entry is still to be answered.
-            if current.stage != Stage::Done || open.is_none() {
-                refuse_closed(task, current)?;
+            // A `DONE` answer that stopped after `handover.md` still has its entry to write.
+            let finishing = entry
+                .as_ref()
+                .is_some_and(|visit| visit.reason == "handover-uncertain")
+                && !current.snapshot.files.contains_key("cancel.md");
+            if !finishing {
+                open(task, current)?;
             }
             let not_waiting = Refusal::NotWaiting {
                 task: task.code.clone(),
                 column: current.stage.column(),
             };
-            let Some(visit) = open else {
+            let Some(visit) = entry else {
                 // The human has not seen an entry that is added now.
                 let writes = match missing_entry(self, task, current) {
                     Some(entry) => vec![entry],

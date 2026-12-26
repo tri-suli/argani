@@ -8,7 +8,7 @@ use crate::actions::{Error, Refusal};
 use crate::home::Event;
 use crate::home::testing::holder;
 use crate::snapshot::{self, Marker, Status};
-use crate::stage::tests::Folder;
+use crate::stage::tests::{Folder, decision, handover};
 
 const RETURN: &str = "# Spec return: a\n\nReturn: 1\n\n## Problems\n\
     - spec.md AC-1 - Problem: vague Why: cannot plan\n\n=== END OF RETURN ===\n";
@@ -434,4 +434,37 @@ fn finishes_a_revision_stopped_after_any_file_operation() {
         assert_eq!(archive.matches("Superseded: revision 1\n").count(), 1);
     }
     assert!(stopped > 8, "{stopped}");
+}
+
+#[test]
+fn keeps_a_finished_task_closed_when_its_stage_is_an_error() {
+    let broken = |folder: Folder| folder.with("review/round-1/checklists.md", "bad\n");
+    let done = Folder::built(&[])
+        .reviewed(1, "PASS", "PASS")
+        .with("decision.md", decision("APPROVE", 1))
+        .with("handover.md", handover(1));
+    for (folder, cancelled) in [
+        (
+            broken(Folder::spec_approved().with("cancel.md", "x\n")),
+            true,
+        ),
+        (broken(done), false),
+    ] {
+        let fixture = fixture(folder);
+        assert!(matches!(fixture.stage(), Stage::Error(_)));
+        let before = fixture.tree();
+        let actions = fixture.actions();
+        for refused in [
+            refusal(actions.cancel(&fixture.task, None, Via::Cli)),
+            refusal(actions.rework(&fixture.task, "note")),
+            refusal(actions.revise(&fixture.task, Target::Spec, "note", Via::Cli)),
+            refusal(actions.sync(&fixture.task, None)),
+        ] {
+            assert!(
+                matches!(refused, Refusal::TaskClosed { cancelled: found, .. } if found == cancelled),
+                "{refused:?}"
+            );
+        }
+        assert_eq!(fixture.tree(), before);
+    }
 }

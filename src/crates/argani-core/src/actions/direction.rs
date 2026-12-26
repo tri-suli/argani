@@ -1,11 +1,11 @@
 //! The actions that change the direction of a task: cancel, revise, and rework (FR-ART-020 to
 //! FR-ART-022).
 
-use crate::checker::reading;
+use crate::checker::{reading, round_file};
 use crate::home::{FoundTask, Timestamp};
 use crate::stage::{self, Column, Stage, TaskProblem};
 
-use super::framework::{Actions, Current, Plan, Refusal, Result, Write, fenced};
+use super::framework::{Actions, Current, Plan, Refusal, Result, Write, fenced, text};
 
 /// Where the request of a human came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,16 +52,36 @@ const FROM_SPEC: [&str; 8] = [
     "handover.md",
 ];
 
+/// Whether the files say that the task is Done. A task with a broken file has the stage `error`,
+/// and that must not reopen it.
+fn handed_over(current: &Current) -> bool {
+    let files = &current.snapshot.files;
+    let last = files
+        .keys()
+        .filter_map(|name| Some(round_file(name)?.0))
+        .max();
+    let Some(last) = last.map(|round| format!("Round: {round}")) else {
+        return false;
+    };
+    let lines = |name| text(current, name).lines().map(str::trim_end);
+    reading::decision_verdict(text(current, "decision.md")) == Some("APPROVE")
+        && lines("decision.md").any(|line| line == last)
+        && lines("handover.md").any(|line| line == last)
+        && lines("handover.md").any(|line| line.starts_with("Completed: "))
+}
+
 /// A finished task, cancelled or not, is not reopened.
-fn open(task: &FoundTask, current: &Current) -> Result<()> {
-    match current.stage {
-        Stage::Done | Stage::Cancelled => Err(Refusal::TaskClosed {
+pub(super) fn open(task: &FoundTask, current: &Current) -> Result<()> {
+    let cancelled = current.snapshot.files.contains_key("cancel.md");
+    if cancelled || matches!(current.stage, Stage::Done | Stage::Cancelled) || handed_over(current)
+    {
+        return Err(Refusal::TaskClosed {
             task: task.code.clone(),
-            cancelled: current.stage == Stage::Cancelled,
+            cancelled: cancelled || current.stage == Stage::Cancelled,
         }
-        .into()),
-        _ => Ok(()),
+        .into());
     }
+    Ok(())
 }
 
 /// The note as one line; an empty one is refused.

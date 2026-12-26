@@ -308,7 +308,8 @@ pub(super) fn spec_check_of(round: u32, outstanding: &[Finding]) -> Stage {
 pub(super) fn finding(round: u32) -> Finding {
     Finding::Review {
         round,
-        checklist: "code".to_owned(),
+        file: format!("review/round-{round}/review-code.md"),
+        items: vec!["- [Important] a.html:1 - What: x Why: y Fix: z".to_owned()],
     }
 }
 

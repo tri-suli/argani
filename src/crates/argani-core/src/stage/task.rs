@@ -260,12 +260,13 @@ impl<'a> Task<'a> {
             .unwrap_or(0)
     }
 
-    /// The checklists that have a review file in `round`.
-    fn reviews(&self, round: u32) -> impl Iterator<Item = (&'a str, &'a str)> {
+    /// The review files of `round` that the checklists have.
+    fn reviews(&self, round: u32) -> impl Iterator<Item = &'a str> {
         let folder = format!("review/round-{round}/review-");
-        self.names.iter().filter_map(move |name| {
-            let checklist = name.strip_prefix(&folder)?.strip_suffix(".md")?;
-            (checklist != "human").then_some((checklist, *name))
+        self.names.iter().copied().filter(move |name| {
+            name.strip_prefix(&folder)
+                .and_then(|rest| rest.strip_suffix(".md"))
+                .is_some_and(|checklist| checklist != "human")
         })
     }
 
@@ -348,19 +349,20 @@ impl<'a> Task<'a> {
     /// The findings of the rounds before `round` that no spec check and rework has taken in.
     pub(super) fn outstanding(&self, round: u32) -> Vec<Finding> {
         let mut found = Vec::new();
+        let handled =
+            (1..round).rfind(|later| self.spec_checked(*later) && self.rework_section(*later));
+        let handled_from = |first: u32| handled.is_some_and(|later| later >= first);
         for earlier in 1..round {
-            let handled_from = |first: u32| {
-                (first..round).any(|later| self.spec_checked(later) && self.rework_section(later))
-            };
             let by_human = self.by_human(earlier);
             // A human round is reviewed after its own rework.
             if !handled_from(earlier + u32::from(by_human)) {
                 found.extend(
                     self.reviews(earlier)
-                        .filter(|(_, name)| self.changes(name))
-                        .map(|(checklist, _)| Finding::Review {
+                        .filter(|name| self.changes(name))
+                        .map(|name| Finding::Review {
                             round: earlier,
-                            checklist: checklist.to_owned(),
+                            file: name.to_owned(),
+                            items: reading::findings(self.text(name)),
                         }),
                 );
                 found.extend(

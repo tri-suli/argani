@@ -250,8 +250,12 @@ impl Condition {
 /// A finding of an earlier round, which a spec check has to take in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Finding {
-    /// The findings of `review-<checklist>.md` with verdict `CHANGES`.
-    Review { round: u32, checklist: String },
+    /// A review file with verdict `CHANGES`, and its findings.
+    Review {
+        round: u32,
+        file: String,
+        items: Vec<String>,
+    },
     /// An `AC-n` with `Result: FAIL` in `acceptance.md`.
     Criterion { round: u32, criterion: u32 },
     /// The note of `review-human.md`.

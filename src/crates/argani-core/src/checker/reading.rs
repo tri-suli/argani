@@ -133,6 +133,13 @@ pub(crate) fn decision_verdict(content: &str) -> Option<&'static str> {
     review::word(&Document::read(content), &["APPROVE", "ESCALATE"])
 }
 
+/// The findings of a review file, one line each.
+pub(crate) fn findings(content: &str) -> Vec<String> {
+    review::items(&Document::read(content))
+        .map(|line| line.text.trim().to_owned())
+        .collect()
+}
+
 /// Whether each criterion of `acceptance.md` passed.
 pub(crate) fn results(content: &str) -> BTreeMap<u32, bool> {
     acceptance::results(&Document::read(content))

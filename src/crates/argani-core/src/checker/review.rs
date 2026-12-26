@@ -2,7 +2,7 @@
 
 use argani_messages::key;
 
-use super::document::Document;
+use super::document::{Document, Line};
 use super::violation::Report;
 
 const MOST_NITS: usize = 5;
@@ -72,6 +72,14 @@ fn is_list_item(text: &str) -> bool {
     numbered || ["- ", "* ", "+ "].iter().any(|mark| text.starts_with(mark))
 }
 
+/// The list items of a review file: each one is a finding.
+pub(super) fn items(document: &Document) -> impl Iterator<Item = &Line> {
+    document
+        .lines
+        .iter()
+        .filter(|line| !line.code && is_list_item(line.text.trim_start()))
+}
+
 pub(super) fn check(document: &Document, checklist: &str, report: &mut Report) {
     let words: &[&str] = if checklist == HUMAN {
         &["CHANGES"]
@@ -80,11 +88,7 @@ pub(super) fn check(document: &Document, checklist: &str, report: &mut Report) {
     };
     verdict(document, words, report);
     let mut nits = 0;
-    let findings = document
-        .lines
-        .iter()
-        .filter(|line| !line.code && is_list_item(line.text.trim_start()));
-    for line in findings {
+    for line in items(document) {
         // Indented and nested items are judged too; only a `- ` item can be lawful.
         let severity = severity(line.text.trim_start(), checklist);
         nits += usize::from(severity == Some("Nit"));

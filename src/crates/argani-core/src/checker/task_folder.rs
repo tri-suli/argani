@@ -42,6 +42,22 @@ fn is_moved(path: &str) -> bool {
         || is_temporary(path)
 }
 
+/// `path` without the number that a resumed revision adds to what would be written over: the
+/// reverse of `free_name` of the actions, which counts from 2.
+fn unnumbered(path: &str) -> Option<String> {
+    let (first, rest) = match path.split_once('/') {
+        Some((folder, rest)) if folder != "returns" => (folder, Some(rest)),
+        _ => (path, None),
+    };
+    let (stem, extension) = first
+        .strip_suffix(".md")
+        .map_or((first, ""), |stem| (stem, ".md"));
+    let (stem, number) = stem.rsplit_once('-')?;
+    positive(number).filter(|number| *number > 1)?;
+    let rest = rest.map_or_else(String::new, |rest| format!("/{rest}"));
+    Some(format!("{stem}{extension}{rest}"))
+}
+
 fn is_round_file(path: &str) -> bool {
     round_file(path)
         .is_some_and(|(_, file)| ROUND_FILES.contains(&file) || file.starts_with("evidence/"))
@@ -52,7 +68,10 @@ fn is_known(path: &str) -> bool {
     let in_revision = path
         .strip_prefix("revisions/")
         .and_then(|rest| rest.split_once('/'))
-        .is_some_and(|(number, rest)| positive(number).is_some() && is_moved(rest));
+        .is_some_and(|(number, rest)| {
+            positive(number).is_some()
+                && (is_moved(rest) || unnumbered(rest).is_some_and(|name| is_moved(&name)))
+        });
     is_round_file(path)
         || in_revision
         || path.starts_with("notes/")
@@ -151,6 +170,28 @@ mod tests {
             ".tmp-1-ab",
         ];
         assert_eq!(unknown_files(&files, Moment::Audit), []);
+    }
+
+    #[test]
+    fn knows_the_numbered_names_that_a_resumed_revision_leaves() {
+        let files = [
+            "revisions/1/spec-2.md",
+            "revisions/1/needs-human-3.md",
+            "revisions/1/review-2/round-1/review-code.md",
+            "revisions/1/review-2/round-1/change.diff",
+            "revisions/1/returns/spec-1-2.md",
+        ];
+        assert_eq!(unknown_files(&files, Moment::Audit), []);
+        let strangers = [
+            "spec-2.md",
+            "revisions/1/mr-2.md",
+            "revisions/1/spec-1.md",
+            "revisions/1/review-x/round-1/change.diff",
+        ];
+        assert_eq!(
+            unknown_files(&strangers, Moment::Audit).len(),
+            strangers.len()
+        );
     }
 
     #[test]

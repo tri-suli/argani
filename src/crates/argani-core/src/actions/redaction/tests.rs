@@ -174,3 +174,21 @@ fn reads_a_working_file_redacted() {
     assert_eq!(file.0, "KEY=[redacted:SERVICE_TOKEN]\n");
     assert!(working_file(&folder.path().join("none"), &variables).is_none());
 }
+
+#[test]
+fn redacts_keys_that_follow_another_block_on_the_same_line() {
+    let joined = b"-----BEGIN PRIVATE KEY-----\nAAAA\n\
+        -----END PRIVATE KEY----------BEGIN PRIVATE KEY-----\nBBBB\n\
+        -----END PRIVATE KEY-----\nafter";
+    assert_eq!(redact(joined, &[]), "[redacted:private-key]\nafter");
+    let after_certificate = b"-----BEGIN CERTIFICATE-----\nCCCC\n\
+        -----END CERTIFICATE----------BEGIN PRIVATE KEY-----\nBBBB\n\
+        -----END PRIVATE KEY-----\nafter";
+    assert_eq!(
+        redact(after_certificate, &[]),
+        "-----BEGIN CERTIFICATE-----\nCCCC\n[redacted:private-key]\nafter"
+    );
+    let one_line = b"-----BEGIN CERTIFICATE-----C-----END CERTIFICATE----------BEGIN PRIVATE \
+        KEY-----A-----END PRIVATE KEY-----\nafter";
+    assert_eq!(redact(one_line, &[]), "[redacted:private-key]\nafter");
+}

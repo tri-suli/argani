@@ -114,14 +114,17 @@ fn private_keys(text: &[u8]) -> Vec<Range<usize>> {
     for line in text.split_inclusive(|&byte| byte == b'\n') {
         let body = line.strip_suffix(b"\n").unwrap_or(line);
         let body = body.strip_suffix(b"\r").unwrap_or(body);
-        if begun.is_none() && boundary(body, b"-----BEGIN ") {
-            begun = Some(start);
+        // Only the last of each decides what the line leaves open: blocks can be joined on it.
+        let opens = last_boundary(body, b"-----BEGIN ");
+        let closes = last_boundary(body, b"-----END ");
+        if opens.is_some() {
+            begun.get_or_insert(start);
         }
-        if let Some(from) = begun
-            && boundary(body, b"-----END ")
+        if closes.is_some()
+            && closes > opens
+            && let Some(from) = begun.take()
         {
             blocks.push(from..start + body.len());
-            begun = None;
         }
         start += line.len();
     }
@@ -129,13 +132,13 @@ fn private_keys(text: &[u8]) -> Vec<Range<usize>> {
     blocks
 }
 
-/// Whether the line has `opening`, then a label that ends with `PRIVATE KEY`, then five dashes.
-fn boundary(line: &[u8], opening: &[u8]) -> bool {
-    let Some(at) = position(line, opening) else {
-        return false;
-    };
-    let label = &line[at + opening.len()..];
-    position(label, b"-----").is_some_and(|end| label[..end].ends_with(b"PRIVATE KEY"))
+/// Where the last `opening` with a label that ends with `PRIVATE KEY` and then five dashes is.
+fn last_boundary(line: &[u8], opening: &[u8]) -> Option<usize> {
+    (0..line.len()).rev().find(|&at| {
+        line[at..].strip_prefix(opening).is_some_and(|label| {
+            position(label, b"-----").is_some_and(|end| label[..end].ends_with(b"PRIVATE KEY"))
+        })
+    })
 }
 
 fn position(line: &[u8], wanted: &[u8]) -> Option<usize> {

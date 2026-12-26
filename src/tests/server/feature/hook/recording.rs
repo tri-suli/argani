@@ -67,3 +67,25 @@ fn binds_no_run_to_a_round_it_cannot_read() {
     let runs: Vec<&Value> = stops.iter().map(|event| &event["run"]).collect();
     assert_eq!(runs, [&Value::Null, &Value::Null]);
 }
+
+// req: FR-HOK-016 AC 6
+#[test]
+fn keeps_the_session_of_an_input_that_is_not_utf8() {
+    let fixture = Fixture::new();
+    let mut child = Command::new(&fixture.binary)
+        .args(["hook", "before-write"])
+        .env_clear()
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|path| ("LLVM_PROFILE_FILE", path)))
+        .env("HOME", &fixture.root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = b"{\"session_id\":\"s9\",\"cwd\":\"\xff\"}";
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert_eq!((output.status.code(), output.stdout.len()), (Some(0), 0));
+    assert_eq!(fixture.named("hook-error")[0]["session"], "s9");
+}

@@ -138,11 +138,17 @@ pub fn run(event: &'static str, handler: Handler) -> ExitCode {
     // The default report of a panic has several lines; `contained` writes one.
     panic::set_hook(Box::new(|_| {}));
     let context = Context::new(event);
-    let mut raw = String::new();
-    // Input that is not UTF-8 is input that cannot be read.
-    if std::io::stdin().read_to_string(&mut raw).is_err() {
-        raw.clear();
-    }
+    let mut bytes = Vec::new();
+    // What could not be read is missing from the input, which then cannot be parsed.
+    let _ = std::io::stdin().read_to_end(&mut bytes);
+    let raw = match String::from_utf8(bytes) {
+        Ok(raw) => raw,
+        Err(error) => {
+            let session = input::session_of(&String::from_utf8_lossy(error.as_bytes()));
+            context.failed(session.as_deref(), None, "the hook input cannot be read");
+            return ExitCode::SUCCESS;
+        }
+    };
     let line = contained(
         || {
             let session = input::session_of(&raw);

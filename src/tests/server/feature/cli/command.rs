@@ -466,6 +466,11 @@ fn leaves_the_folder_of_the_notes_of_the_human_alone() {
         let answer = String::from_utf8_lossy(&output.stdout);
         assert!(answer.contains("\"deny\""), "{name}: {answer}");
     }
+    let events: String = fs::read_dir(fixture.home().join("events"))
+        .unwrap()
+        .map(|file| fs::read_to_string(file.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(events.matches("\"human-notes\"").count(), 2, "{events}");
 
     assert_eq!(revise(&fixture, "intent", "lebih singkat").0, 0);
 

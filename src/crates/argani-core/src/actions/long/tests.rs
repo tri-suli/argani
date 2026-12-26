@@ -400,7 +400,7 @@ fn records_nothing_when_the_work_folder_was_taken_as_stale() {
 }
 
 #[test]
-fn ignores_the_time_limit_and_the_file_that_others_write_meanwhile() {
+fn ignores_the_time_limit_notes_and_the_file_that_others_write_meanwhile() {
     let fixture = fixture(Folder::built(&[]));
     let action = LongAction {
         ignored: Some("review/round-1/review-code.md".to_owned()),
@@ -415,6 +415,7 @@ fn ignores_the_time_limit_and_the_file_that_others_write_meanwhile() {
             |running| {
                 fixture.put("time-limit.md", "x\n");
                 fixture.put("review/round-1/review-code.md", "x\n");
+                fixture.put("notes/other.log", "x\n");
                 assert!(!running.should_stop());
                 Ok(())
             },

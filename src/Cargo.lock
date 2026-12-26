@@ -34,6 +34,13 @@ dependencies = [
 [[package]]
 name = "argani-core"
 version = "1.0.0-dev"
+dependencies = [
+ "argani-messages",
+ "argani-platform",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "argani-messages"

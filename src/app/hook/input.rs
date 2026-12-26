@@ -205,6 +205,13 @@ struct Counted {
     usage: Option<Value>,
 }
 
+/// Whether a line holds the key that a usage report is under. Looking for it costs much less
+/// than parsing, and most of a large transcript is tool results without it.
+fn may_report_usage(line: &[u8]) -> bool {
+    // shortcut: a key written with escapes is not found; no CLI agent writes one that way.
+    std::str::from_utf8(line).map_or(true, |text| text.contains("\"usage\""))
+}
+
 /// Who wrote a transcript line, without reading the rest of it.
 #[derive(Deserialize)]
 struct Kind {
@@ -231,7 +238,11 @@ pub fn read_transcript(path: &Path) -> io::Result<AgentEnd> {
     while reader.read_until(b'\n', &mut line)? > 0 {
         number += 1;
         first_user_message = first_user_message.or_else(|| user_input(&line));
-        let entry: Reported = serde_json::from_slice(&line).unwrap_or_default();
+        let entry: Reported = if may_report_usage(&line) {
+            serde_json::from_slice(&line).unwrap_or_default()
+        } else {
+            Reported::default()
+        };
         line.clear();
         let Some(message) = entry.message else {
             continue;

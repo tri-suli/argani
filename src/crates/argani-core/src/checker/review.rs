@@ -9,18 +9,23 @@ const MOST_NITS: usize = 5;
 /// The checklist of the findings that the binary writes from a human note.
 const HUMAN: &str = "human";
 
+/// The one of `words` that line 1 starts with.
+pub(super) fn word<'a>(document: &Document, words: &[&'a str]) -> Option<&'a str> {
+    let first = document.first_line().map_or("", |line| line.text.as_str());
+    words.iter().copied().find(|word| {
+        first
+            .strip_prefix(word)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    })
+}
+
 /// Judges line 1 and returns its verdict word.
 pub(super) fn verdict<'a>(
     document: &Document,
     words: &[&'a str],
     report: &mut Report,
 ) -> Option<&'a str> {
-    let first = document.first_line().map_or("", |line| line.text.as_str());
-    let found = words.iter().copied().find(|word| {
-        first
-            .strip_prefix(word)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-    });
+    let found = word(document, words);
     if found.is_none() {
         report
             .add(key::VERDICT_INVALID)
@@ -60,6 +65,13 @@ fn severity(finding: &str, checklist: &str) -> Option<&'static str> {
     lawful.then_some(severity)
 }
 
+fn is_list_item(text: &str) -> bool {
+    let number = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    let numbered =
+        number.len() < text.len() && [". ", ") "].iter().any(|mark| number.starts_with(mark));
+    numbered || ["- ", "* ", "+ "].iter().any(|mark| text.starts_with(mark))
+}
+
 pub(super) fn check(document: &Document, checklist: &str, report: &mut Report) {
     let words: &[&str] = if checklist == HUMAN {
         &["CHANGES"]
@@ -68,14 +80,13 @@ pub(super) fn check(document: &Document, checklist: &str, report: &mut Report) {
     };
     verdict(document, words, report);
     let mut nits = 0;
-    let findings = document.lines.iter().filter(|line| {
-        !line.code
-            && ["- ", "* ", "+ "]
-                .iter()
-                .any(|marker| line.text.starts_with(marker))
-    });
+    let findings = document
+        .lines
+        .iter()
+        .filter(|line| !line.code && is_list_item(line.text.trim_start()));
     for line in findings {
-        let severity = severity(&line.text, checklist);
+        // Indented and nested items are judged too; only a `- ` item can be lawful.
+        let severity = severity(line.text.trim_start(), checklist);
         nits += usize::from(severity == Some("Nit"));
         if severity.is_none() || severity == Some("Nit") && nits > MOST_NITS {
             report
@@ -159,5 +170,31 @@ mod tests {
                 "{finding}"
             );
         }
+    }
+
+    #[test]
+    fn judges_indented_numbered_and_nested_items() {
+        let lawful = "- [Important] a.html:3 - What: x Why: y Fix: z";
+        for item in [
+            " - [Important] rusak",
+            "1. [Important] rusak",
+            "2) rusak",
+            "  * rusak",
+        ] {
+            assert_eq!(
+                found(&format!("CHANGES\n{item}\n"), "code"),
+                [("finding-invalid", Some(2))],
+                "{item}"
+            );
+        }
+        assert_eq!(
+            found(&format!("CHANGES\n{lawful}\n  - rusak\n"), "code"),
+            [("finding-invalid", Some(3))]
+        );
+        let nits = " - [Nit] a:1 - What: x Why: y Fix: z\n".repeat(6);
+        assert_eq!(
+            found(&format!("CHANGES\n{nits}"), "code"),
+            [("finding-invalid", Some(7))]
+        );
     }
 }

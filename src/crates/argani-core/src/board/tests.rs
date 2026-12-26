@@ -219,7 +219,14 @@ fn shows_the_derived_stage_of_every_kind_of_task() {
         .chain(more)
         .collect();
     for (number, files) in (1..).zip(&all) {
-        fixture.task("web", &format!("{number:02}-a"), files);
+        let name = format!("{number:02}-a");
+        fixture.task("web", &name, files);
+        // A history that says otherwise than the folder never wins.
+        let (stage, column) = match files.stage().name() {
+            "done" => ("needs-intake", "Intake"),
+            _ => ("done", "Done"),
+        };
+        fixture.history("web", &name, &[stage_entry("09:00:00", stage, column)]);
     }
 
     let tasks = fixture.board().projects.remove(1).tasks;

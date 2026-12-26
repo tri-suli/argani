@@ -1063,7 +1063,7 @@ fn takes_no_input_from_outside_the_folder_or_from_what_is_no_file() {
     fs::create_dir(folder.join("folder")).unwrap();
     let locked = fixture.root.join("locked");
     fs::create_dir(&locked).unwrap();
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
 
     for path in [
         link.as_path(),

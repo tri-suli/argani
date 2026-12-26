@@ -2,14 +2,14 @@ use std::fs;
 
 use argani_platform::lock::Lock;
 
-use super::super::testing::{Fixture, finishes_in_child, fixture, in_child, refusal};
+use super::super::testing::{Fixture, finishes_in_child, fixture, in_child, refusal, write};
 use super::*;
 use crate::actions::{Error, Refusal};
 use crate::home::Event;
 use crate::home::testing::holder;
 use crate::snapshot::{self, Marker, Status};
-use crate::stage::tests::{Folder, decision, handover, returned};
-use crate::stage::{Column, TaskProblem};
+use crate::stage::tests::{ANSWERED, Folder, decision, handover, returned, review, visit as entry};
+use crate::stage::{Column, Finding, TaskProblem, Waiting};
 
 const RETURN: &str = "# Spec return: a\n\nReturn: 1\n\n## Problems\n\
     - spec.md AC-1 - Problem: vague Why: cannot plan\n\n=== END OF RETURN ===\n";
@@ -566,4 +566,131 @@ fn keeps_a_note_with_fences_in_one_block() {
         task.read("revisions/1/revise-note.md")
             .ends_with("~~~~text\na\n~~~\nb\n~~~~\n")
     );
+}
+
+/// Puts every file of `folder` into the folder of the task.
+fn work_on(task: &Fixture, folder: &Folder) {
+    for (name, content) in &folder.0.files {
+        write(&task.task.folder.join(name), content.as_deref().unwrap());
+    }
+}
+
+// req: FR-ART-021 AC 2
+#[test]
+fn archives_the_open_entry_and_counts_the_new_rounds_from_the_start() {
+    let used_up = entry(1, "review-rounds-used-up", Some(2), "argani", ANSWERED);
+    let asked = entry(
+        2,
+        "agent-question",
+        Some(2),
+        "build.md",
+        "Question: a?\nContext: b.",
+    );
+    let rounds = Folder::second_round("CHANGES", "PASS");
+    let task = fixture(rounds.clone().visits(&[used_up, asked]));
+    let actions = task.actions();
+    let stage = actions
+        .revise(&task.task, Target::Spec, "note", Via::Cli)
+        .unwrap();
+    assert_eq!(stage, Stage::NeedsSpec);
+    assert!(
+        task.read("revisions/1/needs-human.md")
+            .ends_with("Context: b.\nSuperseded: revision 1\n")
+    );
+    assert!(!task.has("needs-human.md") && !task.has("review"));
+
+    work_on(&task, &rounds);
+    actions.sync(&task.task, None).unwrap();
+    let new = task.read("needs-human.md");
+    assert_eq!(new.matches("## Visit ").count(), 1, "{new}");
+    assert!(new.contains("Reason: review-rounds-used-up\n"), "{new}");
+    assert!(new.contains("\nRound: 2\n"), "{new}");
+}
+
+// req: FR-ART-021 AC 4
+#[test]
+fn derives_the_stage_of_the_target_from_every_stage_after_it() {
+    let intent_only = Folder::intent_approved();
+    let spec = [
+        Folder::spec_approved(),
+        Folder::built(&[]),
+        Folder::built(&[]).opened(1),
+        Folder::clean(),
+        Folder::second_round("CHANGES", "PASS"),
+    ];
+    for (folder, target) in std::iter::once((&intent_only, Target::Intent)).chain(
+        spec.iter()
+            .flat_map(|folder| [(folder, Target::Intent), (folder, Target::Spec)]),
+    ) {
+        let task = fixture(folder.clone());
+        task.actions()
+            .revise(&task.task, target, "note", Via::Cli)
+            .unwrap();
+        let expected = match target {
+            Target::Intent => Stage::NeedsIntake,
+            Target::Spec => Stage::NeedsSpec,
+        };
+        assert_eq!(task.stage(), expected, "{target:?}");
+    }
+}
+
+/// The findings that the next spec check must handle, and its round.
+fn outstanding(stage: Stage) -> (u32, Vec<u32>) {
+    let Stage::NeedsSpecCheck { round, outstanding } = stage else {
+        panic!("{stage:?}");
+    };
+    let notes = outstanding.iter().filter_map(|finding| match finding {
+        Finding::HumanNote { round } => Some(*round),
+        _ => None,
+    });
+    (round, notes.collect())
+}
+
+/// Round `round` of the human, reworked and reviewed without a finding.
+fn reworked_round(rounds: &[u32], round: u32) -> Folder {
+    Folder::built(rounds)
+        .checked(round)
+        .reviewed(round, "PASS", "PASS")
+}
+
+// req: FR-ART-022 AC 2
+#[test]
+fn asks_the_human_about_a_finding_of_the_reviewer_of_a_round_of_the_human() {
+    let task = fixture(in_second_review());
+    let actions = task.actions();
+    actions.rework(&task.task, "Use one column").unwrap();
+    work_on(&task, &reworked_round(&[1, 3], 3));
+    task.put(
+        "review/round-3/checklists.md",
+        "# Checklists: round 3\n- code\n- ux\n",
+    );
+    task.put("review/round-3/review-ux.md", &review("CHANGES"));
+    let stage = actions.sync(&task.task, None).unwrap();
+    assert!(
+        matches!(
+            stage,
+            Stage::NeedsHuman(Waiting::Open { round: Some(3), .. })
+        ),
+        "{stage:?}"
+    );
+}
+
+// req: FR-ART-022 AC 4
+#[test]
+fn keeps_the_note_that_no_spec_check_has_seen_until_its_round_is_reworked() {
+    let task = fixture(Folder::clean());
+    let actions = task.actions();
+    actions.rework(&task.task, "note A").unwrap();
+    let stage = actions.rework(&task.task, "note B").unwrap();
+    assert!(
+        task.read("review/round-3/review-human.md")
+            .contains("note B")
+    );
+    let (round, notes) = outstanding(stage);
+    assert_eq!(round, 3);
+    assert_eq!(notes, [2]);
+
+    work_on(&task, &reworked_round(&[3], 3));
+    let (round, notes) = outstanding(actions.rework(&task.task, "note C").unwrap());
+    assert_eq!((round, notes), (4, Vec::new()));
 }

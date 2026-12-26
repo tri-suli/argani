@@ -1,7 +1,7 @@
 use super::{Answer, AnswerProblem, QuestionReply, Reply};
 use crate::actions::direction::{Target, Via};
 use crate::actions::testing::{
-    Fixture, environment, finishes_in_child, fixture, fixture_with, in_child, refusal,
+    Fixture, environment, finishes_in_child, fixture, fixture_with, in_child, refusal, write,
 };
 use crate::actions::{Error, Refusal};
 use crate::factory::SessionId;
@@ -923,4 +923,38 @@ fn completes_the_entry_of_a_cancellation_that_is_already_written() {
         );
         assert_eq!(task.tree(), before, "{reply:?}");
     }
+}
+
+// req: FR-ART-023 AC 5
+#[test]
+fn asks_again_when_the_round_that_the_human_let_through_has_a_finding() {
+    let task = waiting(repeated_drift());
+    let content = task.read("needs-human.md");
+    assert!(
+        content.contains("Reason: repeated-change-outside-task\n"),
+        "{content}"
+    );
+    assert!(content.contains("\nRound: 3\n"), "{content}");
+    let actions = task.actions();
+    let stage = actions
+        .answer(&task.task, &answer(note()), &environment())
+        .unwrap();
+    assert!(
+        matches!(stage, Stage::NeedsReview { round: 3, .. }),
+        "{stage:?}"
+    );
+
+    let reviewed = Folder::clean().reviewed(3, "CHANGES", "PASS");
+    for (name, content) in &reviewed.0.files {
+        if name.starts_with("review/round-3/") {
+            write(&task.task.folder.join(name), content.as_deref().unwrap());
+        }
+    }
+    actions.sync(&task.task, None).unwrap();
+    let content = task.read("needs-human.md");
+    assert_eq!(content.matches("\nRound: 3\n").count(), 2, "{content}");
+    assert!(
+        content.contains("Reason: change-outside-task\n"),
+        "{content}"
+    );
 }

@@ -24,8 +24,10 @@ const PANIC_AT: &str = "ARGANI_TEST_PANIC_AT";
 /// Path of the file that gets one JSON line for every lock file that is opened, taken, or let
 /// go, and for every question about the type of a file system.
 const ACCESS_LOG: &str = "ARGANI_TEST_ACCESS_LOG";
+#[cfg(unix)]
 /// `nfs`, `ext4`, `unknown`, or `failure`: the answer about every file system.
 const FILE_SYSTEM: &str = "ARGANI_TEST_FILE_SYSTEM";
+#[cfg(unix)]
 /// The number that this process takes for that of its account.
 const USER_ID: &str = "ARGANI_TEST_USER_ID";
 
@@ -126,10 +128,12 @@ fn record_line(log: &OsStr, line: &serde_json::Value) {
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn file_system() -> Option<String> {
     std::env::var(FILE_SYSTEM).ok()
 }
 
+#[cfg(unix)]
 pub(crate) fn user_id() -> Option<u32> {
     std::env::var(USER_ID).ok()?.parse().ok()
 }

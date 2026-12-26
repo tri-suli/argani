@@ -30,6 +30,8 @@ mod cli_days;
 mod cli_entries;
 #[path = "cli/factory.rs"]
 mod cli_factory;
+#[path = "cli/fixtures.rs"]
+mod cli_fixtures;
 #[path = "cli/help.rs"]
 mod cli_help;
 #[path = "cli/paths.rs"]

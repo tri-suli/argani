@@ -256,7 +256,7 @@ fn project_board(
     }
 }
 
-/// A warning for each name of `relatedProjects` that no project has (FR-BRD-028).
+/// A warning for each name of `relatedProjects` that no project has (FR-BRD-006).
 fn add_unregistered(board: &mut ProjectBoard, files: &[ProjectFile]) {
     // A list with a name twice is invalid and not read, so each name comes once.
     let unknown = board

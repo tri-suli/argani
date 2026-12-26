@@ -4,11 +4,14 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 
+use argani_messages::Language;
 use argani_platform::lock::Lock;
 use serde_json::json;
 
 use super::super::direction::Target;
-use super::super::testing::{Fixture, environment, finishes_in_child, fixture, found, in_child};
+use super::super::testing::{
+    Fixture, environment, finishes_in_child, fixture, found, in_child, now,
+};
 use super::super::waiting::Answer;
 use super::super::{LinkChange, Reply, SplitReport, Via, long::LongAction};
 
@@ -637,4 +640,45 @@ fn make_newer(file: &std::path::Path) {
     let mut value: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
     value["schemaVersion"] = json!(2);
     fs::write(file, value.to_string()).unwrap();
+}
+
+#[test]
+fn records_the_column_that_the_board_shows_for_each_kind_of_task() {
+    let states = [
+        Folder::new(),
+        Folder::intent_approved(),
+        Folder::spec_approved(),
+        Folder::built(&[]),
+        Folder::built(&[]).reviewed(1, "PASS", "PASS"),
+        Folder::second_round("CHANGES", "PASS"),
+        Folder::clean(),
+        Folder::new().with("cancel.md", "# Cancelled: not needed\n"),
+    ];
+    let mut columns = std::collections::BTreeSet::new();
+    for files in states {
+        let task = fixture(files);
+        let actions = task.actions();
+        match actions.sync(&task.task, None) {
+            Ok(_) => {}
+            // A closed task is not synchronised; what an action records of it is.
+            Err(Error::Refused(Refusal::TaskClosed { .. })) => {
+                let lock = task_lock(&actions);
+                actions.record_stage(&task.task, &lock).unwrap();
+            }
+            Err(error) => panic!("{error:?}"),
+        }
+        let recorded = task.history().entries.into_iter().rev();
+        let recorded = recorded.filter_map(|entry| match entry.event {
+            Event::Stage { column, .. } => Some(json!(column)),
+            _ => None,
+        });
+        let recorded = recorded.take(1).next().unwrap();
+
+        let board = crate::board::compute(&task.home, now(), Language::En).unwrap();
+
+        let shown = board.projects[0].tasks[0].column;
+        assert_eq!(recorded, json!(shown));
+        columns.insert(shown);
+    }
+    assert!(columns.len() >= 6, "{columns:?}");
 }

@@ -183,6 +183,10 @@ fn a_task_in_review_keeps_its_stage_when_the_limits_and_reasons_change() {
     assert_eq!(before, Stage::NeedsReview { round: 1 });
     let after = derive(Some(&folder.0), Some(&project_with(r#","acLimit":1"#)));
     assert_eq!(after, before);
+    // A checklist that the round was not opened with.
+    let checklists = format!(r#"{added},"checklists":["ux"]"#);
+    let after = derive(Some(&folder.0), Some(&project_with(&checklists)));
+    assert_eq!(after, before);
 }
 
 #[test]

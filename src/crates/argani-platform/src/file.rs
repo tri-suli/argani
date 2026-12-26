@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub use crate::system::{
-    is_executable, is_network_file_system, open_within, open_without_following, path_bytes,
-    path_from_bytes, same_file,
+    is_executable, is_network_file_system, is_private_to_user, open_within, open_without_following,
+    path_bytes, path_from_bytes, same_file, user_id,
 };
 use crate::system::{open_append_unlinked, private_directory, private_file, sync_to_disk};
 use crate::{Operation, clock, completed};
@@ -519,5 +519,16 @@ mod tests {
         assert!(refused);
         assert!(open_within(&root.join("missing"), Path::new("a")).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn tells_a_folder_open_only_to_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        for (mode, private) in [(0o700, true), (0o750, false), (0o707, false)] {
+            fs::set_permissions(folder.path(), fs::Permissions::from_mode(mode)).unwrap();
+            let metadata = fs::metadata(folder.path()).unwrap();
+            assert_eq!(is_private_to_user(&metadata), private, "{mode:o}");
+        }
     }
 }

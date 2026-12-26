@@ -5,7 +5,7 @@ use std::fs::{DirBuilder, File, Metadata, OpenOptions};
 use std::io;
 use std::io::PipeReader;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
@@ -40,6 +40,16 @@ pub fn open_append_unlinked(path: &Path) -> io::Result<File> {
     let folder = open(folder, flags, Mode::empty())?;
     let flags = OFlags::RDWR | OFlags::APPEND | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     Ok(openat(folder, name, flags, Mode::from_raw_mode(0o666))?.into())
+}
+
+/// Whether the owner is this user and nobody else has any right.
+pub fn is_private_to_user(metadata: &Metadata) -> bool {
+    metadata.uid() == rustix::process::getuid().as_raw() && metadata.mode() & 0o077 == 0
+}
+
+/// The number of the account that runs this process.
+pub fn user_id() -> u32 {
+    rustix::process::getuid().as_raw()
 }
 
 /// Plain `fsync`. `File::sync_all` is `F_FULLFSYNC` on macOS, which is too costly (FR-ARC-007).

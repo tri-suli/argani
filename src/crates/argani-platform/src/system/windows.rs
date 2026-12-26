@@ -30,6 +30,14 @@ pub fn open_append_unlinked(path: &Path) -> io::Result<File> {
     options.read(true).append(true).create(true).open(path)
 }
 
+pub fn is_private_to_user(_metadata: &Metadata) -> bool {
+    false
+}
+
+pub fn user_id() -> u32 {
+    0
+}
+
 pub fn sync_to_disk(file: &File) -> io::Result<()> {
     file.sync_all()
 }

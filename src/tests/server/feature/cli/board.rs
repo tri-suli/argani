@@ -1,5 +1,6 @@
 //! `board` and `board --write`.
 
+use super::cli_actions::*;
 use super::*;
 
 /// The board of a successful call: the projects with the codes of their tasks.
@@ -157,4 +158,122 @@ fn replaces_the_board_file_as_a_whole() {
 
     assert_eq!(fs::read_to_string(&copy).unwrap(), "old");
     assert_ne!(fs::read_to_string(&file).unwrap(), "old");
+}
+
+/// `WEB-12` in the board that `--all` shows.
+fn web(value: &Value) -> &Value {
+    let projects = value["data"]["projects"].as_array().into_iter().flatten();
+    let mut found = projects.filter(|project| project["name"] == "web");
+    found.next().unwrap_or(&Value::Null)
+}
+
+/// Writes `changed` into the `project.json` of `web`.
+fn configure(fixture: &Fixture, changed: Value) {
+    let file = fixture.home().join("projects/web/project.json");
+    let mut settings: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let keys = changed.as_object().into_iter().flatten();
+    for (key, value) in keys {
+        settings[key] = value.clone();
+    }
+    fs::write(file, settings.to_string()).unwrap();
+}
+
+// req: FR-BRD-006 AC 2
+#[test]
+fn warns_of_every_invalid_value_of_a_project_in_one_line() {
+    let fixture = Fixture::new();
+    configure(&fixture, json!({"acLimit": 0, "checklists": ["human"]}));
+
+    let (exit, value) = fixture.json(&["board", "--all"], "");
+
+    assert_eq!(
+        (exit, key(&value)),
+        (0, "project-config-invalid"),
+        "{value}"
+    );
+    assert_eq!(value["messages"].as_array().map(Vec::len), Some(1));
+    let shown = message(&value);
+    for part in ["acLimit", "; ", "checklists"] {
+        assert!(shown.contains(part), "{shown}");
+    }
+    let problems = web(&value)["error"]["problems"].as_array().map(Vec::len);
+    assert_eq!(problems, Some(2), "{value}");
+}
+
+#[test]
+fn suggests_the_key_that_a_wrong_one_was_meant_to_be() {
+    let fixture = Fixture::new();
+    configure(&fixture, json!({"verifycommand": "npm test"}));
+
+    let (exit, value) = fixture.json(&["board"], "");
+
+    assert_eq!(
+        (exit, key(&value)),
+        (0, "project-config-invalid"),
+        "{value}"
+    );
+    let shown = message(&value);
+    assert!(shown.contains("verifycommand"), "{shown}");
+    assert!(shown.contains("verifyCommand"), "{shown}");
+}
+
+// req: FR-BRD-006 AC 3
+#[test]
+fn shows_a_project_with_a_damaged_file_and_its_tasks_waiting() {
+    let fixture = Fixture::new();
+    let file = fixture.home().join("projects/web/project.json");
+    fs::write(&file, "{").unwrap();
+
+    let (exit, value) = fixture.json(&["board", "--all"], "");
+
+    assert_eq!(
+        (exit, key(&value)),
+        (0, "project-config-invalid"),
+        "{value}"
+    );
+    let project = web(&value);
+    let problem = project["error"]["problems"][0]["problem"].as_str();
+    assert!(problem.is_some_and(|text| !text.is_empty()), "{project}");
+    assert_eq!(project["tasks"][0]["slug"], "contact", "{project}");
+    assert_eq!(project["tasks"][0]["column"], "Needs human", "{project}");
+}
+
+// req: FR-BRD-009 AC 2
+#[test]
+fn keeps_the_column_of_a_task_without_its_data_and_warns() {
+    let fixture = task_fixture();
+    specified(&fixture, true);
+    let (_, before) = fixture.json(&["board"], "");
+    fs::remove_file(fixture.task().join("task.json")).unwrap();
+
+    let (exit, value) = fixture.json(&["board"], "");
+
+    assert_eq!(exit, 0, "{value}");
+    let task = &web(&value)["tasks"][0];
+    assert_eq!(task["column"], web(&before)["tasks"][0]["column"]);
+    let warnings = task["warnings"].to_string();
+    assert!(warnings.contains("task-data-invalid"), "{warnings}");
+}
+
+// req: FR-BRD-014 AC 6
+#[test]
+fn keeps_the_tokens_of_a_run_without_the_event_log() {
+    let fixture = task_fixture();
+    put(
+        &fixture,
+        "history.jsonl",
+        &fixture_file("history/valid-entries.jsonl"),
+    );
+    let tokens = |fixture: &Fixture| {
+        assert_eq!(fixture.json(&["board", "--write"], "").0, 0);
+        let board = fs::read(fixture.home().join("board.json")).unwrap();
+        let board: Value = serde_json::from_slice(&board).unwrap();
+        board["projects"][0]["tasks"][0]["metrics"]["tokens"].clone()
+    };
+    let before = tokens(&fixture);
+    assert_eq!(before["total"], 10, "{before}");
+
+    fs::remove_dir_all(fixture.home().join("events")).unwrap();
+
+    assert_eq!(tokens(&fixture), before);
 }

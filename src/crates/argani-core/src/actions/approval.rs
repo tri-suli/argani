@@ -1,6 +1,7 @@
 //! The approval of an intent or a spec by the binary (FR-ART-017). The writer of a document
 //! cannot approve it: only this action writes another status than `draft`.
 
+use crate::checker::reading;
 use crate::checker::{
     Artifact, Context, DEFAULT_CRITERIA_LIMIT, Environment, Moment, Source, check,
 };
@@ -10,7 +11,20 @@ use crate::stage::{Column, Stage};
 
 use super::framework::{Actions, Current, Plan, Refusal, Result, Write, text};
 
-const DRAFT: &str = "Status: draft";
+/// `content` with the status line of its head saying who approved it and when.
+pub(super) fn approved(content: &str, by: &str, date: &str) -> String {
+    let status = reading::status_line(content);
+    (1..)
+        .zip(content.split_inclusive('\n'))
+        .map(|(number, line)| {
+            if Some(number) != status {
+                return line.to_owned();
+            }
+            let ending = &line[line.trim_end_matches(['\r', '\n']).len()..];
+            format!("Status: approved by {by} on {date}{ending}")
+        })
+        .collect()
+}
 
 impl Actions<'_> {
     /// Marks the intent or spec that waits for its approval as approved by Argani.
@@ -58,14 +72,11 @@ impl Actions<'_> {
                 return Err(refused().into());
             }
             let draft = text(current, name);
-            let approved = format!(
-                "Status: approved by argani on {}",
-                Timestamp::from(self.now).date()
-            );
+            let date = Timestamp::from(self.now).date();
             Ok(Plan {
                 writes: vec![Write::File {
                     name: name.to_owned(),
-                    content: draft.replacen(DRAFT, &approved, 1).into_bytes(),
+                    content: approved(draft, "argani", &date).into_bytes(),
                 }],
                 ..Plan::default()
             })

@@ -6,6 +6,7 @@ use crate::factory::SessionId;
 use crate::home::{FoundTask, Timestamp};
 use crate::stage::{self, Stage, Waiting};
 
+use super::approval::approved;
 use super::direction::{Via, cancellation, open};
 use super::framework::{Actions, Current, Plan, Refusal, Result, Write, fenced, text};
 use super::spec_check::copies;
@@ -260,17 +261,7 @@ fn effects(
                 // The handover is approved by the entry itself.
                 _ => return Vec::new(),
             };
-            let status = format!("Status: approved by human on {}", timestamp.date());
-            let document: String = text(current, name)
-                .split_inclusive('\n')
-                .map(|line| {
-                    if line.starts_with("Status:") {
-                        format!("{status}\n")
-                    } else {
-                        line.to_owned()
-                    }
-                })
-                .collect();
+            let document = approved(text(current, name), "human", &timestamp.date());
             vec![file(name.to_owned(), document)]
         }
         Reply::Done { link, note } => {

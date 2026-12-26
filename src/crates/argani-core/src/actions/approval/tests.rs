@@ -1,5 +1,7 @@
 use super::super::testing::{Fixture, fixture, fixture_with, refusal};
 use super::*;
+
+const DRAFT: &str = "Status: draft";
 use crate::stage::tests::Folder;
 
 /// Approves with a `PATH` that has only `npm`.
@@ -147,4 +149,21 @@ fn leaves_the_approval_of_a_declared_point_to_the_human() {
     let refused = refusal(approve(&task));
     assert!(matches!(refused, Refusal::NotAllowed { .. }), "{refused:?}");
     assert_eq!(task.tree(), before);
+}
+
+#[test]
+fn replaces_the_status_line_of_the_head_and_nothing_that_looks_like_it() {
+    let folder = Folder::intent_approved();
+    let draft =
+        drafted(&folder, "intent.md").replace(DRAFT, "<!-- Status: draft -->\nStatus:   draft");
+    let task = fixture(folder.with("intent.md", draft.clone()));
+    assert_eq!(task.stage(), Stage::NeedsIntentApproval);
+    approve(&task).unwrap();
+    assert_eq!(
+        task.read("intent.md"),
+        draft.replace(
+            "Status:   draft",
+            "Status: approved by argani on 2026-12-05"
+        )
+    );
 }

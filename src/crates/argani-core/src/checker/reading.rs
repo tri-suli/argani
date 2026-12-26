@@ -107,6 +107,15 @@ pub(crate) fn question_lines(content: &str) -> Vec<usize> {
         .collect()
 }
 
+/// The line, from 1, of the `Status:` of the head.
+pub(crate) fn status_line(content: &str) -> Option<usize> {
+    let document = Document::read(content);
+    document
+        .head_values("Status")
+        .first()
+        .map(|(line, _)| *line)
+}
+
 /// Every visit of `needs-human.md`.
 pub(crate) fn visits(content: &str) -> Vec<Visit> {
     let document = Document::read(content);

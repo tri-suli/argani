@@ -2,11 +2,11 @@ use std::fs;
 
 use argani_platform::lock::Lock;
 
-use super::super::testing::{Fixture, fixture, found, refusal};
+use super::super::testing::{Fixture, finishes_in_child, fixture, in_child, refusal};
 use super::*;
 use crate::actions::{Error, Refusal};
+use crate::home::Event;
 use crate::home::testing::holder;
-use crate::home::{ArganiHome, Event};
 use crate::snapshot::{self, Marker, Status};
 use crate::stage::tests::Folder;
 
@@ -386,25 +386,14 @@ fn finishes_a_stopped_revision_for_the_target_that_it_had() {
     assert_eq!(stage, Stage::NeedsIntake);
 }
 
-const CRASH_HOME: &str = "ARGANI_CORE_TEST_ACTIONS_HOME";
-
 /// In a child of the test below: runs the revision that the crash interface stops.
 #[test]
 fn revises_in_a_child_process() {
-    let Some(root) = std::env::var_os(CRASH_HOME) else {
-        return;
-    };
-    let home = ArganiHome::locate(Some(&root), None).unwrap();
-    let locks = crate::home::testing::locks(&home);
-    let actions = Actions {
-        home: &home,
-        locks: &locks,
-        holder: &holder(),
-        now: std::time::SystemTime::now(),
-    };
-    actions
-        .revise(&found(&home), Target::Spec, "note", Via::Cli)
-        .unwrap();
+    in_child(|actions, task| {
+        actions
+            .revise(task, Target::Spec, "note", Via::Cli)
+            .unwrap();
+    });
 }
 
 // req: FR-ART-021 AC 3
@@ -417,21 +406,8 @@ fn finishes_a_revision_stopped_after_any_file_operation() {
             .with("returns/spec-1.md", RETURN)
             .with("needs-human.md", visit(""));
         let fixture = fixture(folder);
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "actions::direction::tests::revises_in_a_child_process",
-                "--exact",
-            ])
-            .env(CRASH_HOME, fixture.home.root())
-            .env(
-                "ARGANI_TEST_CRASH_AFTER_FILE_OPERATION",
-                operation.to_string(),
-            )
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap();
-        if status.success() {
+        let child = "actions::direction::tests::revises_in_a_child_process";
+        if finishes_in_child(&fixture, child, operation) {
             break;
         }
         stopped += 1;

@@ -46,6 +46,67 @@ fn human_result(text: &str) -> Option<(u32, bool)> {
     Some((positive(criterion.strip_prefix("AC-")?)?, passed))
 }
 
+/// One criterion that needs an action of the human, as `verification.md` writes it.
+pub(crate) struct HumanStep {
+    pub(crate) number: u32,
+    pub(crate) claim: String,
+    pub(crate) reason: String,
+    pub(crate) steps: String,
+    pub(crate) observable: String,
+    pub(crate) fails_when: String,
+}
+
+/// The entries of `verification.md` for `criteria`.
+pub(crate) fn human_steps(content: &str, criteria: &[u32]) -> Vec<HumanStep> {
+    let document = Document::read(content);
+    verification::entries(&document)
+        .iter()
+        .filter(|entry| criteria.contains(&entry.number))
+        .map(|entry| {
+            let value = |key| {
+                entry
+                    .values(key)
+                    .first()
+                    .copied()
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            HumanStep {
+                number: entry.number,
+                claim: entry.claim.clone(),
+                reason: value("Reason"),
+                steps: value("Steps"),
+                observable: value("Observable"),
+                fails_when: value("Fails when"),
+            }
+        })
+        .collect()
+}
+
+/// The problems of a gate return, each without its list mark.
+pub(crate) fn problems(content: &str) -> Vec<String> {
+    Document::read(content)
+        .section("Problems")
+        .iter()
+        .filter(|line| !line.code)
+        .filter_map(|line| line.text.strip_prefix("- "))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The line, from 1, where each question of the last visit of `needs-human.md` begins.
+pub(crate) fn question_lines(content: &str) -> Vec<usize> {
+    let document = Document::read(content);
+    let body = document
+        .sections()
+        .last()
+        .map_or(&[][..], |(_, _, body)| body);
+    body.iter()
+        .filter(|line| !line.code && field(&line.text, "Question").is_some())
+        .map(|line| line.number)
+        .collect()
+}
+
 /// Every visit of `needs-human.md`.
 pub(crate) fn visits(content: &str) -> Vec<Visit> {
     let document = Document::read(content);

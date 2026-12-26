@@ -243,6 +243,18 @@ pub struct Started {
     pub damaged: bool,
 }
 
+/// The session of an orchestrator: 32 lowercase hexadecimal digits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionId(String);
+
+impl SessionId {
+    /// `None` when `text` does not have that form (`usage`).
+    pub fn parse(text: &str) -> Option<Self> {
+        let digit = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+        (text.len() == 32 && text.bytes().all(digit)).then(|| Self(text.to_owned()))
+    }
+}
+
 /// The changes of one claim. Every time is the one of the calling action.
 pub struct TaskClaim<'a> {
     pub(super) home: &'a ArganiHome,
@@ -549,6 +561,26 @@ impl TaskClaim<'_> {
                 self.save(&claim).map(|()| true)
             }
             _ => Ok(false),
+        }
+    }
+
+    /// What an action of a factory step checks before it writes (FR-ARC-016): it is refused when
+    /// another session holds the claim or took it over. Its own claim is renewed; without a claim
+    /// that is held the action runs and takes none.
+    pub fn check(&self, now: SystemTime, session: &SessionId) -> Result<()> {
+        let session = session.0.as_str();
+        match self.load()?.0 {
+            Some(claim) if claim.is_held(now) && claim.session != session => {
+                Err(self.refusal(&self.history()?, session, &claim))
+            }
+            Some(claim) if claim.is_held(now) => self.renew(now, session).map(drop),
+            _ => match taken_over(&self.history()?, session) {
+                Some(time) => Err(Error::TaskTakenOver {
+                    task: self.code.clone(),
+                    time,
+                }),
+                None => Ok(()),
+            },
         }
     }
 

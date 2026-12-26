@@ -11,12 +11,15 @@ use argani_platform::file;
 use argani_platform::lock::{ActionLocks, Holder, Lock, LockGuard};
 
 use crate::checker::Violation;
+use crate::factory::SessionId;
 use crate::home::error::at;
 use crate::home::{
     self, ArganiHome, Column, Event, FoundTask, History, Project, TaskCode, TaskSnapshot,
 };
 use crate::snapshot::{self, Marker};
 use crate::stage::{self, Stage};
+
+use super::waiting::AnswerProblem;
 
 /// What a write action works with. `holder` describes it to who waits for its locks.
 pub struct Actions<'run> {
@@ -45,6 +48,16 @@ pub enum Refusal {
     ActionRunning {
         task: TaskCode,
     },
+    /// No open entry, or not the one that the answer is for.
+    NotWaiting {
+        task: TaskCode,
+        column: stage::Column,
+    },
+    /// `question` counts from 1; for a human action it is the number of the criterion.
+    AnswerInvalid {
+        question: u32,
+        problem: AnswerProblem,
+    },
     /// The document to approve breaks these rules.
     Violations(Vec<Violation>),
 }
@@ -57,6 +70,8 @@ impl Refusal {
             Self::ReworkNoReview { .. } => key::REWORK_NO_REVIEW,
             Self::NoteMissing => key::USAGE,
             Self::ActionRunning { .. } => key::ACTION_RUNNING,
+            Self::NotWaiting { .. } => key::TASK_NOT_WAITING,
+            Self::AnswerInvalid { .. } => key::ANSWER_INVALID,
             // Each violation has its own entry; this one says that there are some.
             Self::Violations(_) => key::ARTIFACT_INVALID,
         }
@@ -120,10 +135,37 @@ pub(super) struct Plan {
     pub(super) then_refuse: Option<Refusal>,
 }
 
+/// The content of a file of the task, empty when it is missing or not text.
+pub(super) fn text<'a>(current: &'a Current, name: &str) -> &'a str {
+    let content = current.snapshot.files.get(name).and_then(Option::as_deref);
+    std::str::from_utf8(content.unwrap_or_default()).unwrap_or_default()
+}
+
+/// `content` as a `~~~text` block, with a fence that no line of it can close.
+pub(super) fn fenced(content: &str) -> String {
+    let longest = content
+        .lines()
+        .map(|line| line.trim_start().chars().take_while(|c| *c == '~').count())
+        .max()
+        .unwrap_or_default();
+    let fence = "~".repeat((longest + 1).max(3));
+    format!("{fence}text\n{content}\n{fence}\n")
+}
+
 impl Actions<'_> {
     /// Runs one action and returns the stage that the task has after it.
     pub(super) fn write_task(
         &self,
+        task: &FoundTask,
+        plan: impl FnOnce(&Current) -> Result<Plan>,
+    ) -> Result<Stage> {
+        self.write_task_of(None, task, plan)
+    }
+
+    /// `write_task` for an action of a factory step: `session` must be allowed to write.
+    pub(super) fn write_task_of(
+        &self,
+        session: Option<&SessionId>,
         task: &FoundTask,
         plan: impl FnOnce(&Current) -> Result<Plan>,
     ) -> Result<Stage> {
@@ -134,6 +176,10 @@ impl Actions<'_> {
             number: task.code.number,
         };
         let task_lock = self.acquire(&lock)?;
+        if let Some(session) = session {
+            let claim = self.home.task_claim(task, &task_lock);
+            claim.check(self.now, session)?;
+        }
         let current = self.current(task)?;
         let plan = plan(&current)?;
         // Before the first write, so that a timeout leaves nothing half done.

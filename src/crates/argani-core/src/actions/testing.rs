@@ -37,9 +37,14 @@ pub(super) fn found(home: &ArganiHome) -> FoundTask {
 }
 
 pub(super) fn fixture(files: Folder) -> Fixture {
+    fixture_with(files, json!({}))
+}
+
+/// `fixture` with more settings for its project.
+pub(super) fn fixture_with(files: Folder, settings: serde_json::Value) -> Fixture {
     let (folder, home) = home();
     let root = directory(folder.path(), "web");
-    register(&home, "web", "WEB", &root, json!({})).unwrap();
+    register(&home, "web", "WEB", &root, settings).unwrap();
     let task = found(&home);
     for (name, content) in &files.0.files {
         write(&task.folder.join(name), content.as_deref().unwrap());
@@ -98,6 +103,20 @@ impl Fixture {
         found
     }
 
+    /// A claim of the task that `session` holds at `now`.
+    pub fn claim(&self, session: &str) {
+        let at = "2026-12-05T10:00:00.000Z";
+        let claim = json!({
+            "schemaVersion": 1, "session": session, "agentSession": null, "claimedAt": at,
+            "lastActivityAt": at, "hookCheckedAt": at, "waiting": false, "waitUntil": null,
+            "runningAgents": [],
+        });
+        write(
+            &self.home.claim_file("web", 1),
+            claim.to_string().as_bytes(),
+        );
+    }
+
     pub fn history(&self) -> History {
         History::read(&self.task.folder).unwrap()
     }
@@ -109,3 +128,7 @@ pub(super) fn refusal<T: std::fmt::Debug>(result: super::Result<T>) -> Refusal {
         other => panic!("{other:?}"),
     }
 }
+
+// Starting a program is for files named `tests.rs` only (FR-ARC-013).
+mod tests;
+pub(super) use tests::{finishes_in_child, in_child};

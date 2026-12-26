@@ -7,8 +7,8 @@ mod testing;
 mod time_limit;
 
 pub use claim::{
-    CLAIM_SCHEMA_VERSION, Claim, ClaimFile, RunningAgent, StartRequest, Started, TaskClaim,
-    new_session,
+    CLAIM_SCHEMA_VERSION, Claim, ClaimFile, RunningAgent, SessionId, StartRequest, Started,
+    TaskClaim, new_session,
 };
 pub use runs::{Report, ReturnedRun};
 pub use time_limit::{is_exceeded, limit_minutes, record_exceeded, time_used};

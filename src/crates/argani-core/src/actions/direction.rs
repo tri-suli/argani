@@ -5,7 +5,7 @@ use crate::checker::reading;
 use crate::home::{FoundTask, Timestamp};
 use crate::stage::{self, Column, Stage, TaskProblem};
 
-use super::framework::{Actions, Current, Plan, Refusal, Result, Write};
+use super::framework::{Actions, Current, Plan, Refusal, Result, Write, fenced};
 
 /// Where the request of a human came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub enum Via {
 }
 
 impl Via {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Cli => "cli",
             Self::Office => "office",
@@ -73,25 +73,44 @@ fn one_line(note: &str) -> Result<String> {
     Ok(line)
 }
 
+/// `cancel.md`.
+pub(super) fn cancellation(
+    task: &FoundTask,
+    timestamp: Timestamp,
+    reason: Option<&str>,
+    via: Via,
+) -> Write {
+    let mut content = format!(
+        "# Cancelled: {}\n\nCancelled: {timestamp}\nVia: {}\n",
+        task.title,
+        via.name()
+    );
+    if let Some(Ok(reason)) = reason.map(one_line) {
+        content += &format!("Reason: {reason}\n");
+    }
+    Write::File {
+        name: "cancel.md".to_owned(),
+        content: content.into_bytes(),
+    }
+}
+
+/// The review of the human of `round`, its note folded into one finding.
+pub(super) fn human_review(round: u32, note: &str) -> Write {
+    let note = note.split_whitespace().collect::<Vec<_>>().join(" ");
+    Write::File {
+        name: format!("review/round-{round}/review-human.md"),
+        content: format!("CHANGES\n\n- [Important] What: {note}\n\n=== END OF REVIEW ===\n")
+            .into_bytes(),
+    }
+}
+
 impl Actions<'_> {
     /// Writes `cancel.md` and takes the snapshot of the task away.
     pub fn cancel(&self, task: &FoundTask, reason: Option<&str>, via: Via) -> Result<Stage> {
         self.write_task(task, |current| {
             open(task, current)?;
-            let mut content = format!(
-                "# Cancelled: {}\n\nCancelled: {}\nVia: {}\n",
-                task.title,
-                Timestamp::from(self.now),
-                via.name()
-            );
-            if let Some(Ok(reason)) = reason.map(one_line) {
-                content += &format!("Reason: {reason}\n");
-            }
             Ok(Plan {
-                writes: vec![Write::File {
-                    name: "cancel.md".to_owned(),
-                    content: content.into_bytes(),
-                }],
+                writes: vec![cancellation(task, Timestamp::from(self.now), reason, via)],
                 closes_task: true,
                 ..Plan::default()
             })
@@ -127,13 +146,7 @@ impl Actions<'_> {
                 .into());
             }
             Ok(Plan {
-                writes: vec![Write::File {
-                    name: format!("review/round-{}/review-human.md", rounds.last + 1),
-                    content: format!(
-                        "CHANGES\n\n- [Important] What: {note}\n\n=== END OF REVIEW ===\n"
-                    )
-                    .into_bytes(),
-                }],
+                writes: vec![human_review(rounds.last + 1, &note)],
                 ..Plan::default()
             })
         })
@@ -238,11 +251,12 @@ impl Actions<'_> {
         writes.push(Write::File {
             name: format!("{folder}/revise-note.md"),
             content: format!(
-                "# Revision {number}: {}\n\nTarget: {}\nDate: {}\nVia: {}\n~~~text\n{note}\n~~~\n",
+                "# Revision {number}: {}\n\nTarget: {}\nDate: {}\nVia: {}\n{}",
                 task.title,
                 target.name(),
                 Timestamp::from(self.now),
-                via.name()
+                via.name(),
+                fenced(note)
             )
             .into_bytes(),
         });

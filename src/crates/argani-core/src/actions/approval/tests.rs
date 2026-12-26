@@ -10,7 +10,7 @@ fn approve(fixture: &Fixture) -> Result<Stage> {
         recorded_criteria: &[],
         working_file: &|_| None,
     };
-    fixture.actions().approve(&fixture.task, &environment)
+    fixture.actions().approve(&fixture.task, None, &environment)
 }
 
 fn keys(refusal: Refusal) -> Vec<&'static str> {

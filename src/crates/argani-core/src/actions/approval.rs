@@ -4,17 +4,23 @@
 use crate::checker::{
     Artifact, Context, DEFAULT_CRITERIA_LIMIT, Environment, Moment, Source, check,
 };
+use crate::factory::SessionId;
 use crate::home::{FoundTask, Timestamp};
 use crate::stage::{Column, Stage};
 
-use super::framework::{Actions, Current, Plan, Refusal, Result, Write};
+use super::framework::{Actions, Current, Plan, Refusal, Result, Write, text};
 
 const DRAFT: &str = "Status: draft";
 
 impl Actions<'_> {
     /// Marks the intent or spec that waits for its approval as approved by Argani.
-    pub fn approve(&self, task: &FoundTask, environment: &Environment<'_>) -> Result<Stage> {
-        self.write_task(task, |current| {
+    pub fn approve(
+        &self,
+        task: &FoundTask,
+        session: Option<&SessionId>,
+        environment: &Environment<'_>,
+    ) -> Result<Stage> {
+        self.write_task_of(session, task, |current| {
             let column = current.stage.column();
             let refused = || Refusal::NotAllowed {
                 task: task.code.clone(),
@@ -51,12 +57,6 @@ impl Actions<'_> {
             })
         })
     }
-}
-
-/// The content of a file of the task, empty when it is missing or not text.
-fn text<'a>(current: &'a Current, name: &str) -> &'a str {
-    let content = current.snapshot.files.get(name).and_then(Option::as_deref);
-    std::str::from_utf8(content.unwrap_or_default()).unwrap_or_default()
 }
 
 /// What the documents of one gate break when an action is about to accept them.

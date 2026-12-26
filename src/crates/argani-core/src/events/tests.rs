@@ -356,3 +356,20 @@ fn keeps_a_file_whose_summary_cannot_be_written_or_that_cannot_be_removed() {
     fs::set_permissions(&events, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(matches!(kept, Err(Error::Io { .. })));
 }
+
+#[test]
+fn removes_nothing_through_an_event_folder_that_is_a_link() {
+    let (folder, home) = ready();
+    let outside = folder.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let theirs = outside.join("2020-01-01.jsonl");
+    fs::write(&theirs, "").unwrap();
+    let events = home.root().join("events");
+    if events.exists() {
+        fs::remove_dir(&events).unwrap();
+    }
+    std::os::unix::fs::symlink(&outside, &events).unwrap();
+
+    assert!(cleaned(&home).is_empty());
+    assert!(theirs.exists());
+}

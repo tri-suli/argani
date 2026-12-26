@@ -201,6 +201,10 @@ impl ArganiHome {
     /// The dates and sizes of the regular files named after a date.
     fn dated_files(&self) -> Result<Vec<(String, u64)>> {
         let folder = self.events_folder();
+        // A linked folder leads out of the Argani home, where nothing may be removed.
+        if fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.is_symlink()) {
+            return Ok(Vec::new());
+        }
         let entries = match fs::read_dir(&folder) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),

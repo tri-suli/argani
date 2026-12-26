@@ -33,6 +33,18 @@ fn content_of(path: &Path) -> Option<Option<Vec<u8>>> {
 }
 
 impl TaskSnapshot {
+    /// The number of the last finished revision, 0 without one.
+    pub fn revision(&self) -> u32 {
+        self.files
+            .keys()
+            .filter_map(|name| {
+                let number = name.strip_prefix("revisions/")?;
+                number.strip_suffix("/revise-note.md")?.parse().ok()
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
     /// Reads a task folder. Names that start with a dot and symlinks are not artifacts.
     pub fn read(folder: &Path) -> Result<Self> {
         let mut snapshot = Self::default();

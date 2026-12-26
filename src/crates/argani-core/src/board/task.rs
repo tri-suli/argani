@@ -134,19 +134,6 @@ pub(super) fn text<'a>(snapshot: &'a TaskSnapshot, name: &str) -> &'a str {
         .unwrap_or_default()
 }
 
-/// The number of the last finished revision, 0 without one.
-fn revision(snapshot: &TaskSnapshot) -> u32 {
-    snapshot
-        .files
-        .keys()
-        .filter_map(|name| {
-            let number = name.strip_prefix("revisions/")?;
-            number.strip_suffix("/revise-note.md")?.parse().ok()
-        })
-        .max()
-        .unwrap_or(0)
-}
-
 struct Data {
     data: Option<TaskData>,
     /// `None` when the file cannot be read.
@@ -387,7 +374,7 @@ pub(super) fn read(
     let entries = data.entries();
     let history = stages(entries);
     let durations = metrics::durations(&history, now);
-    let revision = revision(&snapshot);
+    let revision = snapshot.revision();
     let review = review::read(&snapshot, project, &data.claim, entries, revision, now);
     let review = review.map(|(review, mut found)| {
         warnings.append(&mut found);

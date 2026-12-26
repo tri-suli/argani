@@ -53,6 +53,10 @@ impl Actions<'_> {
         Ok(())
     }
 
+    pub(super) fn warn_of(&self, warning: Option<home::Error>) {
+        self.pending.warnings.borrow_mut().extend(warning);
+    }
+
     pub(super) fn warn<T>(&self, result: home::Result<T>) -> Option<T> {
         result
             .map_err(|error| self.pending.warnings.borrow_mut().push(error))

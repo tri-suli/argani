@@ -14,7 +14,7 @@ use crate::checker::Violation;
 use crate::factory::SessionId;
 use crate::home::error::at;
 use crate::home::{
-    self, ArganiHome, Column, Event, FoundTask, History, Project, TaskCode, TaskSnapshot,
+    self, ArganiHome, Column, Event, FoundTask, History, Project, TaskCode, TaskData, TaskSnapshot,
 };
 use crate::ledger;
 use crate::snapshot::{self, Marker, Status};
@@ -146,6 +146,8 @@ pub(super) enum Write {
     Move { from: String, to: String },
     /// Adds an entry to the history.
     Event(Event),
+    /// Replaces `task.json`.
+    TaskData(Box<TaskData>),
 }
 
 /// The writes of an action in the order that survives a stop between any two of them.
@@ -318,6 +320,7 @@ impl Actions<'_> {
     fn apply(&self, task: &FoundTask, task_lock: &LockGuard<'_>, write: Write) -> Result<()> {
         match write {
             Write::Event(event) => History::append(&task.folder, task_lock, self.now(), event)?,
+            Write::TaskData(data) => data.write(&task.folder, task_lock)?,
             Write::File { name, content } => {
                 let path = self.path(task, &name)?;
                 path.parent()

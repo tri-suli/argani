@@ -2,6 +2,7 @@
 
 use argani_messages::key;
 
+use super::Moment;
 use super::artifact::{Artifact, positive, round_file};
 use super::violation::Violation;
 
@@ -60,10 +61,12 @@ fn is_known(path: &str) -> bool {
         || is_temporary(path)
 }
 
-/// The files of a task folder that are not artifacts, for the Done audit.
-pub fn unknown_files(files: &[&str]) -> Vec<Violation> {
+/// The files of a task folder that are not artifacts. Only the Done audit judges them.
+pub fn unknown_files(files: &[&str], moment: Moment<'_>) -> Vec<Violation> {
+    let audit = matches!(moment, Moment::Audit);
     files
         .iter()
+        .filter(|_| audit)
         .filter(|path| !is_known(path))
         .map(|path| {
             let mut violation = Violation::new(key::UNKNOWN_FILE, path);
@@ -87,13 +90,16 @@ pub fn time_limit(value: &str) -> Option<Violation> {
 
 #[cfg(test)]
 mod tests {
-    use super::{time_limit, unknown_files};
+    use super::{Moment, time_limit, unknown_files};
 
     // req: FR-ART-002
     #[test]
     fn leaves_temporary_files_and_reports_the_claim() {
         let files = [".tmp-1-ab", "review/round-1/.tmp-2-cd", "claim.json"];
-        let found: Vec<String> = unknown_files(&files).into_iter().map(|v| v.file).collect();
+        let found: Vec<String> = unknown_files(&files, Moment::Audit)
+            .into_iter()
+            .map(|v| v.file)
+            .collect();
         assert_eq!(found, ["claim.json"]);
     }
 
@@ -112,7 +118,10 @@ mod tests {
             ".tmp-1-",
             "returns/other.md",
         ];
-        assert_eq!(unknown_files(&strangers).len(), strangers.len());
+        assert_eq!(
+            unknown_files(&strangers, Moment::Audit).len(),
+            strangers.len()
+        );
     }
 
     // req: FR-ART-002
@@ -125,7 +134,7 @@ mod tests {
             "history.jsonl",
             "ratings.jsonl",
         ];
-        assert_eq!(unknown_files(&files), []);
+        assert_eq!(unknown_files(&files, Moment::Audit), []);
     }
 
     #[test]
@@ -136,5 +145,13 @@ mod tests {
         for value in ["", "m", "0m", "1s", "1.5h", "h1", "1 h", "-1m"] {
             assert!(time_limit(value).is_some(), "{value}");
         }
+    }
+
+    // req: FR-ART-019 AC 3
+    #[test]
+    fn reports_unknown_files_at_the_done_audit_alone() {
+        let files = ["claim.json"];
+        assert_eq!(unknown_files(&files, Moment::Audit).len(), 1);
+        assert_eq!(unknown_files(&files, Moment::Stage), []);
     }
 }

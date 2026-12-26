@@ -660,7 +660,11 @@ fn keeps_no_request_in_a_revision() {
         "revisions/1/cancel.md",
         "revisions/1/task.json",
     ] {
-        assert_eq!(super::unknown_files(&[file]).len(), 1, "{file}");
+        assert_eq!(
+            super::unknown_files(&[file], Moment::Audit).len(),
+            1,
+            "{file}"
+        );
     }
 }
 
@@ -823,4 +827,58 @@ fn lets_a_copied_claim_read_like_a_placeholder_of_its_new_file() {
         let found = at_stage(&artifact, content, &context);
         assert!(!keys(&found).contains(&"placeholder-left"), "{claim}");
     }
+}
+
+/// The `<...>` of the PRD examples and of the question form, which are not in code blocks.
+#[test]
+fn refuses_each_placeholder_of_the_prd_examples() {
+    let context = Context::EMPTY;
+    let questions = [
+        "Question: <pertanyaan spesifik>\nContext: b.",
+        "Question: a?\nContext: <paling banyak tiga kalimat>",
+        "Question: a?\nContext: b.\nChoice: single\n1. <pilihan>\n2. x",
+    ];
+    // `placeholder-left` does not apply to `decision.md` (PRD-03 10.6.1).
+    for artifact in [Artifact::Intent, Artifact::Spec, Artifact::Build] {
+        for question in questions {
+            let content = filled(&artifact).replace(
+                "## Questions for human\nNone",
+                &format!("## Questions for human\n{question}"),
+            );
+            let found = keys(&at_stage(&artifact, &content, &context));
+            assert!(
+                found.contains(&"placeholder-left"),
+                "{artifact:?} {question}"
+            );
+        }
+    }
+    let build = filled(&Artifact::Build).replace(
+        "=== END OF BUILD",
+        "## Rework after round 1\n- <temuan dan cara menanganinya>\n\n=== END OF BUILD",
+    );
+    let found = at_stage(&Artifact::Build, &build, &context);
+    assert_eq!(keys(&found), ["placeholder-left"]);
+}
+
+#[test]
+fn takes_verification_output_from_its_own_section_alone() {
+    let content = text("build/valid-contact-page.md")
+        .replace("~~~text\n2 passed\n```\n~~~", "2 passed")
+        .replace("## What was done\n", "## What was done\n~~~\nok\n~~~\n");
+    let found = at_stage(&Artifact::Build, &content, &Context::EMPTY);
+    assert_eq!(keys(&found), ["build-output-missing"]);
+}
+
+#[test]
+fn wants_the_round_of_a_decision_on_the_line_below_the_verdict() {
+    let content = text("decision/valid-approve.md").replace("\nRound:", "\n\nRound:");
+    let found = at_stage(&Artifact::Decision, &content, &Context::EMPTY);
+    assert_eq!(keys(&found), ["round-line-invalid"]);
+}
+
+#[test]
+fn finds_verify_without_a_space_after_it() {
+    let intent = text("intent/valid-contact-page.md").replace("proyek\n", "proyek verify:npm\n");
+    let found = at_stage(&Artifact::Intent, &intent, &Context::EMPTY);
+    assert_eq!(keys(&found), ["ac-verify-in-intent"]);
 }

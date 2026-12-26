@@ -596,3 +596,9 @@ fn refuses_a_log_that_could_not_be_read() {
         [("evidence-file-invalid", Some(1))]
     );
 }
+
+#[test]
+fn lets_only_an_agent_check_explain_missing_evidence() {
+    let failed = "Claim: One\nResult: FAIL\nExit code: 1\nExplanation: broken";
+    assert_eq!(with(1, failed), [("evidence-missing", Some(1))]);
+}

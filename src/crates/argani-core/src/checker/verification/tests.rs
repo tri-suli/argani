@@ -370,3 +370,48 @@ fn knows_all_ten_phrases_and_wants_steps() {
         []
     );
 }
+
+#[test]
+fn knows_the_built_in_reasons_as_they_are_spelled() {
+    for reason in ["external-device", "privileged-access", "credentials"] {
+        assert_eq!(
+            of(&HUMAN.replace("privileged-access", reason)),
+            [],
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+fn asks_for_a_capture_tool_only_for_a_screenshot() {
+    let found = |evidence: &str| {
+        let context = Context {
+            intent: "## Acceptance criteria\n1. [ ] One\n",
+            ..Context::EMPTY
+        };
+        let environment = Environment {
+            program_exists: &|_| true,
+            screenshot_tool: false,
+            recorded_criteria: &[],
+            working_file: &|_| None,
+        };
+        let body = format!("Method: agent-check\nCheck: x\nEvidence: {evidence}");
+        let content = entry("AC-1: One", &body);
+        let mut report = Report::new("verification.md".to_owned());
+        let spec = Document::read(context.spec);
+        let moment = Moment::Write(&environment);
+        check(
+            &Document::read(&content),
+            &spec,
+            &context,
+            moment,
+            &mut report,
+        );
+        keys(&report.found)
+    };
+    assert_eq!(found("log"), []);
+    assert_eq!(
+        found("screenshot"),
+        [("screenshot-tool-not-found", Some(1))]
+    );
+}

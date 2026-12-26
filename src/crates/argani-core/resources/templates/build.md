@@ -16,5 +16,15 @@ Date: <YYYY-MM-DD>
 
 ## Questions for human
 None
+<!-- A question instead of "None":
+Question: <pertanyaan spesifik>
+Context: <paling banyak tiga kalimat>
+Choice: single
+1. <pilihan>
+-->
+<!-- After a review round, add at the end:
+## Rework after round 1
+- <temuan dan cara menanganinya>
+-->
 
 === END OF BUILD ===

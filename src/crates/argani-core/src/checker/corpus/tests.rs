@@ -26,8 +26,8 @@ fn text(name: &str) -> String {
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n.";
 const QUOTED: &str = "<header>\n<main>\n<footer>\n</html>\n";
 
-/// The moments in the order of the letters `W`, `A`, `S`, `D` (Done audit) of [`CASES`].
-const MOMENTS: [char; 4] = ['W', 'A', 'S', 'D'];
+/// The moments in the order of the letters `W`, `A`, `S`, `D` (Done audit), and `T` (time limit change) of [`CASES`].
+const MOMENTS: [char; 5] = ['W', 'A', 'S', 'D', 'T'];
 
 /// Rule key, violating fixture, lawful fixture, moments that report the violation.
 const CASES: &[(Key, &str, &str, &str)] = &[
@@ -395,7 +395,7 @@ const CASES: &[(Key, &str, &str, &str)] = &[
         key::TIME_LIMIT_INVALID,
         "time-limit/invalid-duration.md",
         "time-limit/valid-two-changes.md",
-        "WASD",
+        "T",
     ),
 ];
 
@@ -405,31 +405,26 @@ fn run(fixture: &str, moment: char) -> Vec<Violation> {
     let has = |part: &str| name.contains(part);
     let content = read(fixture);
     match folder {
-        // Audit rule: a listing of the task folder.
         "task-folder" if has("missing-plan") => {
-            return check(
-                &Artifact::Plan,
-                Source::Missing,
-                &Context::EMPTY,
-                Moment::Stage,
-            );
+            return at(moment, |moment| {
+                check(&Artifact::Plan, Source::Missing, &Context::EMPTY, moment)
+            });
         }
+        // A listing of the task folder.
         "task-folder" => {
             let listing = text(fixture);
             let files: Vec<&str> = listing.lines().collect();
-            return match moment {
-                'D' => unknown_files(&files),
-                _ => Vec::new(),
-            };
+            return at(moment, |moment| unknown_files(&files, moment));
         }
-        // Not tied to a moment: the time limit action checks each duration it records.
-        "time-limit" => {
+        // The time limit action has its own entry point, which no artifact check reaches.
+        "time-limit" if moment == 'T' => {
             return text(fixture)
                 .lines()
                 .filter_map(|line| line.strip_prefix("To: "))
                 .filter_map(time_limit)
                 .collect();
         }
+        "time-limit" => return Vec::new(),
         _ => {}
     }
     let artifact = match folder {
@@ -558,13 +553,32 @@ fn run(fixture: &str, moment: char) -> Vec<Violation> {
             (path == "src/pages/contact.html").then(|| Redacted(QUOTED.to_owned()))
         },
     };
-    let moment = match moment {
-        'W' => Moment::Write(&environment),
-        'A' => Moment::Action(&environment),
-        'S' => Moment::Stage,
-        _ => Moment::Audit,
+    match moment_of(moment, &environment) {
+        Some(moment) => check(&artifact, Source::Bytes(&content), &context, moment),
+        None => Vec::new(),
+    }
+}
+
+/// The moment of a letter of [`MOMENTS`]; `T` is no moment of an artifact check.
+fn moment_of<'a>(letter: char, environment: &'a Environment<'a>) -> Option<Moment<'a>> {
+    match letter {
+        'W' => Some(Moment::Write(environment)),
+        'A' => Some(Moment::Action(environment)),
+        'S' => Some(Moment::Stage),
+        'D' => Some(Moment::Audit),
+        _ => None,
+    }
+}
+
+/// Runs a check that needs no file of the working directory.
+fn at(letter: char, check: impl FnOnce(Moment<'_>) -> Vec<Violation>) -> Vec<Violation> {
+    let environment = Environment {
+        program_exists: &|_| true,
+        screenshot_tool: true,
+        recorded_criteria: &[],
+        working_file: &|_| None,
     };
-    check(&artifact, Source::Bytes(&content), &context, moment)
+    moment_of(letter, &environment).map_or_else(Vec::new, check)
 }
 
 fn keys(found: &[Violation]) -> BTreeSet<&'static str> {

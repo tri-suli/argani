@@ -33,13 +33,16 @@ impl ArganiHome {
         let Ok(real) = directory.canonicalize() else {
             return Err(not_registered(directory));
         };
-        if real.starts_with(self.real_root()) {
+        let home = self.real_root();
+        if real.starts_with(&home) {
             return Err(not_registered(&real));
         }
         for ancestor in real.ancestors() {
+            // A snapshot of such a root would read the Argani home (FR-BRD-002).
+            let holds_home = home.starts_with(ancestor);
             let mut names: Vec<String> = projects
                 .iter()
-                .filter(|entry| claims(entry, ancestor))
+                .filter(|entry| claims(entry, ancestor, !holds_home))
                 .map(|entry| entry.folder.clone())
                 .collect();
             match names.len() {
@@ -59,7 +62,8 @@ impl ArganiHome {
     }
 }
 
-fn claims(entry: &ProjectFile, directory: &Path) -> bool {
+/// `working_paths` says whether a pattern may make `directory` a project root.
+fn claims(entry: &ProjectFile, directory: &Path, working_paths: bool) -> bool {
     let Ok(project) = &entry.project else {
         return false;
     };
@@ -70,13 +74,14 @@ fn claims(entry: &ProjectFile, directory: &Path) -> bool {
         .paths
         .iter()
         .any(|path| comparable(path, PATHS_IGNORE_CASE).as_ref() == Some(&registered))
-        || project
-            .setting("workingPaths")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .any(|pattern| matches_pattern(pattern, directory, PATHS_IGNORE_CASE))
+        || working_paths
+            && project
+                .setting("workingPaths")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .any(|pattern| matches_pattern(pattern, directory, PATHS_IGNORE_CASE))
 }
 
 /// A path as it is compared; nothing for a path that is not UTF-8, which no registered path

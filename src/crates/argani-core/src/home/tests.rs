@@ -527,17 +527,24 @@ fn keeps_the_fields_of_a_link_that_a_newer_version_wrote() {
 #[test]
 fn keeps_the_argani_home_out_of_a_working_paths_match() {
     let (folder, home, _directory) = web();
-    let pattern = format!("{}/*", folder.path().canonicalize().unwrap().display());
-    let update = changes(json!({"workingPaths": [pattern]}));
+    let parent = folder.path().canonicalize().unwrap();
+    let root = home.root().canonicalize().unwrap();
+    let inside = root.join("projects");
+    let elsewhere = directory(&parent, "elsewhere");
+    // Patterns that match the directory holding the home, the home, and a folder inside it.
+    let patterns = [parent.clone(), root.clone(), inside.clone()];
+    let update = changes(json!({"workingPaths": patterns}));
     home.update_project(&locks(&home), &holder(), "web", update)
         .unwrap();
 
-    let resolved = home.resolve(&home.root().join("projects"));
+    for directory in [&parent, &root, &inside, &elsewhere] {
+        let resolved = home.resolve(directory);
 
-    assert!(
-        matches!(resolved, Err(Error::ProjectNotRegistered { .. })),
-        "{resolved:?}"
-    );
+        assert!(
+            matches!(resolved, Err(Error::ProjectNotRegistered { .. })),
+            "{directory:?}: {resolved:?}"
+        );
+    }
 }
 
 #[test]

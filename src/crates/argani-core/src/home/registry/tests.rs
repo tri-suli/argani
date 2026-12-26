@@ -134,13 +134,17 @@ fn refuses_a_directory_that_holds_the_argani_home() {
     home.ensure().unwrap();
     let before = tree(home.root());
 
-    let error = register(&home, "web", "WEB", folder.path(), json!({})).err();
+    // Contains it, is it, and is inside it.
+    let inside = home.root().join("projects");
+    for directory in [folder.path(), home.root(), &inside] {
+        let error = register(&home, "web", "WEB", directory, json!({})).err();
 
-    let text = violations(error).join("; ");
-    assert!(
-        text.ends_with("is, is inside, or contains the argani home"),
-        "{text}"
-    );
+        let text = violations(error).join("; ");
+        assert!(
+            text.ends_with("is, is inside, or contains the argani home"),
+            "{text}"
+        );
+    }
     assert!(tree(&home.root().join("projects")).is_empty());
     assert!(!home.project_folder("web").exists());
     assert!(before.keys().all(|path| path.exists()));

@@ -243,7 +243,7 @@ fn archives_the_spec_and_keeps_the_intent() {
         .actions()
         .revise(&fixture.task, Target::Spec, "Use one column", Via::Cli)
         .unwrap();
-    assert_eq!(stage, Stage::NeedsSpec);
+    assert_eq!(stage.stage, Stage::NeedsSpec);
     assert_eq!(fixture.read("revisions/1/spec.md"), spec);
     assert_eq!(
         fixture.read("revisions/1/revise-note.md"),
@@ -295,7 +295,7 @@ fn moves_the_returns_of_the_gates_of_the_target() {
             .actions()
             .revise(&fixture.task, target, "note", Via::Cli)
             .unwrap();
-        assert_eq!(after.name(), stage);
+        assert_eq!(after.stage.name(), stage);
         assert_eq!(fixture.has("returns/intent-1.md"), kept);
         assert_eq!(fixture.has("revisions/1/returns/intent-1.md"), !kept);
         assert!(fixture.has("revisions/1/returns/spec-1.md"));
@@ -367,7 +367,7 @@ fn finishes_a_stopped_revision_for_the_target_that_it_had() {
             .actions()
             .revise(&fixture.task, given, "note of this call", Via::Cli)
             .unwrap();
-        assert_eq!(stage, Stage::NeedsSpec);
+        assert_eq!(stage.stage, Stage::NeedsSpec);
         assert!(fixture.has("intent.md"));
         assert!(
             fixture
@@ -387,7 +387,7 @@ fn finishes_a_stopped_revision_for_the_target_that_it_had() {
         .actions()
         .revise(&fixture.task, Target::Spec, "note", Via::Cli)
         .unwrap();
-    assert_eq!(stage, Stage::NeedsIntake);
+    assert_eq!(stage.stage, Stage::NeedsIntake);
 }
 
 /// In a child of the test below: runs the revision that the crash interface stops.
@@ -592,7 +592,7 @@ fn archives_the_open_entry_and_counts_the_new_rounds_from_the_start() {
     let stage = actions
         .revise(&task.task, Target::Spec, "note", Via::Cli)
         .unwrap();
-    assert_eq!(stage, Stage::NeedsSpec);
+    assert_eq!(stage.stage, Stage::NeedsSpec);
     assert!(
         task.read("revisions/1/needs-human.md")
             .ends_with("Context: b.\nSuperseded: revision 1\n")
@@ -693,4 +693,25 @@ fn keeps_the_note_that_no_spec_check_has_seen_until_its_round_is_reworked() {
     work_on(&task, &reworked_round(&[3], 3));
     let (round, notes) = outstanding(actions.rework(&task.task, "note C").unwrap());
     assert_eq!((round, notes), (4, Vec::new()));
+}
+
+#[test]
+fn reports_the_target_and_the_number_of_the_revision_that_it_made() {
+    for (folder, expected) in [
+        (Folder::spec_approved(), (Target::Spec, 1)),
+        (
+            Folder::spec_approved()
+                .with("revisions/1/revise-note.md", "x\n")
+                .with("revisions/2/intent.md", "old\n"),
+            (Target::Intent, 2),
+        ),
+    ] {
+        let task = fixture(folder);
+        let revised = task
+            .actions()
+            .revise(&task.task, Target::Spec, "note", Via::Cli)
+            .unwrap();
+        assert_eq!((revised.target, revised.number), expected);
+        assert_eq!(revised.stage, task.stage());
+    }
 }

@@ -47,6 +47,14 @@ impl Target {
     }
 }
 
+/// What `revise` did: a resumed revision keeps its own target and number.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Revised {
+    pub stage: Stage,
+    pub target: Target,
+    pub number: u32,
+}
+
 /// What `revise` of each target moves besides the gate returns, the document itself first: it is
 /// what says which revision a stopped one was.
 const FROM_SPEC: [&str; 8] = [
@@ -215,8 +223,15 @@ impl Actions<'_> {
 
     /// Moves `target` and what was made from it to `revisions/<n>/`. A revision that was stopped
     /// is finished for the target that it had, whatever `target` says.
-    pub fn revise(&self, task: &FoundTask, target: Target, note: &str, via: Via) -> Result<Stage> {
-        self.write_task(task, |current| {
+    pub fn revise(
+        &self,
+        task: &FoundTask,
+        target: Target,
+        note: &str,
+        via: Via,
+    ) -> Result<Revised> {
+        let mut done = (target, 0);
+        let stage = self.write_task(task, |current| {
             let note = note.trim();
             if note.is_empty() {
                 return Err(Refusal::NoteMissing.into());
@@ -249,10 +264,17 @@ impl Actions<'_> {
                 }
                 (newest + 1, target)
             };
+            done = (target, number);
             Ok(Plan {
                 writes: self.revision(task, current, number, target, note, via),
                 ..Plan::default()
             })
+        })?;
+        let (target, number) = done;
+        Ok(Revised {
+            stage,
+            target,
+            number,
         })
     }
 

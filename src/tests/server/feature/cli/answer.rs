@@ -243,7 +243,8 @@ fn does_not_answer_an_entry_that_came_after_the_one_it_read() {
     assert_eq!(read(&fixture, "needs-human.md"), next);
 }
 
-/// The text reaches the binary whole (the hook lets it through: FR-TEC-007 AC 22).
+/// The text reaches the binary whole; the hook lets it through.
+// req: FR-TEC-007 AC 22
 #[test]
 fn records_a_text_that_names_the_home_as_it_is() {
     let fixture = waiting("returns-used-up", "- problem");

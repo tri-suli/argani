@@ -25,6 +25,8 @@ fn writes_the_cancellation_before_the_entry_for_every_kind_of_entry() {
         (human_round(), true),
         (returns_used_up(), true),
         (step_entry("agent-failed", "needs-review"), false),
+        (step_entry("project-agent-issue", "needs-review"), false),
+        (step_entry("time-limit-above-maximum", "needs-build"), false),
         (step_entry("handover-uncertain", "needs-handover"), false),
         (
             step_entry("protocol-approval", "needs-spec-approval"),

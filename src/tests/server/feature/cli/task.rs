@@ -263,7 +263,12 @@ fn tells_the_human_of_their_actions_when_the_spec_is_approved() {
         .iter()
         .find(|message| message["key"] == "human-action-notice");
     let shown = notice.unwrap_or_else(|| panic!("{value}"))["text"].to_string();
-    for part in ["AC-2", "privileged-access", "revise"] {
+    for part in [
+        "AC-2",
+        "privileged-access",
+        "revise",
+        "jalankan `sudo systemctl restart app`, lalu buka /health",
+    ] {
         assert!(shown.contains(part), "{shown}");
     }
     assert!(!fixture.task().join("needs-human.md").exists());

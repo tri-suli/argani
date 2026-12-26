@@ -492,7 +492,10 @@ fn stops_every_subcommand_on_the_home_of_an_old_argani() {
             (3, "home-legacy-data"),
             "{arguments:?}: {value}"
         );
-        assert!(message(&value).contains(&home), "{value}");
+        let renamed = format!("(for example to {home}-old)");
+        let shown = message(&value);
+        assert!(shown.contains("Rename that folder yourself"), "{shown}");
+        assert!(shown.contains(&renamed), "{shown}");
     }
     assert_eq!(data(&fixture), before);
 }

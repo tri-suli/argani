@@ -477,3 +477,17 @@ fn leaves_the_folder_of_the_notes_of_the_human_alone() {
     assert_eq!(read(&fixture, "notes/ide.md"), "mine\n");
     assert!(!fixture.task().join("notes/baru.md").exists());
 }
+
+#[test]
+fn keeps_the_lines_of_a_rejected_origin_out_of_its_message() {
+    let fixture = task_fixture();
+    let report = r#"{"code":"WEB\n# 7","kind":"fix","reason":"x"}"#;
+    let record = ["factory", "record-link", "WEB-12", "--session", SESSION];
+
+    let (exit, value) = fixture.json(&record, report);
+
+    assert_eq!(key(&value), "task-link-rejected", "{exit}: {value}");
+    let shown = message(&value);
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(lines.len() == 2 && lines[0].contains("WEB # 7"), "{shown}");
+}

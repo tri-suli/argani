@@ -43,20 +43,20 @@ impl Violation {
 }
 
 /// The violations found in one file.
-pub(super) struct Report {
+pub(crate) struct Report {
     file: String,
-    pub(super) found: Vec<Violation>,
+    pub(crate) found: Vec<Violation>,
 }
 
 impl Report {
-    pub(super) fn new(file: String) -> Self {
+    pub(crate) fn new(file: String) -> Self {
         Self {
             file,
             found: Vec::new(),
         }
     }
 
-    pub(super) fn add(&mut self, key: Key) -> Entry<'_> {
+    pub(crate) fn add(&mut self, key: Key) -> Entry<'_> {
         let index = self.found.len();
         self.found.push(Violation::new(key, &self.file));
         Entry(&mut self.found[index])
@@ -64,7 +64,7 @@ impl Report {
 }
 
 /// A violation being described.
-pub(super) struct Entry<'a>(&'a mut Violation);
+pub(crate) struct Entry<'a>(&'a mut Violation);
 
 impl Entry<'_> {
     pub(super) fn line(self, line: impl Into<Option<usize>>) -> Self {
@@ -73,12 +73,12 @@ impl Entry<'_> {
     }
 
     /// Names the criterion, which also fills `{ac}`.
-    pub(super) fn ac(self, number: u32) -> Self {
+    pub(crate) fn ac(self, number: u32) -> Self {
         self.0.ac = Some(number);
         self.value("ac", format!("AC-{number}"))
     }
 
-    pub(super) fn value(self, name: &'static str, value: impl Into<String>) -> Self {
+    pub(crate) fn value(self, name: &'static str, value: impl Into<String>) -> Self {
         self.0.values.push((name, value.into()));
         self
     }

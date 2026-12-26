@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::checker::reading::{self, Visit};
 use crate::checker::{
     Approval, Artifact, Context, DEFAULT_CRITERIA_LIMIT, EvidenceFile, HumanAnswer, Method, Moment,
-    Source, check, collapsed, round_file,
+    Source, Violation, check, collapsed, round_file,
 };
 use crate::home::Project;
 
@@ -44,7 +44,7 @@ pub(crate) fn review_verdict(
 
 pub(super) struct Task<'a> {
     files: &'a Files,
-    names: Vec<&'a str>,
+    pub(super) names: Vec<&'a str>,
     criteria_limit: u32,
     human_reasons: Vec<&'a str>,
     pub(super) visits: Vec<Visit>,
@@ -167,9 +167,14 @@ impl<'a> Task<'a> {
 
     /// Whether `artifact` breaks no rule that is checked while the stage is derived.
     pub(super) fn passes(&self, artifact: &Artifact) -> bool {
-        let Some(content) = self.bytes(&artifact.path()) else {
-            return false;
-        };
+        self.violations(artifact, Moment::Stage).is_empty()
+    }
+
+    /// The rules that `artifact` breaks at `moment`, with what the round of it has.
+    pub(super) fn violations(&self, artifact: &Artifact, moment: Moment<'_>) -> Vec<Violation> {
+        let source = self
+            .bytes(&artifact.path())
+            .map_or(Source::Missing, Source::Bytes);
         let round = match artifact {
             Artifact::Acceptance { round } | Artifact::SpecCheck { round } => Some(*round),
             _ => None,
@@ -215,7 +220,7 @@ impl<'a> Task<'a> {
             evidence: &evidence,
             answers: &answers,
         };
-        check(artifact, Source::Bytes(content), &context, Moment::Stage).is_empty()
+        check(artifact, source, &context, moment)
     }
 
     /// Whether `intent.md` or `spec.md` is not approved yet.
@@ -281,7 +286,7 @@ impl<'a> Task<'a> {
         reading::review_verdict(self.text(name)) == Some("CHANGES")
     }
 
-    fn results(&self, round: u32) -> BTreeMap<u32, bool> {
+    pub(super) fn results(&self, round: u32) -> BTreeMap<u32, bool> {
         reading::results(self.text(&format!("review/round-{round}/acceptance.md")))
     }
 

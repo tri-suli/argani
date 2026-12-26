@@ -2,6 +2,7 @@
 //! ordered rules of FR-ART-018. It reads no file, clock, or environment and writes nothing, so the
 //! same input always gives the same stage.
 
+mod audit;
 mod problem;
 mod reviews;
 mod rules;
@@ -29,6 +30,7 @@ mod waiting {
     mod tests;
 }
 
+pub use audit::audit;
 pub use problem::TaskProblem;
 pub(crate) use problem::{cause_action, label};
 pub(crate) use reviews::rounds;

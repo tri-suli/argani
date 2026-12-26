@@ -34,3 +34,19 @@ fn keeps_each_copy_once_and_only_during_a_spec_check() {
         ))
     ));
 }
+
+#[test]
+fn copies_only_what_is_there() {
+    let folder = Folder::built(&[1])
+        .reviewed(1, "CHANGES", "PASS")
+        .checked(1)
+        .opened(2);
+    let fixture = fixture(folder);
+    let actions = fixture.actions();
+    actions.rework(&fixture.task, "note").unwrap();
+    std::fs::remove_file(fixture.task.folder.join("verification.md")).unwrap();
+    let stage = actions.keep_spec_copies(&fixture.task).unwrap();
+    assert_eq!(stage.name(), "needs-spec-check");
+    assert!(fixture.has("review/round-3/spec-before.md"));
+    assert!(!fixture.has("review/round-3/verification-before.md"));
+}

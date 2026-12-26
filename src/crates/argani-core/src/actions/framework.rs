@@ -127,6 +127,8 @@ impl Actions<'_> {
         task: &FoundTask,
         plan: impl FnOnce(&Current) -> Result<Plan>,
     ) -> Result<Stage> {
+        // Creates what is missing and refuses a home that must not be written.
+        self.home.ensure()?;
         let lock = Lock::Task {
             project: task.project.clone(),
             number: task.code.number,

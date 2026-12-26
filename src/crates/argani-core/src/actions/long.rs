@@ -52,6 +52,7 @@ impl Actions<'_> {
         work: impl FnOnce(&Path, &mut dyn FnMut() -> bool) -> Result<T>,
         apply: impl FnOnce(&Current, T) -> Result<Plan>,
     ) -> Result<Stage> {
+        self.home.ensure()?;
         let lock = Lock::Task {
             project: task.project.clone(),
             number: task.code.number,

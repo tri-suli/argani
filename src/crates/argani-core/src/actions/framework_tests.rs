@@ -173,3 +173,24 @@ fn reports_a_snapshot_that_cannot_be_removed() {
     // `cancel.md` came first, so the task is cancelled all the same.
     assert_eq!(fixture.stage(), Stage::Cancelled);
 }
+
+#[test]
+fn writes_nothing_in_a_home_of_a_newer_argani() {
+    let fixture = fixture(Folder::spec_approved());
+    let home = fixture.home.root().join("home.json");
+    fs::write(&home, "{\"schemaVersion\":99}").unwrap();
+    let before = fixture.tree();
+    let cancelled = fixture.actions().cancel(&fixture.task, None, Via::Cli);
+    assert!(is_home_error(cancelled));
+    assert!(is_home_error(quick(&fixture)));
+    assert_eq!(fixture.tree(), before);
+}
+
+#[test]
+fn records_the_column_of_a_task_that_waits_for_its_decision() {
+    let fixture = fixture(Folder::built(&[]).reviewed(1, "PASS", "PASS"));
+    let actions = fixture.actions();
+    let lock = task_lock(&actions);
+    let stage = actions.record_stage(&fixture.task, &lock).unwrap();
+    assert_eq!(stage.column(), Column::Approve);
+}

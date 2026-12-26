@@ -124,3 +124,17 @@ fn approves_nothing_that_does_not_wait_for_it() {
         Refusal::NotAllowed { .. } | Refusal::Violations(_)
     ));
 }
+
+#[test]
+fn approves_nothing_while_the_intent_waits_for_a_fix() {
+    let returned = "# Intent return: a\n\nReturn: 1\n\n## Problems\n\
+        - intent.md AC-1 - Problem: vague Why: cannot plan\n\n=== END OF RETURN ===\n";
+    let fixture = fixture(Folder::intent_approved().with("returns/intent-1.md", returned));
+    assert!(matches!(
+        refusal(approve(&fixture)),
+        Refusal::NotAllowed {
+            column: Column::Intake,
+            ..
+        }
+    ));
+}

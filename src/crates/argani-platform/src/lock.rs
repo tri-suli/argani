@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Operation, completed, file, system};
 
-const WAIT_LIMIT: Duration = Duration::from_secs(10);
+pub const WAIT_LIMIT: Duration = Duration::from_secs(10);
 const RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,7 +60,7 @@ impl Lock {
     }
 
     /// Where the lock file is inside the Argani home.
-    fn path(&self, home: &Path) -> io::Result<PathBuf> {
+    pub fn path(&self, home: &Path) -> io::Result<PathBuf> {
         let name = |text: &str| {
             if text.is_empty() || text.starts_with('.') || text.contains(['/', '\0']) {
                 Err(io::Error::new(

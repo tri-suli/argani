@@ -309,9 +309,9 @@ fn project(action: Project, call: &mut Call) -> Result<Answer, Answer> {
             commands::project::propose::run(call)
         }
         Project::Components { .. } => commands::project::components::run(call),
-        Project::Register { input, .. } => {
-            call.input(&input)?;
-            commands::project::register::run(call)
+        Project::Register { directory, input } => {
+            let input = call.input(&input)?;
+            commands::project::register::run(call, &input, directory.dir.as_deref())
         }
     })
 }

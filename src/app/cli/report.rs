@@ -8,11 +8,12 @@ use argani_core::home::{
 };
 use argani_messages::{Language, key, label};
 use argani_platform::clock;
+use argani_platform::lock::{LockError, WAIT_LIMIT};
 
 use super::answer::Answer;
 use super::call::internal_error;
 use super::forms::Matched;
-use super::result::{Role, result_of};
+use super::result::{Role, lock_error_key, result_of};
 
 pub fn usage(language: Language, matched: &Matched) -> Answer {
     let (command, forms) = matched.usage();
@@ -92,7 +93,32 @@ pub fn core(
             answer
         }
         Error::TaskNotFound { task } => report(&[("task", task)]),
-        Error::Io { path, source } => io_error(language, &shown(path), source),
+        Error::Io { path, source } | Error::Lock(LockError::Io { path, source }) => {
+            io_error(language, &shown(path), source)
+        }
+        Error::Lock(error @ LockError::Timeout { lock, holder }) => {
+            // No text names what a lock guards, so its file does.
+            let Some(Ok(target)) = home.map(|home| lock.path(home.root())) else {
+                return internal();
+            };
+            let holder = match holder {
+                Some(found) => {
+                    let pid = found.pid.to_string();
+                    let values = [("action", found.action.as_str()), ("pid", &pid)];
+                    label(language, key::LOCK_TIMEOUT_HOLDER_KNOWN, &values)
+                }
+                None => label(language, key::LOCK_TIMEOUT_HOLDER_UNKNOWN, &[]),
+            };
+            let values = [
+                ("target", shown(&target)),
+                ("holder", holder.unwrap_or_default()),
+                ("seconds", WAIT_LIMIT.as_secs().to_string()),
+            ];
+            let values = values
+                .each_ref()
+                .map(|(name, value)| (*name, value.as_str()));
+            Answer::report(language, lock_error_key(error), Role::Cause, &values)
+        }
         // No subcommand that is built can meet the others.
         _ => internal(),
     }

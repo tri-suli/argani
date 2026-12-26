@@ -3,7 +3,7 @@
 //! the list equal to the files that still answer so.
 
 #[cfg(test)]
-const NOT_BUILT: [&str; 31] = [
+const NOT_BUILT: [&str; 30] = [
     "factory start",
     "factory step",
     "factory report-run",
@@ -26,7 +26,6 @@ const NOT_BUILT: [&str; 31] = [
     "check",
     "project propose",
     "project components",
-    "project register",
     "rating classify",
     "rating propose",
     "rating decide",

@@ -125,10 +125,6 @@ fn result_of_kind(kind: Kind) -> ResultKind {
 }
 
 /// The entry that reports a failed lock request.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no built subcommand takes a lock yet")
-)]
 pub fn lock_error_key(error: &LockError) -> Key {
     match error {
         LockError::Timeout { .. } => key::LOCK_TIMEOUT,

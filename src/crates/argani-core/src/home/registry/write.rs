@@ -24,6 +24,44 @@ use crate::ledger;
 const FIXED_KEYS: [&str; 3] = ["schemaVersion", "name", "paths"];
 
 impl ArganiHome {
+    /// Saves `settings`, the keys of `project.json` without `schemaVersion` and `paths`, for
+    /// `directory`. The registry decides what that means: new values for the project of that name
+    /// when the directory already belongs to it, another directory of it when not, and a new
+    /// project when the name is free (FR-BRD-002, PRD-02 FR-UXF-002 and FR-UXF-006).
+    pub fn register(
+        &self,
+        locks: &ActionLocks,
+        holder: &Holder,
+        directory: &Path,
+        mut settings: Map<String, Value>,
+    ) -> Result<Project> {
+        let name = settings.remove("name");
+        let name = name.as_ref().and_then(Value::as_str).unwrap_or_default();
+        // The binary decides these.
+        let decided = FIXED_KEYS.iter().find(|key| settings.contains_key(**key));
+        if let Some(key) = decided {
+            return Err(self.not_allowed_here(name, key));
+        }
+        if !is_project_name(name) || !self.project_file(name).exists() {
+            let prefix = settings.remove("prefix");
+            let prefix = prefix.as_ref().and_then(Value::as_str).unwrap_or_default();
+            return self.register_project(locks, holder, name, prefix, directory, settings);
+        }
+        let registered = match self.resolve(directory) {
+            Ok(found) => found.project == name,
+            Err(Error::ProjectNotRegistered { .. }) => false,
+            Err(error) => return Err(error),
+        };
+        if registered {
+            return self.update_project(locks, holder, name, settings);
+        }
+        // Adding a directory changes no other key.
+        if let Some(key) = settings.keys().next() {
+            return Err(self.not_allowed_here(name, key));
+        }
+        self.add_directory(locks, holder, name, directory)
+    }
+
     /// Registers a new project for `directory`. `settings` holds the configuration keys.
     pub fn register_project(
         &self,
@@ -97,9 +135,7 @@ impl ArganiHome {
         self.ensure()?;
         self.project(name)?;
         if let Some(fixed) = FIXED_KEYS.iter().find(|key| changes.contains_key(**key)) {
-            let problem = key::PROJECT_CONFIG_INVALID_PROBLEM_NOT_ALLOWED_HERE;
-            let violation = Violation::new(*fixed, problem).with("value", fixed);
-            return Err(self.invalid_project(name, vec![violation]));
+            return Err(self.not_allowed_here(name, fixed));
         }
         // A new prefix must not race with the creation of the first task.
         let _project = changes
@@ -142,6 +178,12 @@ impl ArganiHome {
             .map(|length| &letters[..length])
             .find(|candidate| is_prefix(candidate) && !used.iter().any(|u| u == candidate))
             .map(str::to_owned))
+    }
+
+    fn not_allowed_here(&self, name: &str, key: &str) -> Error {
+        let problem = key::PROJECT_CONFIG_INVALID_PROBLEM_NOT_ALLOWED_HERE;
+        let violation = Violation::new(key, problem).with("value", key);
+        self.invalid_project(name, vec![violation])
     }
 
     pub(in crate::home) fn invalid_project(&self, name: &str, violations: Vec<Violation>) -> Error {

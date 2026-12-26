@@ -58,7 +58,7 @@ impl Fixture {
         let folder = self.home().join("projects").join(name);
         fs::create_dir_all(&folder).unwrap();
         let content = json!({"schemaVersion": 1, "name": name, "prefix": prefix,
-            "paths": [directory], "language": "indonesian"});
+            "paths": [directory], "language": "indonesian", "verifyCommand": "npm test"});
         fs::write(folder.join("project.json"), content.to_string()).unwrap();
     }
 
@@ -548,8 +548,8 @@ fn finds_the_task_by_code_or_slug() {
 fn answers_an_action_that_is_not_built_with_an_internal_error_and_writes_no_data() {
     let fixture = Fixture::new();
     for (arguments, input) in every_subcommand() {
-        // The board is built.
-        if arguments == ["board"] {
+        // These are built.
+        if arguments == ["board"] || arguments == ["project", "register"] {
             continue;
         }
         let before = fixture.files();
@@ -1132,4 +1132,244 @@ fn creates_a_private_home_to_write_the_first_board() {
     for entry in ["home.json", "projects", "events", "board.json"] {
         assert!(home.join(entry).exists(), "{entry}");
     }
+}
+
+/// `argani project register` for `directory` with `answers`.
+fn register(fixture: &Fixture, directory: &Path, answers: &Value) -> (i32, Value) {
+    let directory = directory.display().to_string();
+    let arguments = ["project", "register", "--dir", &directory];
+    fixture.json(&arguments, &answers.to_string())
+}
+
+fn api_answers() -> Value {
+    json!({"name": "api", "prefix": "API", "verifyCommand": "npm test"})
+}
+
+fn project_json(home: &Path, name: &str) -> Value {
+    let file = home.join("projects").join(name).join("project.json");
+    serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+}
+
+/// Everything of the Argani home but its lock files.
+fn data(fixture: &Fixture) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = fixture.files();
+    found.retain(|path, _| !path.starts_with(fixture.home().join("locks")));
+    found
+}
+
+#[test]
+fn creates_the_home_that_the_variable_names_when_it_registers_the_first_project() {
+    let mut fixture = Fixture::without_home();
+    let home = fixture.root.join("h");
+    fixture
+        .environment
+        .push(("ARGANI_HOME", home.display().to_string()));
+
+    let (exit, value) = register(&fixture, &fixture.root.join("web"), &api_answers());
+
+    assert_eq!((exit, value["messages"].clone()), (0, json!([])), "{value}");
+    assert_eq!(value["data"]["project"], "api");
+    let mode = fs::metadata(&home).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    let content = fs::read(home.join("home.json")).unwrap();
+    let content: Value = serde_json::from_slice(&content).unwrap();
+    assert_eq!(content["schemaVersion"], 1);
+    assert!(home.join("projects").is_dir() && home.join("events").is_dir());
+}
+
+#[test]
+fn registers_the_real_path_of_a_linked_directory_and_writes_nothing_into_it() {
+    let fixture = Fixture::without_home();
+    let web = fixture.root.join("web");
+    fs::write(web.join("main.rs"), "fn main() {}\n").unwrap();
+    let link = fixture.root.join("link-web");
+    symlink(&web, &link).unwrap();
+    let answers = json!({"name": "web", "prefix": "WEB", "verifyCommand": "none"});
+
+    let (exit, value) = register(&fixture, &link, &answers);
+
+    assert_eq!(exit, 0, "{value}");
+    let saved = project_json(&fixture.home(), "web");
+    assert_eq!(saved["paths"], json!([web]));
+    assert_eq!(saved["name"], "web");
+    let entries: Vec<_> = fs::read_dir(&web).unwrap().flatten().collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(fs::read(web.join("main.rs")).unwrap(), b"fn main() {}\n");
+}
+
+#[test]
+fn adds_a_directory_to_the_project_of_the_name_and_changes_no_other_key() {
+    let fixture = Fixture::new();
+    let old = fixture.root.join("web-old");
+    fs::create_dir(&old).unwrap();
+    let before = project_json(&fixture.home(), "web");
+
+    let (exit, value) = register(&fixture, &old, &json!({"name": "web"}));
+
+    assert_eq!(exit, 0, "{value}");
+    let mut expected = before;
+    expected["paths"] = json!([fixture.root.join("web"), old]);
+    assert_eq!(project_json(&fixture.home(), "web"), expected);
+}
+
+#[test]
+fn updates_the_keys_that_are_sent_for_a_registered_directory() {
+    let fixture = Fixture::new();
+    let web = fixture.root.join("web");
+    let answers = json!({"name": "web", "verifyCommand": "make", "language": null});
+
+    let (exit, value) = register(&fixture, &web, &answers);
+
+    assert_eq!(exit, 0, "{value}");
+    let expected = json!({"schemaVersion": 1, "name": "web", "prefix": "WEB",
+        "paths": [web], "verifyCommand": "make"});
+    assert_eq!(project_json(&fixture.home(), "web"), expected);
+    // The task keeps its code, so the prefix stays.
+    let renamed = json!({"name": "web", "prefix": "WBS"});
+    let (exit, value) = register(&fixture, &web, &renamed);
+    assert_eq!(
+        (exit, key(&value)),
+        (1, "project-config-invalid"),
+        "{value}"
+    );
+    assert_eq!(project_json(&fixture.home(), "web"), expected);
+}
+
+#[test]
+fn refuses_a_directory_that_holds_the_argani_home() {
+    let mut fixture = Fixture::new();
+    let home = fixture.home().display().to_string();
+    fixture.environment.push(("ARGANI_HOME", home));
+    let before = data(&fixture);
+
+    let (exit, value) = register(&fixture, &fixture.root, &api_answers());
+
+    assert_eq!(
+        (exit, key(&value)),
+        (1, "project-config-invalid"),
+        "{value}"
+    );
+    assert!(message(&value).contains(" paths"), "{value}");
+    assert_eq!(data(&fixture), before);
+}
+
+#[test]
+fn refuses_answers_that_project_json_does_not_take() {
+    let fixture = Fixture::new();
+    let api = fixture.root.join("api");
+    fs::create_dir(&api).unwrap();
+    let before = data(&fixture);
+    let with = |extra: &str, content: Value| {
+        let mut answers = api_answers();
+        answers[extra] = content;
+        answers
+    };
+
+    for (answers, named) in [
+        (with("verifycommand", json!("x")), "verifyCommand"),
+        (with("schemaVersion", json!(1)), "schemaVersion"),
+        (with("paths", json!(["/"])), "paths"),
+        (json!({"prefix": "API"}), "name"),
+    ] {
+        let (exit, value) = register(&fixture, &api, &answers);
+        assert_eq!(
+            (exit, key(&value)),
+            (1, "project-config-invalid"),
+            "{value}"
+        );
+        assert!(message(&value).contains(named), "{value}");
+    }
+    // Every violation in one line.
+    let answers = with("acLimit", json!(0));
+    let mut answers = answers;
+    answers["checklists"] = json!(["human"]);
+    let (_, value) = register(&fixture, &api, &answers);
+    let line = message(&value).lines().next().unwrap_or_default();
+    assert!(line.contains("acLimit") && line.contains("; "), "{line}");
+    assert!(line.contains("checklists"), "{line}");
+    assert_eq!(value["messages"].as_array().map(Vec::len), Some(1));
+    // A directory of another project.
+    let web = fixture.root.join("web");
+    let (exit, value) = register(&fixture, &web, &api_answers());
+    assert_eq!((exit, key(&value)), (3, "registry-inconsistent"), "{value}");
+    for input in ["[]", "not json"] {
+        usage(&fixture, &["project", "register"], input);
+    }
+    assert_eq!(data(&fixture), before);
+}
+
+#[test]
+fn takes_a_project_file_that_cannot_be_used_as_an_environment_error() {
+    let fixture = Fixture::new();
+    let file = fixture.home().join("projects/web/project.json");
+    let content = json!({"schemaVersion": 1, "name": "web", "prefix": 7, "paths": []});
+    fs::write(&file, content.to_string()).unwrap();
+
+    let (exit, value) = register(&fixture, &fixture.root.join("web"), &json!({"name": "web"}));
+
+    assert_eq!(
+        (exit, key(&value)),
+        (3, "project-config-invalid"),
+        "{value}"
+    );
+}
+
+#[test]
+fn says_who_holds_the_registry_when_it_waits_too_long() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.home().join("locks")).unwrap();
+    let file = fixture.home().join("locks/registry.lock");
+    let held = fs::File::create(&file).unwrap();
+    held.lock().unwrap();
+
+    let (exit, value) = register(&fixture, &fixture.root.join("web"), &api_answers());
+
+    assert_eq!((exit, key(&value)), (1, "lock-timeout"), "{value}");
+    assert!(
+        message(&value).contains(&file.display().to_string()),
+        "{value}"
+    );
+}
+
+#[test]
+fn registers_in_a_home_that_holds_only_the_office_file() {
+    let fixture = Fixture::without_home();
+    fs::create_dir(fixture.home()).unwrap();
+    fs::write(fixture.home().join("office.json"), "{}").unwrap();
+    let before = fixture.files();
+    let input = json!({"session_id": "s1", "cwd": fixture.root.join("web"),
+        "tool_name": "Write",
+        "tool_input": {"file_path": fixture.home().join("board.json"), "content": "x"}});
+
+    let output = fixture.call(&["hook", "before-write"], input.to_string().as_bytes());
+
+    assert!(text(&output.stdout).contains("\"deny\""), "{output:?}");
+    assert!(!fixture.home().join("events").exists());
+    assert_eq!(data(&fixture), before);
+    let (exit, value) = register(&fixture, &fixture.root.join("web"), &api_answers());
+    assert_eq!(exit, 0, "{value}");
+    assert!(fixture.home().join("home.json").is_file());
+}
+
+#[test]
+fn leaves_the_data_of_an_old_home_alone_until_it_is_renamed() {
+    let fixture = Fixture::without_home();
+    let events = fixture.home().join("events");
+    fs::create_dir_all(&events).unwrap();
+    fs::write(events.join("2025-01-01.jsonl"), "old\n").unwrap();
+    let before = fixture.files();
+    let web = fixture.root.join("web");
+
+    let (exit, value) = register(&fixture, &web, &api_answers());
+
+    assert_eq!((exit, key(&value)), (3, "home-legacy-data"), "{value}");
+    assert_eq!(data(&fixture), before);
+    let renamed = fixture.root.join(".argani-old");
+    fs::rename(fixture.home(), &renamed).unwrap();
+    let (exit, value) = register(&fixture, &web, &api_answers());
+    assert_eq!(exit, 0, "{value}");
+    assert!(fixture.home().join("home.json").is_file());
+    let old = fs::read(renamed.join("events/2025-01-01.jsonl")).unwrap();
+    assert_eq!(old, b"old\n");
+    assert_eq!(fs::read_dir(&renamed).unwrap().count(), 1);
 }

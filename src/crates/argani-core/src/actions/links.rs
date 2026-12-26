@@ -5,8 +5,8 @@ use std::path::Path;
 
 use crate::factory::SessionId;
 use crate::home::{
-    self, CheckedOrigin, DetectedBy, Event, FoundTask, LinkAction, LinkKind, TaskCode, TaskData,
-    TaskSnapshot,
+    self, CheckedOrigin, DetectedBy, Event, FoundTask, History, LinkAction, LinkKind, TaskCode,
+    TaskData, TaskSnapshot,
 };
 use crate::stage::{self, Stage};
 
@@ -52,9 +52,10 @@ impl Actions<'_> {
                 }
             };
             changed = action.is_some();
-            Ok(action.map_or_else(Plan::default, |action| {
-                link_plan(data, action, DetectedBy::Human)
-            }))
+            match action {
+                Some(action) => link_plan(task, data, action, DetectedBy::Human),
+                None => Ok(Plan::default()),
+            }
         })?;
         Ok(changed)
     }
@@ -78,7 +79,7 @@ impl Actions<'_> {
             match recorded {
                 Ok(true) => {
                     report = LinkReport::Recorded;
-                    return Ok(link_plan(data, LinkAction::Set, DetectedBy::Intake));
+                    return link_plan(task, data, LinkAction::Set, DetectedBy::Intake);
                 }
                 Ok(false) => {}
                 Err(Error::Home(
@@ -108,16 +109,25 @@ impl Actions<'_> {
 }
 
 /// The history entry, then `task.json`.
-fn link_plan(data: TaskData, action: LinkAction, by: DetectedBy) -> Plan {
+fn link_plan(task: &FoundTask, data: TaskData, action: LinkAction, by: DetectedBy) -> Result<Plan> {
     let event = Event::Link {
         action,
         continues: data.continues.clone(),
         by,
     };
-    Plan {
-        writes: vec![Write::Event(event), Write::TaskData(Box::new(data))],
+    // A change that a stop left without `task.json` is in the history already.
+    let history = History::read(&task.folder)?;
+    let last = history
+        .entries
+        .iter()
+        .rev()
+        .find(|entry| matches!(entry.event, Event::Link { .. }));
+    let event = (last.is_none_or(|last| last.event != event)).then_some(Write::Event(event));
+    let data = Write::TaskData(Box::new(data));
+    Ok(Plan {
+        writes: event.into_iter().chain([data]).collect(),
         ..Plan::default()
-    }
+    })
 }
 
 #[cfg(test)]

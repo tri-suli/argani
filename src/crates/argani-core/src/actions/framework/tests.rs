@@ -5,12 +5,14 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 
 use argani_platform::lock::Lock;
+use serde_json::json;
 
 use super::super::direction::Target;
 use super::super::testing::{Fixture, environment, finishes_in_child, fixture, found, in_child};
-use super::super::{Via, long::LongAction};
+use super::super::{LinkChange, SplitReport, Via, long::LongAction};
+
 use super::{Actions, AnswerProblem, Error, Refusal, Write};
-use crate::home::{self, Event, FoundTask, TaskCode};
+use crate::home::{self, Event, FoundTask, LinkKind, SplitPart, SplitReason, TaskCode};
 use crate::snapshot::{self, Marker, Status};
 use crate::stage::tests::Folder;
 use crate::stage::{Column, Stage, TaskProblem};
@@ -232,11 +234,38 @@ fn run(action: &str, actions: &Actions<'_>, task: &FoundTask) -> super::Result<S
         "time-limit" => actions.change_time_limit(task, None, "45m", "more work"),
         "rework" => actions.rework(task, "Use one column"),
         "approve" => actions.approve(task, Target::Spec, None, &environment()),
+        "link" => {
+            let retype = LinkChange::Retype(LinkKind::FollowUp);
+            actions
+                .change_link(task, &retype)
+                .map(|_| stage_of(task, actions))
+        }
+        "split" => {
+            let report = SplitReport {
+                parts: vec![SplitPart {
+                    index: 2,
+                    description: "Export".to_owned(),
+                    reason: SplitReason::IndependentAreas,
+                    after: Vec::new(),
+                }],
+                ..SplitReport::default()
+            };
+            actions
+                .split_task(task, None, &report)
+                .map(|_| stage_of(task, actions))
+        }
+        "snapshot" => actions
+            .create_snapshot(task, None)
+            .map(|_| stage_of(task, actions)),
         _ => actions.sync(task, None),
     }
 }
 
-/// In a child of the test below: the action that the crash interface stops.
+fn stage_of(task: &FoundTask, actions: &Actions<'_>) -> Stage {
+    actions.current(task).unwrap().stage
+}
+
+/// In a child of the tests below: the action that the crash interface stops.
 #[test]
 fn acts_in_a_child_process() {
     in_child(|actions, task| {
@@ -251,23 +280,61 @@ fn leaves_whole_files_after_a_stop_after_any_file_operation() {
     let draft = String::from_utf8(Folder::spec_approved().0.files["spec.md"].clone().unwrap())
         .unwrap()
         .replace("Status: approved by argani on 2026-12-04", "Status: draft");
-    for (action, folder) in [
+    stop_everywhere([
         ("cancel", Folder::built(&[])),
         ("rework", Folder::clean()),
         ("time-limit", Folder::spec_approved()),
         ("approve", Folder::spec_approved().with("spec.md", draft)),
         ("sync", Folder::second_round("CHANGES", "PASS")),
-    ] {
+    ]);
+}
+
+#[test]
+fn leaves_whole_files_after_a_stop_in_a_link_a_split_or_a_snapshot() {
+    stop_everywhere(["link", "split", "snapshot"].map(|name| (name, Folder::spec_approved())));
+}
+
+/// A fixture for `action`, with the `task.json` that the action needs.
+fn prepared(action: &str, folder: &Folder) -> Fixture {
+    let task = fixture(folder.clone());
+    if ["link", "split", "snapshot"].contains(&action) {
+        let root = task.home.project("web").unwrap().paths[0].clone();
+        fs::write(root.join("a.txt"), "a\n").unwrap();
+        let link = (action == "link").then(
+            || json!({"code": "WEB-9", "kind": "fix", "detectedBy": "human", "reason": null}),
+        );
+        let data = json!({
+            "schemaVersion": 1, "createdAt": "2026-12-01T10:00:00.000Z",
+            "workingDirectory": root, "projectRoot": root, "continues": link,
+            "continuesEdited": false, "splitFrom": null, "splitIndex": null,
+            "splitReason": null, "after": [], "requestLanguage": null,
+        });
+        task.put("task.json", &data.to_string());
+    }
+    task
+}
+
+/// What an action leaves outside the task folder.
+fn outside(task: &Fixture) -> (usize, Option<Status>) {
+    let tasks = task.home.task_folders("web").unwrap().len();
+    let marker = Marker::read(&task.home.project_folder("web")).unwrap();
+    (tasks, marker.map(|marker| marker.status))
+}
+
+fn stop_everywhere<const N: usize>(cases: [(&str, Folder); N]) {
+    for (action, folder) in cases {
         let folder = folder.with("wanted", action);
-        let reference = fixture(folder.clone());
+        let reference = prepared(action, &folder);
         let (before, old) = (reference.stage(), relative(&reference));
+        let outside_before = outside(&reference);
         run(action, &reference.actions(), &reference.task).unwrap();
         let (after, new) = (reference.stage(), relative(&reference));
         let recorded = events(&reference);
-        assert_ne!(old, new, "{action}");
+        let changed = old != new || outside(&reference) != outside_before;
+        assert!(changed, "{action}");
         let mut stopped = 0;
         for operation in 1.. {
-            let task = fixture(folder.clone());
+            let task = prepared(action, &folder);
             let child = "actions::framework::tests::acts_in_a_child_process";
             if finishes_in_child(&task, child, operation) {
                 break;
@@ -290,7 +357,16 @@ fn leaves_whole_files_after_a_stop_after_any_file_operation() {
                 run(action, &task.actions(), &task.task).unwrap();
                 // shortcut: a `cancel` or `rework` that stopped after its file is not run
                 // again, so its history is not compared.
-                assert_eq!(events(&task), recorded, "{action} after {operation}");
+                // A published snapshot is kept without a write, so the next write of the task
+                // records its stage.
+                if action != "snapshot" {
+                    assert_eq!(events(&task), recorded, "{action} after {operation}");
+                }
+                assert_eq!(
+                    outside(&task),
+                    outside(&reference),
+                    "{action} after {operation}"
+                );
             }
             assert_eq!(task.stage(), after, "{action} after {operation}");
         }
@@ -299,11 +375,14 @@ fn leaves_whole_files_after_a_stop_after_any_file_operation() {
 }
 
 /// The artifacts of the task, by their path inside its folder.
-fn relative(task: &Fixture) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+fn relative(task: &Fixture) -> std::collections::BTreeMap<std::path::PathBuf, String> {
+    let root = task.home.project("web").unwrap().paths[0].clone();
+    let root = root.to_string_lossy().into_owned();
     task.artifacts()
         .into_iter()
         .map(|(name, content)| {
             let name = name.strip_prefix(&task.task.folder).unwrap().to_owned();
+            let content = String::from_utf8_lossy(&content).replace(&root, "ROOT");
             (name, content)
         })
         .collect()

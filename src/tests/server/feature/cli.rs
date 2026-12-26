@@ -24,12 +24,16 @@ mod cli_answer;
 mod cli_board;
 #[path = "cli/command.rs"]
 mod cli_command;
+#[path = "cli/entries.rs"]
+mod cli_entries;
 #[path = "cli/factory.rs"]
 mod cli_factory;
 #[path = "cli/help.rs"]
 mod cli_help;
 #[path = "cli/project.rs"]
 mod cli_project;
+#[path = "cli/rounds.rs"]
+mod cli_rounds;
 #[path = "cli/task.rs"]
 mod cli_task;
 #[path = "cli/warnings.rs"]

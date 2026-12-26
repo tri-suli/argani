@@ -172,8 +172,13 @@ fn replace(database: &Connection, rows: &str, ledger_bytes: u64) -> rusqlite::Re
 // 270 ms for 2000, against 200 ms per step (NFR-FAC-001); update single rows before projects
 // reach that size.
 fn fill(database: &mut Connection, home: &ArganiHome) -> std::result::Result<usize, Failure> {
-    let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let version = transaction.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
+    let (transaction, version) = database
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .and_then(|transaction| {
+            transaction
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .map(|version| (transaction, version))
+        })?;
     if ![0, INDEX_SCHEMA_VERSION].contains(&version) {
         return Err(Failure {
             damage: true,
@@ -256,7 +261,11 @@ WHERE user_version = ?1 AND ledger_bytes = ?2";
 /// show here, so a caller that follows `folder` still looks for it.
 pub fn read(home: &ArganiHome) -> Option<Vec<IndexedTask>> {
     let ledger_bytes = fs::metadata(home.ledger_file()).map_or(0, |found| found.len());
-    let current = [INDEX_SCHEMA_VERSION, i64::try_from(ledger_bytes).ok()?];
+    // No ledger is longer than an i64 counts.
+    let current = [
+        INDEX_SCHEMA_VERSION,
+        i64::try_from(ledger_bytes).unwrap_or(-1),
+    ];
     let tasks: String = open(home, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .and_then(|database| database.query_row(CURRENT_TASKS, current, |row| row.get(0)))
         .ok()?;

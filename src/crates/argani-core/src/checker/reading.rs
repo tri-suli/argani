@@ -1,5 +1,8 @@
 //! What the stage of a task is derived from, read by the same rules that check the files, so that
 //! no second parser is needed.
+//!
+//! The content must already have passed the checker: nothing is judged again here, so an unlawful
+//! `Return:` reads as 0 and a criterion with two entries takes the last one.
 #![cfg_attr(not(test), expect(dead_code, reason = "read by the stage derivation"))]
 
 use std::collections::BTreeMap;
@@ -16,12 +19,14 @@ pub(crate) fn status(content: &str) -> Option<Approval> {
     approvable::approval(&Document::read(content))
 }
 
-/// The verdict word of a review file or `decision.md`.
-pub(crate) fn verdict(content: &str) -> Option<&'static str> {
-    review::word(
-        &Document::read(content),
-        &["PASS", "CHANGES", "APPROVE", "ESCALATE"],
-    )
+/// The verdict word of a review file.
+pub(crate) fn review_verdict(content: &str) -> Option<&'static str> {
+    review::word(&Document::read(content), &["PASS", "CHANGES"])
+}
+
+/// The verdict word of `decision.md`.
+pub(crate) fn decision_verdict(content: &str) -> Option<&'static str> {
+    review::word(&Document::read(content), &["APPROVE", "ESCALATE"])
 }
 
 /// Whether each criterion of `acceptance.md` passed.
@@ -78,8 +83,10 @@ mod tests {
         ] {
             assert_eq!(super::status(line), status, "{line}");
         }
-        assert_eq!(super::verdict("ESCALATE why\n"), Some("ESCALATE"));
-        assert_eq!(super::verdict("fine\n"), None);
+        assert_eq!(super::review_verdict("CHANGES why\n"), Some("CHANGES"));
+        assert_eq!(super::review_verdict("APPROVE\n"), None);
+        assert_eq!(super::decision_verdict("ESCALATE why\n"), Some("ESCALATE"));
+        assert_eq!(super::decision_verdict("PASS\n"), None);
         let acceptance = "## AC-1\nResult: PASS\n## AC-2\nResult: FAIL\n## AC-3\nResult: ?\n";
         assert_eq!(
             super::results(acceptance).into_iter().collect::<Vec<_>>(),

@@ -140,7 +140,8 @@ fn block(number: usize, lines: &[&Line], report: &mut Report) {
 }
 
 /// shortcut: a sentence ends at a word that ends in `.`, `!`, `?` or `…` unless the next word starts
-/// with a small letter or a digit, so an abbreviation before a capital still counts as an end.
+/// with a small letter or a digit, so an abbreviation before a capital still counts as an end, and a
+/// sentence that begins with a small letter is not counted apart from the one before it.
 fn sentences(parts: &[&str]) -> usize {
     let mut words = parts
         .iter()

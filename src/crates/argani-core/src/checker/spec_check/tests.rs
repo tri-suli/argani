@@ -205,3 +205,19 @@ fn ignores_the_status_line_of_the_head_alone() {
     };
     assert_eq!(keys(&case, true), [""; 0]);
 }
+
+#[test]
+fn counts_each_item_and_none_inside_code() {
+    for changes in [
+        "- verification.md AC-2: metode\n- TBD",
+        "```\n- verification.md AC-2: metode\n```",
+    ] {
+        let case = Case { changes, ..LAWFUL };
+        assert_eq!(keys(&case, false), ["spec-check-invalid"], "{changes}");
+    }
+    let case = Case {
+        changes: "- verification.md AC-2: metode\n```\n- TBD\n```",
+        ..LAWFUL
+    };
+    assert_eq!(keys(&case, false), [""; 0]);
+}

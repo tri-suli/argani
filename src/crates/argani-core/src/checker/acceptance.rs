@@ -1,6 +1,6 @@
 //! `acceptance.md`: the result and evidence of every criterion of one round.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use argani_messages::key;
 
@@ -101,7 +101,7 @@ struct Recorded<'a> {
     line: usize,
     body: &'a [Line],
     proofs: Vec<Proof<'a>>,
-    /// The kinds of the `Evidence:` lines that name no whole evidence.
+    /// The `Evidence:` lines that name no whole evidence, as written.
     broken: Vec<&'a str>,
 }
 
@@ -208,7 +208,7 @@ fn recorded(document: &Document) -> Vec<Recorded<'_>> {
                 };
                 match proof(value, document.block_after(line.number)) {
                     Some(proof) => proofs.push(proof),
-                    None => broken.push(value.split_once(' ').map_or(value, |(kind, _)| kind)),
+                    None => broken.push(line.text.trim()),
                 }
             }
             Some(Recorded {
@@ -298,19 +298,23 @@ fn missing_evidence(entry: &Recorded<'_>, expected: Option<&Expected<'_>>, repor
         && entry
             .only("Explanation")
             .is_some_and(|text| !text.is_empty());
-    let mut missing: Vec<&str> = required(expected)
+    // A broken line is quoted whole, in place of the bare kind that it failed to give.
+    let gives = |line: &&str, kind: &str| {
+        field(line, "Evidence").and_then(|value| value.split_whitespace().next()) == Some(kind)
+    };
+    let mut missing: Vec<String> = required(expected)
         .into_iter()
-        .filter(|kind| !explained && !entry.proofs.iter().any(|proof| proof.kind() == *kind))
+        .filter(|kind| {
+            !explained
+                && !entry.proofs.iter().any(|proof| proof.kind() == *kind)
+                && !entry.broken.iter().any(|line| gives(line, kind))
+        })
+        .map(str::to_owned)
         .collect();
-    missing.extend(
-        entry
-            .broken
-            .iter()
-            .filter(|kind| !missing.contains(kind))
-            .collect::<Vec<_>>(),
-    );
+    let broken: BTreeSet<&str> = entry.broken.iter().copied().collect();
+    missing.extend(broken.iter().map(|line| format!("'{line}'")));
     if !explained && entry.proofs.is_empty() && missing.is_empty() {
-        missing = EVIDENCE_KINDS.to_vec();
+        missing = EVIDENCE_KINDS.map(str::to_owned).to_vec();
     }
     if !missing.is_empty() {
         report

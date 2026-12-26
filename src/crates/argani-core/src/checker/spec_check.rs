@@ -81,7 +81,11 @@ fn changes_match(cause: Cause, document: &Document) -> bool {
     match cause {
         Cause::Spec => {
             // Other lines introduce the items or continue one.
-            let changes: Vec<&str> = lines.iter().filter_map(|line| item(&line.text)).collect();
+            let changes: Vec<&str> = lines
+                .iter()
+                .filter(|line| !line.code)
+                .filter_map(|line| item(&line.text))
+                .collect();
             !changes.iter().any(|change| is_filler(change))
                 && changes
                     .iter()

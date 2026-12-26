@@ -525,3 +525,74 @@ fn reads_the_answer_of_the_same_criterion_and_method_alone() {
         [("evidence-human-mismatch", Some(1))]
     );
 }
+
+#[test]
+fn quotes_a_broken_evidence_line_whole_and_once() {
+    let message = |lines: &str| {
+        let entry = COMMAND.replace("Evidence: output", &format!("{lines}Evidence: output"));
+        let content = document([&entry, CHECKED, THIRD, HUMAN]);
+        let found = found(&content, &[SCREENSHOT], &[ANSWER]);
+        assert_eq!(keys(&found), [("evidence-missing", Some(1))], "{lines}");
+        found[0].message(argani_messages::Language::En)
+    };
+    for broken in ["Evidence: video a", "Evidence:", "Evidence: output x"] {
+        assert_eq!(
+            message(&format!("{broken}\n{broken}\n")),
+            format!(
+                "AC-1: '{broken}' evidence is missing. Record evidence that can be checked again."
+            )
+        );
+    }
+}
+
+#[test]
+fn keeps_the_text_of_each_quoted_file_apart() {
+    let entry = CHECKED.replace(
+        "Evidence: screenshot",
+        "Evidence: quote c.html:1\n~~~\nother\n~~~\nEvidence: screenshot",
+    );
+    let content = document([COMMAND, &entry, THIRD, HUMAN]);
+    let context = Context {
+        verification: VERIFICATION,
+        evidence: &[SCREENSHOT],
+        answers: &[ANSWER],
+        ..Context::EMPTY
+    };
+    let environment = Environment {
+        program_exists: &|_| true,
+        screenshot_tool: true,
+        recorded_criteria: &[2],
+        working_file: &|path| {
+            let text = if path == "c.html" {
+                "other\n"
+            } else {
+                "one\ntwo\n"
+            };
+            Some(Redacted(text.to_owned()))
+        },
+    };
+    let mut report = Report::new("acceptance.md".to_owned());
+    check(
+        1,
+        &Document::read(&content),
+        &context,
+        Moment::Write(&environment),
+        &mut report,
+    );
+    assert_eq!(report.found, []);
+}
+
+#[test]
+fn refuses_a_log_that_could_not_be_read() {
+    let entry = format!("{COMMAND}\nEvidence: log evidence/ac-1-output.log");
+    let content = document([&entry, CHECKED, THIRD, HUMAN]);
+    let log = EvidenceFile {
+        path: "evidence/ac-1-output.log",
+        size: 2,
+        content: None,
+    };
+    assert_eq!(
+        keys(&found(&content, &[SCREENSHOT, log], &[ANSWER])),
+        [("evidence-file-invalid", Some(1))]
+    );
+}

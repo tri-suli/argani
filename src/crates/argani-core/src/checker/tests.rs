@@ -795,3 +795,32 @@ fn finds_verify_in_any_case_and_numbers_the_broken_question() {
     assert_eq!(keys(&found), ["question-invalid", "ac-verify-in-intent"]);
     assert!(found[0].message(Language::En).starts_with("Question 2:"));
 }
+
+/// A claim may read like a placeholder of the files that copy it, which the intent does not have.
+#[test]
+fn lets_a_copied_claim_read_like_a_placeholder_of_its_new_file() {
+    for (claim, artifact) in [
+        (
+            "Bantuan memuat <perintah verifikasi AC ini>",
+            Artifact::Verification,
+        ),
+        (
+            "Laporan memuat <nomor ronde ini>",
+            Artifact::Acceptance { round: 1 },
+        ),
+    ] {
+        let (intent, verification, acceptance) = with_claim(claim);
+        let context = Context {
+            intent: &intent,
+            verification: &verification,
+            ..Context::EMPTY
+        };
+        assert_eq!(at_stage(&Artifact::Intent, &intent, &context), []);
+        let content = match artifact {
+            Artifact::Verification => &verification,
+            _ => &acceptance,
+        };
+        let found = at_stage(&artifact, content, &context);
+        assert!(!keys(&found).contains(&"placeholder-left"), "{claim}");
+    }
+}

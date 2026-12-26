@@ -1193,3 +1193,42 @@ fn stops_when_the_projects_cannot_be_listed() {
     assert!(known_issues(home, &project, now, Language::En).is_err());
     assert!(recent_done(home, "web", &BTreeMap::new(), now, Language::En).is_err());
 }
+
+fn set_mode(path: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn keeps_a_task_folder_whose_name_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let fixture = Fixture::new();
+    let name = std::ffi::OsStr::from_bytes(b"01-\xff");
+    fs::create_dir_all(fixture.home.tasks_folder("web").join(name)).unwrap();
+
+    let tasks = fixture.board().projects.remove(1).tasks;
+
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].stage, "error");
+}
+
+#[test]
+fn hides_nothing_in_a_folder_that_cannot_be_searched() {
+    let fixture = Fixture::new();
+    fixture.task("web", "01-a", &Folder::new());
+    for folder in [
+        fixture.home.tasks_folder("web"),
+        fixture.home.projects_folder(),
+    ] {
+        set_mode(&folder, 0o600);
+
+        let projects = fixture.board().projects;
+
+        set_mode(&folder, 0o700);
+        assert_eq!(projects.len(), 2, "{folder:?}");
+        if folder.ends_with("tasks") {
+            assert_eq!(projects[1].tasks.len(), 1);
+        }
+    }
+}
+

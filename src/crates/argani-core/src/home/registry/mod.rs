@@ -172,7 +172,13 @@ pub(super) fn folder_names(folder: &Path) -> Result<Vec<String>> {
     };
     let mut names: Vec<String> = entries
         .into_iter()
-        .filter(|entry| entry.path().is_dir())
+        // One that cannot be examined stays, so that what is in it is reported and not hidden.
+        .filter(|entry| {
+            fs::metadata(entry.path()).map_or_else(
+                |error| error.kind() != io::ErrorKind::NotFound,
+                |found| found.is_dir(),
+            )
+        })
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter(|name| !name.starts_with('.'))
         .collect();

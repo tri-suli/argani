@@ -338,7 +338,11 @@ pub(super) fn read(
             number,
         });
     let read = TaskSnapshot::read(&folder.path);
-    if read.is_err() && !folder.path.exists() {
+    // A name that is not UTF-8 gives a path that leads nowhere; such a folder is still there.
+    if read.is_err()
+        && !folder.name.contains(char::REPLACEMENT_CHARACTER)
+        && matches!(folder.path.try_exists(), Ok(false))
+    {
         return None;
     }
     let snapshot = read.ok();

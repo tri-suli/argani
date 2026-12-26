@@ -102,6 +102,12 @@ pub fn kill_group(child: &Child) {
     let _ = rustix::process::kill_process_group(Pid::from_child(child), Signal::KILL);
 }
 
+/// Ends this process at once, as the kill of another process would: without a core dump.
+#[cfg(debug_assertions)]
+pub fn kill_this_process() {
+    let _ = rustix::process::kill_process(rustix::process::getpid(), Signal::KILL);
+}
+
 pub fn group_is_alive(child: &Child) -> bool {
     rustix::process::test_kill_process_group(Pid::from_child(child)).is_ok()
 }

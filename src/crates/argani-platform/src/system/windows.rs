@@ -58,6 +58,9 @@ pub fn terminate_group(_child: &Child) {}
 
 pub fn kill_group(_child: &Child) {}
 
+#[cfg(debug_assertions)]
+pub fn kill_this_process() {}
+
 pub fn group_is_alive(_child: &Child) -> bool {
     false
 }

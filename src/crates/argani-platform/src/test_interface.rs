@@ -127,6 +127,7 @@ pub(crate) fn completed(operation: Operation, path: &Path) {
         }
     }
     if CRASH_AFTER.is_some_and(|last| COUNT.fetch_add(1, Ordering::SeqCst) + 1 == last) {
+        crate::system::kill_this_process();
         std::process::abort();
     }
 }

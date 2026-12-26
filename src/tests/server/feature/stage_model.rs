@@ -37,8 +37,8 @@ const DEFAULT_HUMAN_STEPS: u8 = 2;
 const REPORT_VARIABLE: &str = "ARGANI_STAGE_MODEL_REPORT";
 
 /// Reference state counts per human budget: without and with a `human-action` criterion. Those
-/// without it are the ones of PRD-14 section 10.4.1; those with it are lower, because the model
-/// does not call a round clean before the human has answered for the criterion.
+/// without it are the ones of PRD-14 section 10.4.1. Those with it are counted from this model and are
+/// lower than there, because a round is not clean before the human has answered for the criterion.
 const REFERENCE_STATES: [[usize; 2]; 3] = [[2_117, 806], [48_593, 12_525], [778_779, 131_697]];
 const REFERENCE_TOTAL: usize = 974_517;
 /// Counts at 3 human steps, for which the table has no reference. They are recorded from this model, so

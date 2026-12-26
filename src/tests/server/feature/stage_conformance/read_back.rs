@@ -112,7 +112,7 @@ fn result(
     }
 }
 
-fn rounds(snapshot: &TaskSnapshot, target: &State, state: &mut State) -> Result<(), String> {
+fn rounds(snapshot: &TaskSnapshot, state: &mut State) -> Result<(), String> {
     let numbers: BTreeSet<usize> = snapshot
         .files
         .keys()
@@ -121,7 +121,6 @@ fn rounds(snapshot: &TaskSnapshot, target: &State, state: &mut State) -> Result<
             rest.split_once('/')?.0.parse().ok()
         })
         .collect();
-    let last = numbers.len();
     for (round, found) in (1..).zip(numbers) {
         if round != found {
             return Err(format!("round {found} without round {round}"));
@@ -136,15 +135,7 @@ fn rounds(snapshot: &TaskSnapshot, target: &State, state: &mut State) -> Result<
             RoundKind::Automatic
         });
         let acceptance = text(snapshot, &format!("{folder}/acceptance.md"));
-        let mut result = acceptance.and_then(|content| result(snapshot, state, round, content));
-        // A clean round that waits for no answer has the files of a round that does. No rule reads
-        // which of the two it is once the round is not the latest, or its results are outdated.
-        let clean = target.rounds().get(round - 1).is_some_and(|held| {
-            held.result == Some(RoundResult::Clean) && (round < last || held.acceptance_outdated)
-        });
-        if clean && result == Some(RoundResult::WaitsForHumanAction) {
-            result = Some(RoundResult::Clean);
-        }
+        let result = acceptance.and_then(|content| result(snapshot, state, round, content));
         state.change_latest_round(|latest| {
             latest.result = result;
             latest.spec_copy_exists = has("spec-before.md");
@@ -214,7 +205,7 @@ pub fn read_back(snapshot: &TaskSnapshot, target: &State) -> Result<State, Strin
         Some(content) => Handover::Partial(number(content, "Round").unwrap_or(0)),
     };
     state.cancelled = snapshot.files.contains_key("cancel.md");
-    rounds(snapshot, target, &mut state)?;
+    rounds(snapshot, &mut state)?;
     state.empty_round_folder = target.empty_round_folder;
     state.handled = target.handled;
     Ok(state)

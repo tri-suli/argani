@@ -42,6 +42,7 @@ const HUMAN_STEPS_VARIABLE: &str = "ARGANI_STAGE_MODEL_CONFORMANCE_STEPS";
 const REPORT_VARIABLE: &str = "ARGANI_STAGE_MODEL_REPORT";
 /// How many fixed states the binary derives too.
 const STATES_THROUGH_BINARY: usize = 1_000;
+
 /// The stage derivation under test.
 type Derivation = fn(Option<&TaskSnapshot>, Option<&Project>) -> Derived;
 

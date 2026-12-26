@@ -926,3 +926,18 @@ fn writes_the_activity_again_after_sixty_seconds_and_not_before() {
         [true, false, true]
     );
 }
+
+#[test]
+fn keeps_an_unreadable_claim_when_the_history_cannot_take_the_note() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let session = claim.start(at(0), &request("a")).unwrap().claim.session;
+    fixture.write_claim_file("{");
+    let history = fixture.task.folder.join("history.jsonl");
+    fs::set_permissions(&history, fs::Permissions::from_mode(0o400)).unwrap();
+
+    assert!(claim.release(at(1), &session).is_err());
+
+    assert!(fixture.has_claim());
+}

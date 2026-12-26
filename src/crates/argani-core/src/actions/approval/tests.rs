@@ -1,9 +1,12 @@
-use super::super::testing::{Fixture, environment, fixture, fixture_with, refusal};
+use super::super::testing::{
+    Fixture, environment, finishes_in_child, fixture, fixture_with, in_child, refusal,
+};
 use super::*;
 use crate::actions::direction::Target;
 
 const DRAFT: &str = "Status: draft";
-use crate::stage::tests::Folder;
+use crate::home::Event;
+use crate::stage::tests::{Folder, human_verification};
 
 /// Approves the document of the stage with a `PATH` that has only `npm`.
 fn approve(fixture: &Fixture) -> Result<Stage> {
@@ -187,4 +190,42 @@ fn approves_only_the_document_that_the_caller_named() {
         assert!(matches!(refused, Refusal::NotAllowed { .. }), "{refused:?}");
         assert_eq!(task.tree(), before);
     }
+}
+
+#[test]
+fn approves_in_a_child_process() {
+    in_child(|actions, task| {
+        actions
+            .approve(task, Target::Spec, None, &environment())
+            .unwrap();
+    });
+}
+
+#[test]
+fn records_the_notice_of_the_human_once_after_a_stop_at_any_file_operation() {
+    let folder = draft_spec().with("verification.md", human_verification());
+    let child = "actions::approval::tests::approves_in_a_child_process";
+    let mut stopped = 0;
+    for operation in 1.. {
+        let task = fixture(folder.clone());
+        if finishes_in_child(&task, child, operation) {
+            break;
+        }
+        stopped += 1;
+        if task.stage() == Stage::NeedsSpecApproval {
+            approve(&task).unwrap();
+        }
+        let notices: Vec<_> = task
+            .history()
+            .entries
+            .into_iter()
+            .filter_map(|entry| match entry.event {
+                Event::Notice { criteria, .. } => Some(criteria),
+                _ => None,
+            })
+            .collect();
+        let expected = [Some(vec!["AC-2".to_owned()])];
+        assert_eq!(notices, expected, "after {operation}");
+    }
+    assert!(stopped > 0);
 }

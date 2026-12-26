@@ -9,7 +9,7 @@ use crate::checker::{
     human_action_list,
 };
 use crate::factory::SessionId;
-use crate::home::{Event, FoundTask, Timestamp};
+use crate::home::{Event, FoundTask, History, Timestamp};
 use crate::stage::{Column, Stage};
 
 use super::direction::Target;
@@ -79,10 +79,7 @@ impl Actions<'_> {
             }
             let draft = text(current, name);
             let date = Timestamp::from(self.now()).date();
-            let mut writes = vec![Write::File {
-                name: name.to_owned(),
-                content: approved(draft, "argani", &date).into_bytes(),
-            }];
+            let mut writes = Vec::new();
             // shortcut: an approval by `APPROVE` gives no notice; add it when the
             // `protocol-approval` entry is written.
             if target == Target::Spec {
@@ -90,13 +87,22 @@ impl Actions<'_> {
                     .into_iter()
                     .map(|(ac, _)| ac)
                     .collect();
-                if !criteria.is_empty() {
-                    writes.push(Write::Event(Event::Notice {
-                        key: key::HUMAN_ACTION_NOTICE.name().to_owned(),
-                        criteria: Some(criteria),
-                    }));
+                let notice = Event::Notice {
+                    key: key::HUMAN_ACTION_NOTICE.name().to_owned(),
+                    criteria: Some(criteria.clone()),
+                };
+                // Before the spec is written, so that no stop can lose it; a second try that
+                // finds it as the last entry adds none.
+                let history = History::read(&task.folder)?;
+                let recorded = history.entries.last();
+                if !criteria.is_empty() && recorded.is_none_or(|last| last.event != notice) {
+                    writes.push(Write::Event(notice));
                 }
             }
+            writes.push(Write::File {
+                name: name.to_owned(),
+                content: approved(draft, "argani", &date).into_bytes(),
+            });
             Ok(Plan {
                 writes,
                 ..Plan::default()

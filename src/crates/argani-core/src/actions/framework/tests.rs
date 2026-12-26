@@ -6,10 +6,11 @@ use std::os::unix::fs::PermissionsExt;
 
 use argani_platform::lock::Lock;
 
-use super::super::testing::{Fixture, fixture, found};
+use super::super::direction::Target;
+use super::super::testing::{Fixture, environment, finishes_in_child, fixture, found, in_child};
 use super::super::{Via, long::Effects};
 use super::{Actions, Error, Refusal, Write};
-use crate::home::{self, Event, TaskCode};
+use crate::home::{self, Event, FoundTask, TaskCode};
 use crate::snapshot::{self, Marker, Status};
 use crate::stage::tests::Folder;
 use crate::stage::{Column, Stage};
@@ -193,4 +194,82 @@ fn records_the_column_of_a_task_that_waits_for_its_decision() {
     let lock = task_lock(&actions);
     let stage = actions.record_stage(&fixture.task, &lock).unwrap();
     assert_eq!(stage.column(), Column::Approve);
+}
+
+/// The actions of the test below, by the name that the child finds in the task folder.
+fn run(action: &str, actions: &Actions<'_>, task: &FoundTask) -> super::Result<Stage> {
+    match action {
+        "cancel" => actions.cancel(task, None, Via::Cli),
+        "rework" => actions.rework(task, "Use one column"),
+        "approve" => actions.approve(task, Target::Spec, None, &environment()),
+        _ => actions.sync(task, None),
+    }
+}
+
+/// In a child of the test below: the action that the crash interface stops.
+#[test]
+fn acts_in_a_child_process() {
+    in_child(|actions, task| {
+        let action = fs::read_to_string(task.folder.join("wanted")).unwrap();
+        run(&action, actions, task).unwrap();
+    });
+}
+
+// req: FR-ARC-004 AC 2
+#[test]
+fn leaves_whole_files_after_a_stop_after_any_file_operation() {
+    let draft = String::from_utf8(Folder::spec_approved().0.files["spec.md"].clone().unwrap())
+        .unwrap()
+        .replace("Status: approved by argani on 2026-12-04", "Status: draft");
+    for (action, folder) in [
+        ("cancel", Folder::built(&[])),
+        ("rework", Folder::clean()),
+        ("approve", Folder::spec_approved().with("spec.md", draft)),
+        ("sync", Folder::second_round("CHANGES", "PASS")),
+    ] {
+        let folder = folder.with("wanted", action);
+        let reference = fixture(folder.clone());
+        let (before, old) = (reference.stage(), relative(&reference));
+        run(action, &reference.actions(), &reference.task).unwrap();
+        let (after, new) = (reference.stage(), relative(&reference));
+        assert_ne!(old, new, "{action}");
+        let mut stopped = 0;
+        for operation in 1.. {
+            let task = fixture(folder.clone());
+            let child = "actions::framework::tests::acts_in_a_child_process";
+            if finishes_in_child(&task, child, operation) {
+                break;
+            }
+            stopped += 1;
+            let stage = task.stage();
+            assert!(
+                stage == before || stage == after,
+                "{action} after {operation}: {stage:?}"
+            );
+            for (name, content) in relative(&task) {
+                if !name.to_string_lossy().contains(".tmp-") {
+                    assert!(
+                        old.get(&name) == Some(&content) || new.get(&name) == Some(&content),
+                        "{action} after {operation}: {name:?}"
+                    );
+                }
+            }
+            if stage == before {
+                run(action, &task.actions(), &task.task).unwrap();
+            }
+            assert_eq!(task.stage(), after, "{action} after {operation}");
+        }
+        assert!(stopped > 0, "{action}");
+    }
+}
+
+/// The artifacts of the task, by their path inside its folder.
+fn relative(task: &Fixture) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    task.artifacts()
+        .into_iter()
+        .map(|(name, content)| {
+            let name = name.strip_prefix(&task.task.folder).unwrap().to_owned();
+            (name, content)
+        })
+        .collect()
 }

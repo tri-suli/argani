@@ -4,8 +4,8 @@
 use std::io::Write as _;
 
 use argani_core::actions::{Actions, Error, Pending, Refusal};
-use argani_core::home::{ArganiHome, FoundTask};
-use argani_messages::key;
+use argani_core::home::{ArganiHome, FoundTask, History};
+use argani_messages::{key, label};
 use argani_platform::clock;
 use argani_platform::lock::{ActionLocks, Holder};
 
@@ -70,13 +70,18 @@ pub fn write<T>(
     for warning in actions.take_warnings() {
         answer.messages.extend(call.failed(&warning).messages);
     }
+    // A history that cannot be read has already stopped the action.
+    let damaged = History::read(&task.folder).map_or(0, |history| history.skipped_lines);
+    if damaged > 0 {
+        let file = task.folder.join("history.jsonl").display().to_string();
+        skipped_lines(call, &mut answer, damaged, &file);
+    }
     let skipped = actions.skipped_lines();
     if skipped > 0 {
-        let count = skipped.to_string();
         let file = call.home.root().join("ledger.jsonl").display().to_string();
-        let values = [("count", count.as_str()), ("file", &file)];
-        answer.add(call.language, key::DATA_LINE_SKIPPED, &values);
+        skipped_lines(call, &mut answer, skipped, &file);
     }
+    warn_of_filesystem(call, &mut answer);
     let pending = actions.pending;
     answer.aftermath = Some(Box::new(Aftermath {
         home: call.home.clone(),
@@ -84,4 +89,21 @@ pub fn write<T>(
         pending,
     }));
     answer
+}
+
+fn skipped_lines(call: &Call, answer: &mut Answer, count: usize, file: &str) {
+    let count = count.to_string();
+    let values = [("count", count.as_str()), ("file", file)];
+    answer.add(call.language, key::DATA_LINE_SKIPPED, &values);
+}
+
+/// The warning of FR-ARC-025, for a subcommand that has opened a lock file.
+pub fn warn_of_filesystem(call: &Call, answer: &mut Answer) {
+    let Some(found) = call.home.warning_of_this_filesystem() else {
+        return;
+    };
+    let path = call.home.root().display().to_string();
+    let kind = label(call.language, found.label(), &[]).unwrap_or_default();
+    let values = [("path", path.as_str()), ("kind", &kind)];
+    answer.add(call.language, key::HOME_FILESYSTEM_UNRELIABLE, &values);
 }

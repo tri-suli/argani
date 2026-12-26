@@ -32,6 +32,8 @@ mod cli_help;
 mod cli_project;
 #[path = "cli/task.rs"]
 mod cli_task;
+#[path = "cli/warnings.rs"]
+mod cli_warnings;
 #[path = "../../../app/cli/pending.rs"]
 mod pending;
 

@@ -75,12 +75,6 @@ fn split(call: &Call, task: &FoundTask, report: &SplitReport, created: &SplitTas
             "after": after,
         }));
     }
-    if created.skipped_lines > 0 {
-        let count = created.skipped_lines.to_string();
-        let file = task.folder.join("history.jsonl").display().to_string();
-        let values = [("count", count.as_str()), ("file", &file)];
-        answer.add(language, key::DATA_LINE_SKIPPED, &values);
-    }
     answer.data.insert("tasks".to_owned(), Value::Array(listed));
     answer
 }

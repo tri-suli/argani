@@ -37,6 +37,11 @@ impl UnreliableFilesystem {
 }
 
 impl ArganiHome {
+    /// `filesystem_warning` of the file system that the home is on.
+    pub fn warning_of_this_filesystem(&self) -> Option<UnreliableFilesystem> {
+        self.filesystem_warning(&file::is_network_file_system)
+    }
+
     /// Called before the first lock file of a process. Returns the warning once per home.
     /// `is_network` is `argani_platform::file::is_network_file_system`.
     pub fn filesystem_warning(

@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::cli::answer::Answer;
 use crate::cli::call::Call;
 use crate::cli::result::Role;
+use crate::cli::write::warn_of_filesystem;
 
 /// `input` is the JSON object of the answers of `/argani:init`.
 pub fn run(call: &Call, input: &str, directory: Option<&Path>) -> Answer {
@@ -28,7 +29,7 @@ pub fn run(call: &Call, input: &str, directory: Option<&Path>) -> Answer {
         since: clock::rfc3339(clock::now()),
     };
     let locks = ActionLocks::new(call.home.root());
-    match call.home.register(&locks, &holder, &directory, settings) {
+    let mut answer = match call.home.register(&locks, &holder, &directory, settings) {
         Ok(project) => {
             let language = project_info(&call.home, &project.name).language;
             let handover = match project.setting("handover") {
@@ -48,5 +49,7 @@ pub fn run(call: &Call, input: &str, directory: Option<&Path>) -> Answer {
             answer
         }
         Err(error) => call.failed(&error),
-    }
+    };
+    warn_of_filesystem(call, &mut answer);
+    answer
 }

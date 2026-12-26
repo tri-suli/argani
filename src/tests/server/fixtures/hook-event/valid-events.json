@@ -1,0 +1,135 @@
+{
+  "valid-write": {
+    "event": "before-write",
+    "session": "session-1",
+    "caller": "subagent",
+    "callerAgent": "argani:builder",
+    "callerInstance": "agent-1",
+    "cwd": "/work/web",
+    "path": "../home/projects/web/tasks/12-contact/build.md",
+    "tool": "write",
+    "content": "# Build\n",
+    "oldText": null,
+    "newText": null,
+    "replaceAll": null
+  },
+  "valid-edit": {
+    "event": "before-write",
+    "session": "session-1",
+    "caller": "main",
+    "callerAgent": null,
+    "callerInstance": null,
+    "cwd": "/work/web",
+    "path": "../home/projects/web/project.json",
+    "tool": "edit",
+    "content": null,
+    "oldText": "a",
+    "newText": "b",
+    "replaceAll": true
+  },
+  "valid-review-edit": {
+    "event": "before-write",
+    "session": "session-1",
+    "caller": "subagent",
+    "callerAgent": "argani:builder",
+    "callerInstance": "agent-1",
+    "cwd": "/work/web",
+    "path": "../home/projects/web/tasks/12-contact/review/round-1/review-code.md",
+    "tool": "edit",
+    "content": null,
+    "oldText": "CHANGES",
+    "newText": "MAYBE",
+    "replaceAll": false
+  },
+  "valid-notebook": {
+    "event": "before-write",
+    "session": "session-1",
+    "caller": "main",
+    "callerAgent": null,
+    "callerInstance": null,
+    "cwd": "/work/web",
+    "path": "../home/projects/web/tasks/12-contact/notes.ipynb",
+    "tool": "edit",
+    "content": null,
+    "oldText": null,
+    "newText": null,
+    "replaceAll": false
+  },
+  "valid-shell": {
+    "event": "before-shell",
+    "session": "session-1",
+    "caller": "main",
+    "callerAgent": null,
+    "callerInstance": null,
+    "cwd": "/work/web",
+    "command": "cat \"$ARGANI_HOME/projects/web/project.json\" | head; argani task answer --from-skill <<'ARGANI_TEXT'\nQ1: yes\nARGANI_TEXT"
+  },
+  "valid-read": {
+    "event": "before-read",
+    "session": "session-1",
+    "caller": "main",
+    "callerAgent": null,
+    "callerInstance": null,
+    "cwd": "/work/web",
+    "path": "../home/projects/web/tasks/12-contact/spec.md"
+  },
+  "valid-agent-start": {
+    "event": "agent-start",
+    "session": "session-1",
+    "caller": "subagent",
+    "callerAgent": "argani:builder",
+    "callerInstance": "agent-1",
+    "cwd": "/work/web",
+    "agent": "argani:builder",
+    "agentInstance": "agent-1"
+  },
+  "valid-agent-stop": {
+    "event": "agent-stop",
+    "session": "session-1",
+    "caller": "subagent",
+    "callerAgent": "argani:builder",
+    "callerInstance": "agent-1",
+    "cwd": "/work/web",
+    "agent": "argani:builder",
+    "agentInstance": "agent-1",
+    "input": "Build the contact page",
+    "tokens": {
+      "input": 1,
+      "output": 2,
+      "cacheCreation": 3,
+      "cacheRead": 4,
+      "total": 10
+    },
+    "status": "unknown"
+  },
+  "valid-after-tool": {
+    "event": "after-tool",
+    "session": "session-1",
+    "caller": "main",
+    "callerAgent": null,
+    "callerInstance": null,
+    "cwd": "/work/web"
+  },
+  "valid-session-start": {
+    "event": "session-start",
+    "session": "session-1",
+    "caller": "main",
+    "callerAgent": null,
+    "callerInstance": null,
+    "cwd": "/work/web"
+  },
+  "valid-project-write": {
+    "event": "before-write",
+    "session": "session-1",
+    "caller": "main",
+    "callerAgent": null,
+    "callerInstance": null,
+    "cwd": "/work/web",
+    "path": "src/main.rs",
+    "tool": "write",
+    "content": "fn main() {}\n",
+    "oldText": null,
+    "newText": null,
+    "replaceAll": null
+  }
+}

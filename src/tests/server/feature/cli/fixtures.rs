@@ -35,7 +35,12 @@ const HOME_FIXTURES: [(&str, &str); 6] = [
 const COMMAND_INPUTS: [&str; 3] = ["agent-input", "answer", "command-text"];
 
 /// Fixtures that no subcommand reads.
-const NOT_INPUTS: [&str; 3] = ["agent-script", "legacy-behavior", "message-catalog"];
+const NOT_INPUTS: [&str; 4] = [
+    "agent-script",
+    "hook-event",
+    "legacy-behavior",
+    "message-catalog",
+];
 
 const HOOK_EVENTS: [&str; 7] = [
     "before-write",
@@ -84,7 +89,9 @@ fn reads_every_fixture_without_an_internal_error() {
         let errors = events
             .iter()
             .filter(|e| e["event"] == "internal-error" || e["event"] == "hook-error")
-            .filter(|e| e["error"] != "the hook input cannot be read");
+            .filter(|e| e["error"] != "the hook input cannot be read")
+            // A seed names a transcript of the machine it stands for.
+            .filter(|e| e["error"] != "the agent transcript cannot be read");
         errors.count()
     };
     let mut run = 0;

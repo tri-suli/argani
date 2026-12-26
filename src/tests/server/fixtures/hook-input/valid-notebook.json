@@ -1,0 +1,1 @@
+{"session_id":"session-1","cwd":"/work/web","hook_event_name":"PreToolUse","tool_name":"NotebookEdit","tool_input":{"notebook_path":"../home/projects/web/tasks/12-contact/notes.ipynb","new_source":"print(1)","cell_id":"cell-1"}}

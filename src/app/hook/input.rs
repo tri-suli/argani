@@ -289,3 +289,6 @@ pub fn export_session(context: &Context, session: &str) {
         context.failed(None, None, "the environment file cannot be written");
     }
 }
+
+#[cfg(test)]
+mod tests;

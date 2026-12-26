@@ -1032,6 +1032,9 @@ fn lists_the_known_issues_of_related_projects() {
     fixture.data("api", "07-repair", link("API-1", "fix"));
     fixture.task("api", "08-follow", &Folder::new());
     fixture.data("api", "08-follow", link("API-1", "follow-up"));
+    // A repair that was cancelled is no issue any more.
+    fixture.task("api", "05-dropped", &Folder::new().with("cancel.md", "x"));
+    fixture.data("api", "05-dropped", link("API-1", "fix"));
     let waiting = Folder::new().visits(&[visit(1, "agent-question", None, "a", QUESTION)]);
     fixture.task("api", "09-waiting", &waiting);
     // A folder that is no task has no code to list.
@@ -1327,4 +1330,28 @@ fn gives_on_several_threads_what_one_thread_gives() {
             assert_eq!(found, one_by_one, "{count} items on {threads} threads");
         }
     }
+}
+
+#[test]
+fn names_a_broken_configuration_before_an_inconsistent_registry() {
+    let fixture = Fixture::new();
+    fixture.task("web", "01-a", &Folder::new());
+    fixture.task("web", "01-b", &Folder::new());
+    fs::write(fixture.home.project_file("web"), "{").unwrap();
+
+    let web = fixture.board().projects.remove(1);
+
+    assert_eq!(web.error.unwrap().key, "project-config-invalid");
+}
+
+#[test]
+fn takes_folders_without_a_number_for_no_shared_number() {
+    let fixture = Fixture::new();
+    fixture.task("web", "notes", &Folder::new());
+    fixture.task("web", "scratch", &Folder::new());
+
+    let web = fixture.board().projects.remove(1);
+
+    assert_eq!(web.tasks.len(), 2);
+    assert_eq!(web.error, None);
 }

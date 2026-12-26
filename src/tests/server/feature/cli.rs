@@ -1729,3 +1729,24 @@ fn lists_as_not_built_exactly_the_subcommands_that_answer_so() {
     let listed: BTreeSet<String> = pending::NOT_BUILT.map(str::to_owned).into();
     assert_eq!(answering, listed);
 }
+
+#[test]
+fn takes_no_other_key_with_a_new_directory_of_a_project() {
+    let fixture = Fixture::new();
+    let old = fixture.root.join("web-old");
+    fs::create_dir(&old).unwrap();
+    let before = data(&fixture);
+
+    for extra in ["verifyCommand", "acLimit"] {
+        let (exit, value) = register(&fixture, &old, &json!({"name": "web", extra: "make"}));
+
+        assert_eq!(
+            (exit, key(&value)),
+            (1, "project-config-invalid"),
+            "{value}"
+        );
+        let line = message(&value).lines().next().unwrap_or_default();
+        assert!(line.contains(extra), "{line}");
+    }
+    assert_eq!(data(&fixture), before);
+}

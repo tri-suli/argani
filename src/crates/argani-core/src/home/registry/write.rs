@@ -63,8 +63,14 @@ impl ArganiHome {
             return self.update_project(locks, holder, name, settings);
         }
         // Adding a directory changes no other key: full answers mean a new project (FR-UXF-002).
-        if !settings.is_empty() {
+        if ["prefix", "verifyCommand"]
+            .iter()
+            .all(|key| settings.contains_key(*key))
+        {
             return Err(self.name_taken(name));
+        }
+        if let Some(key) = settings.keys().next() {
+            return Err(self.not_allowed_here(name, key));
         }
         self.add_directory(locks, holder, name, directory)
     }

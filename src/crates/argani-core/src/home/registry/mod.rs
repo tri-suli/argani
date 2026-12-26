@@ -11,6 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use argani_messages::key;
+use serde_json::Value;
 
 use super::ArganiHome;
 use super::config::{self, Project, Unreadable};
@@ -124,11 +125,40 @@ impl ArganiHome {
             .filter_map(|entry| entry.project.ok())
             .filter(|project| project.prefix.eq_ignore_ascii_case(prefix))
             .collect();
+        if found.is_empty() {
+            // One whose `prefix` cannot be read may be the one.
+            self.refuse_newer_project(&self.projects()?, |document| {
+                let other = document["prefix"].as_str();
+                other.is_none_or(|other| other.eq_ignore_ascii_case(prefix))
+            })?;
+        }
         if found.len() > 1 {
             let names = found.into_iter().map(|project| project.name).collect();
             return Err(self.inconsistent(RegistryProblem::ProjectsSharePrefix(names)));
         }
         Ok(found.pop())
+    }
+
+    /// Refuses when one of `projects` of a newer version may be the one that is looked for:
+    /// `wanted` judges what of its `project.json` can still be read.
+    pub(super) fn refuse_newer_project(
+        &self,
+        projects: &[ProjectFile],
+        wanted: impl Fn(&Value) -> bool,
+    ) -> Result<()> {
+        for entry in projects {
+            let Err(Unreadable::Newer { found }) = entry.project else {
+                continue;
+            };
+            let document = fs::read(&entry.file)
+                .ok()
+                .and_then(|content| serde_json::from_slice(&content).ok());
+            if wanted(&document.unwrap_or_default()) {
+                let file = entry.file.clone();
+                return Err(Error::HomeSchemaNewer { file, found });
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn inconsistent(&self, problem: RegistryProblem) -> Error {

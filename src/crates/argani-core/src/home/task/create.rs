@@ -1,5 +1,6 @@
 //! Creating a task under the project lock (FR-BRD-007, FR-BRD-010, FR-BRD-025).
 
+use crate::home::unless_newer;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -104,13 +105,13 @@ impl ArganiHome {
         } else {
             None
         };
-        let usable = found.is_some_and(|found| {
-            let back = task.is_some_and(|task| {
-                TaskData::read(&found.folder, origin)
-                    .is_ok_and(|data| data.continues.is_some_and(|l| l.code == task.to_string()))
-            });
-            !back && is_done(&found.folder)
-        });
+        let back_link = match (&found, task) {
+            (Some(found), Some(task)) => unless_newer(TaskData::read(&found.folder, origin))?
+                .and_then(|data| data.continues)
+                .is_some_and(|link| link.code == task.to_string()),
+            _ => false,
+        };
+        let usable = found.is_some_and(|found| !back_link && is_done(&found.folder));
         if usable {
             Ok(CheckedOrigin(origin.clone()))
         } else {

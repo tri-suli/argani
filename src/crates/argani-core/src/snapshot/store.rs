@@ -10,7 +10,7 @@ use argani_platform::lock::LockGuard;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{Error, Result, at, compare::verify, invalid, parse_versioned};
+use super::{Error, Result, at, compare::verify, invalid, manifest, parse_versioned};
 
 /// The layout version of `snapshot.json` and `manifest.json`.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -131,12 +131,30 @@ pub fn remove(project_folder: &Path, _project_lock: &LockGuard) -> Result<()> {
     }
 }
 
-/// A `snapshot.json` that is only damaged may be replaced or removed.
-fn refuse_newer(project_folder: &Path) -> Result<()> {
-    match Marker::read(project_folder) {
-        Err(newer @ Error::SchemaNewer { .. }) => Err(newer),
-        _ => Ok(()),
+/// What closing `task` has to remove: its `snapshot.json`, if it has the snapshot. Refuses a
+/// snapshot of a newer version, so that the caller can stop before its first write. A damaged
+/// `snapshot.json` names no task.
+pub fn owned_by(project_folder: &Path, task: &str) -> Result<Option<Marker>> {
+    let marker = match Marker::read(project_folder) {
+        Err(newer @ Error::SchemaNewer { .. }) => return Err(newer),
+        found => found.ok().flatten().filter(|marker| marker.task == task),
+    };
+    if marker.is_some() {
+        refuse_newer(project_folder)?;
     }
+    Ok(marker)
+}
+
+/// A `snapshot.json` or manifest that is only damaged may be replaced or removed.
+fn refuse_newer(project_folder: &Path) -> Result<()> {
+    let marker = Marker::read(project_folder).map(drop);
+    let manifest = manifest::read(&snapshot_folder(project_folder)).map(drop);
+    for read in [marker, manifest] {
+        if let Err(newer @ Error::SchemaNewer { .. }) = read {
+            return Err(newer);
+        }
+    }
+    Ok(())
 }
 
 fn discard(project_folder: &Path) -> Result<()> {

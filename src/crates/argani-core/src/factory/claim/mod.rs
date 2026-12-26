@@ -192,7 +192,14 @@ impl ArganiHome {
                 .and_then(|name| name.split_once('.'))
                 .filter(|(_, suffix)| [CLAIM_SUFFIX, ACTIVITY_SUFFIX].contains(suffix))
                 .and_then(|(number, _)| number.parse().ok())
-                .is_some_and(|number| !tasks.contains(&number));
+                .is_some_and(|number| {
+                    // A claim of a newer version stays; the activity file may go (PRD-05 section
+                    // 10.2).
+                    let newer =
+                        || matches!(self.read_claim(project, number), Ok(ClaimFile::Newer(_)));
+                    !tasks.contains(&number)
+                        && !(entry.path() == self.claim_file(project, number) && newer())
+                });
             if orphan {
                 let _ = fs::remove_file(entry.path());
             }

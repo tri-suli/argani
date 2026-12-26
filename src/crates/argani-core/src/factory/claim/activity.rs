@@ -1,6 +1,7 @@
 //! `claims/<number>.activity.json`: a hook keeps the claim of a long agent run alive, without a
 //! lock and without touching the claim file (FR-BRD-013).
 
+use crate::home::refuse_newer_file;
 use std::fs;
 use std::time::{Duration, SystemTime};
 
@@ -70,11 +71,7 @@ impl ArganiHome {
         };
         let path = self.activity_file(project, number);
         // A file of a newer schema is never overwritten (PRD-05 section 10.2).
-        let newer = fs::read(&path)
-            .ok()
-            .and_then(|content| serde_json::from_slice::<serde_json::Value>(&content).ok())
-            .is_some_and(|old| old["schemaVersion"].as_u64() > Some(CLAIM_SCHEMA_VERSION));
-        if newer {
+        if refuse_newer_file(&path, CLAIM_SCHEMA_VERSION).is_err() {
             return Ok(false);
         }
         serde_json::to_vec(&activity)

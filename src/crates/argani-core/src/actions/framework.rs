@@ -250,30 +250,26 @@ impl Actions<'_> {
             None
         };
         ledger::ensure_writable(self.home)?;
-        self.pending.wrote.set(true);
         let project_folder = self.home.project_folder(&task.project);
+        let snapshot = match &project_lock {
+            Some(_) => snapshot::owned_by(&project_folder, &task.code.to_string())?,
+            None => None,
+        };
+        self.pending.wrote.set(true);
         // Also what a stopped process left set aside.
         let trash = Discarded::Trash(project_folder.clone());
         self.pending.discarded.borrow_mut().push(trash);
         for write in plan.writes {
             self.apply(task, task_lock, write)?;
         }
-        if let Some(project_lock) = &project_lock {
-            let owner = task.code.to_string();
-            // A damaged marker names no task, so it stays.
-            if let Ok(Some(marker)) = Marker::read(&project_folder)
-                && marker.task == owner
-            {
-                snapshot::remove(&project_folder, project_lock)?;
-                let work = marker
-                    .work_dir
-                    .filter(|_| marker.status == Status::Reserved);
-                self.pending.discarded.borrow_mut().extend(
-                    work.map(|work| {
-                        Discarded::Work(self.home.root().join(WORK_FOLDERS).join(work))
-                    }),
-                );
-            }
+        if let (Some(project_lock), Some(marker)) = (&project_lock, snapshot) {
+            snapshot::remove(&project_folder, project_lock)?;
+            let work = marker
+                .work_dir
+                .filter(|_| marker.status == Status::Reserved);
+            self.pending.discarded.borrow_mut().extend(
+                work.map(|work| Discarded::Work(self.home.root().join(WORK_FOLDERS).join(work))),
+            );
         }
         let stage = self.record_stage(task, task_lock)?;
         // A folder that is gone is looked for only under the project lock.

@@ -58,6 +58,15 @@ impl ArganiHome {
                 }
             }
         }
+        // No readable project claims it; one of a newer version may.
+        self.refuse_newer_project(&projects, |document| {
+            let paths = document["paths"].as_array().into_iter().flatten();
+            paths.filter_map(Value::as_str).any(|path| {
+                let path = comparable(&real_path(Path::new(path)), PATHS_IGNORE_CASE);
+                real.ancestors()
+                    .any(|ancestor| comparable(ancestor, PATHS_IGNORE_CASE) == path)
+            })
+        })?;
         Err(not_registered(&real))
     }
 }

@@ -4,6 +4,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::home::unless_newer;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -129,19 +130,28 @@ pub fn split_order(origin: &TaskCode, parts: &[SplitPart]) -> Result<Vec<usize>>
 }
 
 /// The tasks among `folders` that are parts of `origin`, with their data and titles.
-fn existing_parts(folders: &[TaskFolder], origin: &TaskCode) -> Vec<(TaskCode, TaskData, String)> {
+fn existing_parts(
+    folders: &[TaskFolder],
+    origin: &TaskCode,
+) -> Result<Vec<(TaskCode, TaskData, String)>> {
     let origin_text = origin.to_string();
-    let parts = folders.iter().filter_map(|folder| {
+    let mut parts = Vec::new();
+    for folder in folders {
+        let Some(number) = folder.number else {
+            continue;
+        };
         let code = TaskCode {
             prefix: origin.prefix.clone(),
-            number: folder.number?,
+            number,
         };
         // Damaged task data does not stop the split; the part is then not recognised.
-        let data = TaskData::read(&folder.path, &code).ok()?;
-        (data.split_from.as_deref() == Some(&origin_text))
-            .then(|| (code, data, request_title(&folder.path)))
-    });
-    parts.collect()
+        if let Some(data) = unless_newer(TaskData::read(&folder.path, &code))?
+            && data.split_from.as_deref() == Some(&origin_text)
+        {
+            parts.push((code, data, request_title(&folder.path)));
+        }
+    }
+    Ok(parts)
 }
 
 /// What `create_parts` created.
@@ -169,7 +179,7 @@ impl ArganiHome {
         for part in parts {
             slug(&part.description)?;
         }
-        let existing = existing_parts(&self.task_folders(project)?, origin);
+        let existing = existing_parts(&self.task_folders(project)?, origin)?;
         let largest = existing
             .iter()
             .filter_map(|(_, data, _)| data.split_index)
@@ -228,7 +238,7 @@ impl ProjectTasks<'_> {
         let name = &self.project().name;
         // The tasks before this call: only these can be cancelled.
         let folders = self.home.task_folders(name)?;
-        let existing = existing_parts(&folders, origin);
+        let existing = existing_parts(&folders, origin)?;
         // Which task stands for each part number.
         let mut codes: HashMap<u32, TaskCode> = existing
             .iter()

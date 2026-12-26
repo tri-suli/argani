@@ -34,6 +34,8 @@ mod cli_factory;
 mod cli_fixtures;
 #[path = "cli/help.rs"]
 mod cli_help;
+#[path = "cli/newer.rs"]
+mod cli_newer;
 #[path = "cli/paths.rs"]
 mod cli_paths;
 #[path = "cli/project.rs"]

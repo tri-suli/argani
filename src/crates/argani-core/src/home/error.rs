@@ -185,6 +185,34 @@ pub(crate) fn utf8(path: &Path) -> Result<String> {
         .ok_or_else(|| at(path)(io::ErrorKind::InvalidData.into()))
 }
 
+/// What was read, or `None` when the file is missing or damaged. A file of a newer version is
+/// neither: it stops the action (PRD-05 section 10.2). For every read whose failure an action
+/// would otherwise pass over.
+pub fn unless_newer<T>(read: Result<T>) -> Result<Option<T>> {
+    match read {
+        Ok(found) => Ok(Some(found)),
+        Err(newer @ Error::HomeSchemaNewer { .. }) => Err(newer),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Refuses to replace a JSON file of a version after `supported`. One that is missing or
+/// damaged may be replaced.
+pub fn refuse_newer_file(file: &Path, supported: u64) -> Result<()> {
+    let found = std::fs::read(file)
+        .ok()
+        .and_then(|content| serde_json::from_slice::<serde_json::Value>(&content).ok())
+        .and_then(|document| document["schemaVersion"].as_u64())
+        .filter(|found| *found > supported);
+    match found {
+        Some(found) => Err(Error::HomeSchemaNewer {
+            file: file.to_owned(),
+            found,
+        }),
+        None => Ok(()),
+    }
+}
+
 /// Puts the path on an I/O error, for `map_err`.
 pub(crate) fn at(path: &Path) -> impl FnOnce(io::Error) -> Error {
     let path = path.to_owned();

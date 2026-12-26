@@ -25,12 +25,15 @@ pub fn run(call: &Call, all: bool, write: bool, directory: Option<&Path>) -> Ans
         let directory = directory
             .map(Path::to_owned)
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-        match call.home.resolve(&directory) {
-            Ok(found) => board
-                .projects
-                .retain(|project| project.name == found.project),
+        let name = match call.home.resolve(&directory) {
+            Ok(found) => found.project,
+            // The board still shows a project of a newer version, with its warning.
+            Err(Error::HomeSchemaNewer { file, .. }) if folder_of(&file).is_some() => {
+                folder_of(&file).unwrap_or_default()
+            }
             Err(error) => return call.failed(&error),
-        }
+        };
+        board.projects.retain(|project| project.name == name);
     }
     let data = json!(board);
     if write && let Err(error) = board::export(&call.home, &data) {
@@ -44,6 +47,11 @@ pub fn run(call: &Call, all: bool, write: bool, directory: Option<&Path>) -> Ans
         answer.data = data;
     }
     answer
+}
+
+/// The name of the project whose folder holds `file`.
+fn folder_of(file: &Path) -> Option<String> {
+    Some(file.parent()?.file_name()?.to_str()?.to_owned())
 }
 
 fn export_failed(call: &Call, language: Language, error: &Error) -> Answer {

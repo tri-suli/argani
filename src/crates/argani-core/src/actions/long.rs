@@ -14,7 +14,7 @@ use argani_platform::lock::{Lock, LockError, LockGuard};
 use crate::factory::SessionId;
 use crate::home::error::at;
 use crate::home::{self, Event, FoundTask};
-use crate::snapshot::{Marker, Status, work_folder_name};
+use crate::snapshot::{self, Marker, Status, work_folder_name};
 use crate::stage::Stage;
 
 use super::framework::{Actions, Current, Error, Plan, Refusal, Result, Write};
@@ -308,15 +308,22 @@ impl Actions<'_> {
     fn work_folder(&self) -> Result<PathBuf> {
         let folders = self.home.root().join(WORK_FOLDERS);
         let projects = fs::read_dir(self.home.root().join("projects"));
+        let mut all_known = true;
         for project in projects.into_iter().flatten().flatten() {
-            if let Ok(Some(marker)) = Marker::read(&project.path())
-                && marker.status == Status::Reserved
-                && let Some(reserved) = marker.work_dir
-            {
-                let _ = file::refresh_modified(&folders.join(reserved));
+            match Marker::read(&project.path()) {
+                // It may reserve a folder that this version cannot find in it.
+                Err(snapshot::Error::SchemaNewer { .. }) => all_known = false,
+                Ok(Some(marker)) if marker.status == Status::Reserved => {
+                    if let Some(reserved) = marker.work_dir {
+                        let _ = file::refresh_modified(&folders.join(reserved));
+                    }
+                }
+                _ => {}
             }
         }
-        file::remove_stale_directories(&folders, "");
+        if all_known {
+            file::remove_stale_directories(&folders, "");
+        }
         file::random_number()
             .and_then(|number| {
                 let folder = folders.join(work_folder_name(number));

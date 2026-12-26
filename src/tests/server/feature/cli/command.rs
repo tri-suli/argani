@@ -214,7 +214,7 @@ fn asks_for_rework_only_after_a_review() {
 }
 
 /// Makes the task of the folder `name` Done.
-fn done_task(fixture: &Fixture, name: &str) {
+pub(crate) fn done_task(fixture: &Fixture, name: &str) {
     let folder = fixture.home().join("projects/web/tasks").join(name);
     fs::create_dir_all(folder.join("review/round-2")).unwrap();
     for (name, content) in [

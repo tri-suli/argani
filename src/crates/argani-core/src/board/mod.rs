@@ -35,7 +35,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::home::{
-    ArganiHome, Project, ProjectFile, Result, SCHEMA_VERSION, Timestamp, Unreadable, at, utf8,
+    ArganiHome, Project, ProjectFile, Result, SCHEMA_VERSION, Timestamp, Unreadable, at,
+    refuse_newer_file, utf8,
 };
 use crate::stage::{Column, cause_action};
 
@@ -272,6 +273,7 @@ fn add_unregistered(board: &mut ProjectBoard, files: &[ProjectFile]) {
 pub fn export(home: &ArganiHome, board: &Value) -> Result<()> {
     home.ensure()?;
     let path = home.board_file();
+    refuse_newer_file(&path, SCHEMA_VERSION)?;
     file::write_atomic(&path, format!("{board}\n").as_bytes(), true).map_err(at(&path))
 }
 

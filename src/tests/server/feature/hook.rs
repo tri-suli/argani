@@ -6,6 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use argani_messages::{Key, Language, key, refusal};
 use serde_json::{Value, json};
 
 const EVENTS: [&str; 7] = [
@@ -563,7 +564,7 @@ fn names_the_task_of_a_refused_shell_command() {
     }
 }
 
-// req: FR-HOK-017 AC 2
+// req: FR-HOK-017 AC 2, FR-TEC-007 AC 16, FR-TEC-007 AC 21
 #[test]
 fn speaks_to_the_human_in_two_languages_and_to_the_model_in_english() {
     let fixture = Fixture::new();
@@ -575,10 +576,18 @@ fn speaks_to_the_human_in_two_languages_and_to_the_model_in_english() {
     assert!(lines[0].starts_with("Ditolak: ") && lines[1].starts_with("Langkah berikut: "));
     assert!(lines[2].starts_with("Refused: ") && lines[3].starts_with("Next step: "));
     assert!(reason.contains("ARGANI_TEXT") && !reason.contains('{'));
+    let shown = |language, key: Key| refusal(language, key, &[("marker", "ARGANI_TEXT")]).unwrap();
+    let marker_line = key::HOOK_TEXT_MARKER_LINE;
+    let english = shown(Language::En, marker_line);
+    assert_eq!(
+        reason,
+        format!("{}\n{english}", shown(Language::Id, marker_line))
+    );
 
     let malformed = "argani factory start --from-skill <<ARGANI_TEXT\na\nARGANI_TEXT";
     let reason = denial(fixture.decision("before-shell", &fixture.shell(None, malformed)));
     assert!(reason.starts_with("Refused: ") && reason.lines().count() == 2);
+    assert_eq!(reason, shown(Language::En, key::HOOK_FROM_SKILL_FORM));
     assert!(fixture.events().is_empty());
 }
 

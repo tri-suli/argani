@@ -50,7 +50,6 @@ fn run(claim: &TaskClaim<'_>, minutes: u64, session: &str, role: &str) -> u32 {
         .run
 }
 
-// req: FR-BRD-014 AC 4
 #[test]
 fn returns_the_running_run_for_the_same_step() {
     let fixture = fixture();
@@ -93,7 +92,6 @@ fn returns_the_running_run_for_the_same_step() {
     assert_eq!(others.map(|step| start(step).run), [2, 3, 4]);
 }
 
-// req: FR-BRD-014 AC 7
 #[test]
 fn stops_at_the_fourth_return_of_a_run_that_never_reported() {
     let fixture = fixture();
@@ -238,7 +236,6 @@ fn takes_the_end_of_the_line_and_leaves_tokens_empty_without_one() {
     assert_eq!(records[1].duration_ms, Some(0));
 }
 
-// req: FR-BRD-014 AC 9
 #[test]
 fn records_the_report_of_a_lapsed_claim_without_reviving_it() {
     let fixture = fixture();

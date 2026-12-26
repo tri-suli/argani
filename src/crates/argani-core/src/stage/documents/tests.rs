@@ -173,6 +173,18 @@ fn the_configuration_adds_reasons_and_limits_only_to_drafts() {
     assert_eq!(low, Stage::NeedsIntake);
 }
 
+/// The stage part of FR-ART-018 AC 10.
+#[test]
+fn a_task_in_review_keeps_its_stage_when_the_limits_and_reasons_change() {
+    let reason = human_verification().replace("privileged-access", "lab-instrument");
+    let folder = Folder::built(&[]).with("verification.md", reason).opened(1);
+    let added = r#","humanActionReasons":[{"name":"lab-instrument","description":"d"}]"#;
+    let before = derive(Some(&folder.0), Some(&project_with(added)));
+    assert_eq!(before, Stage::NeedsReview { round: 1 });
+    let after = derive(Some(&folder.0), Some(&project_with(r#","acLimit":1"#)));
+    assert_eq!(after, before);
+}
+
 #[test]
 fn rule_6a_does_not_hold_once_the_spec_exists() {
     let folder = Folder::spec_approved().with("returns/intent-1.md", returned("intent", 1));

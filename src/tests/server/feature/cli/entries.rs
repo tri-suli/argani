@@ -84,7 +84,7 @@ fn opens_round_3_only_on_a_note() {
 fn asks_again_after_a_round_of_the_human() {
     let fixture = used_up();
     answered(&fixture, "\"rapikan jarak\"");
-    checked(&fixture, 2);
+    checked(&fixture, 3);
     put(&fixture, "build.md", &build("None", &[1, 3]));
     reviewed(&fixture, 3, "CHANGES", "PASS");
 
@@ -148,9 +148,11 @@ fn refuses_a_choice_that_was_not_offered() {
     let fixture = intent_asking(TWO_CHOICES);
     let before = data(&fixture);
 
-    let (exit, value) = answer(&fixture, "3");
-
-    assert_eq!((exit, key(&value)), (1, "answer-invalid"), "{value}");
+    for words in ["3", "Q1: 9"] {
+        let (exit, value) = answer(&fixture, words);
+        assert_eq!((exit, key(&value)), (1, "answer-invalid"), "{value}");
+        assert!(message(&value).contains(": choice."), "{value}");
+    }
     assert_eq!(data(&fixture), before);
 }
 
@@ -464,4 +466,32 @@ fn asks_the_human_after_the_third_return_of_a_spec() {
     assert!(found[0].contains("Source: returns/spec-3.md"), "{found:?}");
     answered(&fixture, "\"perjelas AC-1\"");
     assert_eq!(stage(&fixture), "needs-spec-fix");
+}
+
+// req: FR-ART-028 AC 6
+#[test]
+fn asks_for_the_action_of_the_human_again_in_round_2() {
+    let fixture = human_round("PASS");
+    sync(&fixture);
+    answered(&fixture, "AC-2 PASS");
+    let finding =
+        "CHANGES\n- [Important] a.html:1 - What: x Why: y Fix: z\n=== END OF REVIEW ===\n";
+    put(&fixture, "review/round-1/review-code.md", finding);
+    checked(&fixture, 1);
+    put(&fixture, "build.md", &build("None", &[1]));
+    reviewed(&fixture, 2, "PASS", "PASS");
+    let acceptance = read(&fixture, "review/round-2/acceptance.md");
+    let (first, _) = acceptance.split_once("## AC-2").unwrap();
+    let without = format!("{first}=== END OF ACCEPTANCE ===\n");
+    put(&fixture, "review/round-2/acceptance.md", &without);
+    fs::remove_dir_all(fixture.task().join("review/round-2/evidence")).unwrap();
+
+    sync(&fixture);
+
+    let found = entries(&fixture);
+    assert_eq!(found.len(), 2, "{found:?}");
+    for part in ["Reason: human-action-needed", "\nRound: 2\n", "AC-2:"] {
+        assert!(found[1].contains(part), "{}", found[1]);
+    }
+    assert!(!found[1].contains("\nAnswered:"), "{}", found[1]);
 }

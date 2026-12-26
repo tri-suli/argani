@@ -344,12 +344,14 @@ fn judges_an_unusable_home_variable_the_same_for_every_actor() {
     }
 }
 
-// req: FR-HOK-001 AC 6, FR-BRD-001 AC 5
+// req: FR-HOK-001 AC 6, FR-BRD-001 AC 5, FR-BRD-001 AC 7
 #[test]
 fn refuses_only_writes_into_a_home_that_must_not_be_written() {
     for (home_file, only_office) in [
         (Some("{\"schemaVersion\":2}"), false),
         (Some("{"), false),
+        (Some("{}"), false),
+        (Some("{\"schemaVersion\":0}"), false),
         (None, false),
         (None, true),
     ] {
@@ -650,6 +652,42 @@ fn speaks_to_the_human_in_two_languages_and_to_the_model_in_english() {
     assert!(fixture.events().is_empty());
 }
 
+// req: FR-TEC-007 AC 22
+#[test]
+fn lets_the_text_of_a_skill_name_the_home() {
+    let fixture = Fixture::new();
+    let launcher = fixture.root.join("package/native/argani");
+    let command = |session: &str, directory: &str| {
+        let call = format!(
+            "sh \"{}\" task command --from-skill --agent-session {session} --project-dir {directory}",
+            launcher.display()
+        );
+        let text = "answer WEB-12 lihat ~/.argani/projects/web/tasks/12-x/spec.md";
+        format!("{call} <<'ARGANI_TEXT'\n{text}\nARGANI_TEXT")
+    };
+    let web = fixture.root.join("web").display().to_string();
+    let allowed = |command: String| {
+        let found = fixture.decision("before-shell", &fixture.shell(None, &command));
+        assert_eq!(
+            found.map(|(decision, _)| decision).as_deref(),
+            Some("allow"),
+            "{command}"
+        );
+    };
+
+    allowed(command("s1", &web));
+    fixture.claim("s1", &[]);
+    allowed(command("s1", &web));
+    assert!(fixture.events().is_empty());
+
+    let inside = command("s1", "~/.argani/projects/web");
+    denial(fixture.decision("before-shell", &fixture.shell(None, &inside)));
+    assert_eq!(
+        fixture.named("write-denied")[0]["rule"],
+        "shell-touches-home"
+    );
+}
+
 fn transcript(fixture: &Fixture, name: &str, input: &str) -> String {
     let usage = |id: &str, input: u64| {
         json!({"type": "assistant", "message": {"id": id, "usage": {"input_tokens": input,
@@ -797,6 +835,7 @@ fn keeps_the_stop_event_when_the_transcript_cannot_be_read() {
 }
 
 // req: FR-HOK-010 AC 4, FR-HOK-010 AC 5, FR-HOK-010 AC 6
+// req: FR-BRD-027 AC 3
 #[test]
 fn writes_whole_short_lines_and_touches_no_other_record() {
     let mut fixture = Fixture::new();

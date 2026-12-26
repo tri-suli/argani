@@ -219,7 +219,6 @@ fn a_spec_check_that_does_not_pass_is_still_to_be_made() {
     }
 }
 
-// req: FR-ART-028 AC 6
 #[test]
 fn the_human_answer_of_a_round_is_not_used_in_the_next() {
     let answer = format!("Answer: AC-2 PASS\n~~~text\nfine\n~~~\n{ANSWERED}");

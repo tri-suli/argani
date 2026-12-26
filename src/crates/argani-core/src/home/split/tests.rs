@@ -151,7 +151,6 @@ fn refuses_two_parts_with_one_slug_without_creating_a_task() {
     }
 }
 
-// req: FR-BRD-011 AC 5
 #[test]
 fn skips_a_part_whose_description_an_earlier_part_has() -> Result<()> {
     let (_folder, home, directory) = web();
@@ -171,7 +170,6 @@ fn skips_a_part_whose_description_an_earlier_part_has() -> Result<()> {
     Ok(())
 }
 
-// req: FR-BRD-011 AC 7
 #[test]
 fn skips_a_part_whose_slug_another_task_has() -> Result<()> {
     let (_folder, home, directory) = web();
@@ -188,7 +186,6 @@ fn skips_a_part_whose_slug_another_task_has() -> Result<()> {
     Ok(())
 }
 
-// req: FR-BRD-011 AC 8
 #[test]
 fn stops_at_a_part_whose_slug_a_cancelled_task_has() {
     let (_folder, home, directory) = web();
@@ -219,7 +216,6 @@ fn passes_on_what_stops_a_part() {
     assert!(matches!(error, Some(Error::SlugNotDerivable)));
 }
 
-// req: FR-BRD-011 AC 4
 #[test]
 fn continues_the_numbers_after_a_revision() -> Result<()> {
     let (_folder, home, directory) = web();

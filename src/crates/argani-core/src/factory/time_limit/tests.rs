@@ -134,7 +134,6 @@ fn never_revives_a_lapsed_claim_from_a_hook() {
     assert_eq!(used(at(40)), before);
 }
 
-// req: FR-BRD-013 AC 18
 #[test]
 fn counts_the_time_without_a_claim_from_the_lapse_not_from_the_late_release() {
     let fixture = fixture();

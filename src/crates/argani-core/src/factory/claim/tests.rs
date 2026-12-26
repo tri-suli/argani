@@ -62,7 +62,6 @@ fn gives_each_session_a_new_identity() {
     assert_ne!(session, new_session().unwrap());
 }
 
-// req: FR-BRD-013 AC 1
 #[test]
 fn records_a_takeover_with_the_claim_that_it_ended() {
     let fixture = fixture();
@@ -168,7 +167,6 @@ fn changes_nothing_for_a_lapsed_claim_or_another_session() {
     assert_eq!(fixture.claim(), before);
 }
 
-// req: FR-BRD-013 AC 4
 #[test]
 fn refuses_another_session_while_the_hooks_of_a_long_run_keep_the_claim() {
     let fixture = fixture();
@@ -198,7 +196,6 @@ fn refuses_another_session_while_the_hooks_of_a_long_run_keep_the_claim() {
     assert_eq!(refused.err().and_then(|e| e.key()), Some(key::TASK_BUSY));
 }
 
-// req: FR-BRD-013 AC 5
 #[test]
 fn stops_the_old_session_after_a_takeover_even_when_the_claim_was_released() {
     let fixture = fixture();
@@ -252,7 +249,6 @@ fn lets_a_step_take_a_claim_that_nobody_holds() {
     );
 }
 
-// req: FR-BRD-013 AC 6
 #[test]
 fn reuses_the_claim_of_the_same_cli_session_and_gives_its_runs_up() {
     let fixture = fixture();
@@ -348,7 +344,6 @@ fn records_activity_only_for_a_running_agent_of_a_readable_claim() {
     assert!(matches!(record(), Err(Error::Io { .. })));
 }
 
-// req: FR-BRD-013 AC 10
 #[test]
 fn needs_a_takeover_for_a_claim_without_a_cli_session() {
     let fixture = fixture();
@@ -369,7 +364,6 @@ fn needs_a_takeover_for_a_claim_without_a_cli_session() {
     assert!(taken.is_ok());
 }
 
-// req: FR-BRD-013 AC 16
 #[test]
 fn keeps_the_latest_project_folder_of_the_start() {
     let fixture = fixture();
@@ -389,7 +383,6 @@ fn keeps_the_latest_project_folder_of_the_start() {
     assert!(!start(2, None).contains("projectDir"));
 }
 
-// req: FR-BRD-013 AC 17
 #[test]
 fn abandons_a_run_that_reached_the_limit_before_the_release() {
     let fixture = fixture();

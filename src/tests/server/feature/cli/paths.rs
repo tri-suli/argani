@@ -135,3 +135,45 @@ fn speaks_the_language_of_an_english_project() {
         assert!(!shown.contains(indonesian), "{shown}");
     }
 }
+
+// req: FR-BRD-025 AC 2
+#[test]
+fn lets_only_one_of_two_tasks_at_once_snapshot_a_project_without_a_diff() {
+    let fixture = with_project_files();
+    let other = fixture.home().join("projects/web/tasks/13-other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("request.md"), "Other\n").unwrap();
+    fs::copy(fixture.task().join("task.json"), other.join("task.json")).unwrap();
+
+    let calls = ["WEB-12", "WEB-13"].map(|task| {
+        let arguments = ["task", "create-snapshot", task, "--session", SESSION];
+        fixture.command(&arguments).spawn().unwrap()
+    });
+    let mut found = calls.map(|child| {
+        let output = child.wait_with_output().unwrap();
+        let (exit, value) = line(&output);
+        (
+            exit,
+            value["messages"][0]["key"].as_str().map(str::to_owned),
+        )
+    });
+    found.sort();
+
+    assert_eq!(found[0].0, 0, "{found:?}");
+    assert_eq!(
+        found[1],
+        (1, Some("no-diff-task-active".to_owned())),
+        "{found:?}"
+    );
+}
+
+/// The exit code part of FR-BRD-009 AC 5.
+#[test]
+fn stops_an_action_that_needs_the_directory_of_a_task_without_its_data() {
+    let fixture = with_project_files();
+    fs::remove_file(fixture.task().join("task.json")).unwrap();
+
+    let (exit, value) = snapshot(&fixture, "WEB-12");
+
+    assert_eq!((exit, key(&value)), (3, "task-data-invalid"), "{value}");
+}

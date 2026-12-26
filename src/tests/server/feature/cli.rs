@@ -40,6 +40,8 @@ mod cli_project;
 mod cli_rounds;
 #[path = "cli/task.rs"]
 mod cli_task;
+#[path = "cli/terminal.rs"]
+mod cli_terminal;
 #[path = "cli/warnings.rs"]
 mod cli_warnings;
 #[path = "../../../app/cli/pending.rs"]
@@ -659,21 +661,6 @@ fn refuses_text_that_is_too_long_or_not_utf_8() {
 }
 
 #[test]
-fn stops_waiting_for_a_pipe_that_is_not_closed() {
-    let fixture = Fixture::new();
-    let mut child = fixture
-        .command(&["factory", "start", "--from-skill"])
-        .spawn()
-        .unwrap();
-    let open = child.stdin.take();
-
-    let output = child.wait_with_output().unwrap();
-
-    drop(open);
-    assert_eq!(line(&output).0, 2);
-}
-
-#[test]
 fn takes_only_the_words_of_a_skill_from_its_text() {
     let fixture = Fixture::new();
 
@@ -727,11 +714,14 @@ fn reads_the_input_of_an_agent_from_a_file_of_the_input_folder_only() {
     assert!(file.is_file());
 }
 
-// req: FR-BRD-001 AC 4, FR-BRD-001 AC 6
+// req: FR-BRD-001 AC 4, FR-BRD-001 AC 6, FR-BRD-001 AC 7
 #[test]
 fn stops_every_subcommand_on_a_home_that_cannot_be_used() {
     for (content, expected) in [
         (Some("{\"schemaVersion\":2}"), "home-schema-newer"),
+        (Some("{"), "home-file-invalid"),
+        (Some("{}"), "home-file-invalid"),
+        (Some("{\"schemaVersion\":0}"), "home-file-invalid"),
         (None, "argani-home-not-directory"),
     ] {
         let mut fixture = Fixture::new();

@@ -13,7 +13,7 @@ use crate::stage::tests::{
 };
 use crate::stage::{Finding, Stage, TaskProblem, Waiting};
 
-fn answer(reply: Reply) -> Answer {
+pub(super) fn answer(reply: Reply) -> Answer {
     Answer {
         visit: None,
         reply,
@@ -26,7 +26,7 @@ fn note() -> Reply {
 }
 
 /// The task after the sync action, which has opened the entry that it waits for.
-fn waiting(folder: Folder) -> Fixture {
+pub(super) fn waiting(folder: Folder) -> Fixture {
     let task = fixture(folder);
     let stage = task.actions().sync(&task.task, None).unwrap();
     assert!(
@@ -37,23 +37,23 @@ fn waiting(folder: Folder) -> Fixture {
 }
 
 /// Round 2 of a fix, with a finding.
-fn rounds_used_up() -> Folder {
+pub(super) fn rounds_used_up() -> Folder {
     Folder::second_round("CHANGES", "PASS")
 }
 
 /// A drift round with a finding.
-fn change_outside_task() -> Folder {
+pub(super) fn change_outside_task() -> Folder {
     Folder::clean().reviewed(2, "PASS", "FAIL").drifted(2)
 }
 
-fn repeated_drift() -> Folder {
+pub(super) fn repeated_drift() -> Folder {
     Folder::clean()
         .reviewed(2, "PASS", "PASS")
         .drifted(2)
         .drifted(3)
 }
 
-fn returns_used_up() -> Folder {
+pub(super) fn returns_used_up() -> Folder {
     let folder = Folder::new().with("intent.md", intent("draft"));
     (1..=3).fold(folder, |folder, number| {
         folder.with(
@@ -64,7 +64,7 @@ fn returns_used_up() -> Folder {
 }
 
 /// An open entry that a factory step wrote.
-fn step_entry(reason: &str, stage: &str) -> Folder {
+pub(super) fn step_entry(reason: &str, stage: &str) -> Folder {
     let entry = visit(1, reason, Some(1), "argani", "Question: a?\nContext: b.")
         .replace("Stage: needs-review", &format!("Stage: {stage}"));
     Folder::clean().visits(&[entry])
@@ -543,15 +543,15 @@ fn records_the_questions_of_an_escalation_once() {
 fn answers_in_a_child_process() {
     in_child(|actions, task| {
         let content = std::fs::read_to_string(task.folder.join("needs-human.md")).unwrap();
-        let reply = if content.contains("handover-uncertain") {
+        let reply = if task.folder.join("cancel-wanted").exists() {
+            Reply::Cancel
+        } else if content.contains("handover-uncertain") {
             Reply::Done {
                 link: None,
                 note: None,
             }
         } else if content.contains("protocol-approval") {
             Reply::Approve
-        } else if task.folder.join("cancel-wanted").exists() {
-            Reply::Cancel
         } else {
             Reply::Note("Fix the form.".to_owned())
         };

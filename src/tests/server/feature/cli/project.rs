@@ -24,6 +24,7 @@ fn tells_in_the_language_of_the_project_when_no_handover_was_saved() {
     assert!(!texts[1].contains(missing), "{}", texts[1]);
 }
 
+// req: FR-BRD-001 AC 1
 #[test]
 fn creates_the_home_that_the_variable_names_when_it_registers_the_first_project() {
     let mut fixture = Fixture::without_home();
@@ -44,6 +45,7 @@ fn creates_the_home_that_the_variable_names_when_it_registers_the_first_project(
     assert!(home.join("projects").is_dir() && home.join("events").is_dir());
 }
 
+// req: FR-BRD-002 AC 1
 #[test]
 fn registers_the_real_path_of_a_linked_directory_and_writes_nothing_into_it() {
     let fixture = Fixture::without_home();
@@ -64,6 +66,7 @@ fn registers_the_real_path_of_a_linked_directory_and_writes_nothing_into_it() {
     assert_eq!(fs::read(web.join("main.rs")).unwrap(), b"fn main() {}\n");
 }
 
+// req: FR-BRD-002 AC 2
 #[test]
 fn adds_a_directory_to_the_project_of_the_name_and_changes_no_other_key() {
     let fixture = Fixture::new();
@@ -102,6 +105,7 @@ fn updates_the_keys_that_are_sent_for_a_registered_directory() {
     assert_eq!(project_json(&fixture.home(), "web"), expected);
 }
 
+// req: FR-BRD-002 AC 3
 #[test]
 fn refuses_a_directory_that_holds_the_argani_home() {
     let mut fixture = Fixture::new();
@@ -201,6 +205,7 @@ fn says_who_holds_the_registry_when_it_waits_too_long() {
     );
 }
 
+// req: FR-BRD-016 AC 10
 #[test]
 fn registers_in_a_home_that_holds_only_the_office_file() {
     let fixture = Fixture::without_home();
@@ -214,6 +219,9 @@ fn registers_in_a_home_that_holds_only_the_office_file() {
     let output = fixture.call(&["hook", "before-write"], input.to_string().as_bytes());
 
     assert!(text(&output.stdout).contains("\"deny\""), "{output:?}");
+    // A damaged input makes a `hook-error` event.
+    fixture.call(&["hook", "before-write"], b"{");
+
     assert!(!fixture.home().join("events").exists());
     assert_eq!(data(&fixture), before);
     let (exit, value) = register(&fixture, &fixture.root.join("web"), &api_answers());
@@ -221,6 +229,7 @@ fn registers_in_a_home_that_holds_only_the_office_file() {
     assert!(fixture.home().join("home.json").is_file());
 }
 
+// req: FR-BRD-024 AC 2, FR-BRD-024 AC 3
 #[test]
 fn leaves_the_data_of_an_old_home_alone_until_it_is_renamed() {
     let fixture = Fixture::without_home();
@@ -417,6 +426,73 @@ fn takes_no_other_key_with_a_new_directory_of_a_project() {
         );
         let line = message(&value).lines().next().unwrap_or_default();
         assert!(line.contains(extra), "{line}");
+    }
+    assert_eq!(data(&fixture), before);
+}
+
+// req: FR-BRD-005 AC 1
+#[test]
+fn writes_only_the_keys_that_were_answered() {
+    let fixture = Fixture::new();
+    let api = fixture.root.join("api");
+    fs::create_dir(&api).unwrap();
+    let mut answers = api_answers();
+    answers["handover"] = json!("none");
+
+    let (exit, value) = register(&fixture, &api, &answers);
+
+    assert_eq!(exit, 0, "{value}");
+    let written = project_json(&fixture.home(), "api");
+    let keys: Vec<&str> = written
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, _)| key.as_str())
+        .collect();
+    let expected = [
+        "handover",
+        "name",
+        "paths",
+        "prefix",
+        "schemaVersion",
+        "verifyCommand",
+    ];
+    assert_eq!(keys, expected, "{written}");
+}
+
+/// The files of an Argani home of before 1.0.0.
+const OLD_FILES: [(&str, &str); 4] = [
+    ("projects/web/tasks/contact/request.md", "Add a page\n"),
+    ("projects/web/tasks/contact/answers.md", "- yes\n"),
+    ("projects/web/tasks/contact/mr.md", "# MR\n"),
+    (
+        "projects/web/tasks/contact/history.jsonl",
+        "{\"state\":1}\n",
+    ),
+];
+
+// req: FR-BRD-024 AC 1
+#[test]
+fn stops_every_subcommand_on_the_home_of_an_old_argani() {
+    let fixture = Fixture::without_home();
+    for (name, content) in OLD_FILES {
+        let file = fixture.home().join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    let before = fixture.files();
+    let home = fixture.home().display().to_string();
+
+    let exports: [(Vec<&str>, &str); 2] =
+        [(vec!["board", "--write"], ""), (vec!["board", "--all"], "")];
+    for (arguments, input) in every_subcommand().into_iter().chain(exports) {
+        let (exit, value) = fixture.json(&arguments, input);
+        assert_eq!(
+            (exit, key(&value)),
+            (3, "home-legacy-data"),
+            "{arguments:?}: {value}"
+        );
+        assert!(message(&value).contains(&home), "{value}");
     }
     assert_eq!(data(&fixture), before);
 }

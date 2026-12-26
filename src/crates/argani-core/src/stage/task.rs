@@ -75,18 +75,8 @@ pub(super) fn unreadable(files: &Files) -> Option<&str> {
 
 impl<'a> Task<'a> {
     pub(super) fn new(files: &'a Files, project: &'a Project) -> Self {
-        let criteria_limit = project
-            .setting("acLimit")
-            .and_then(|limit| limit.as_u64())
-            .and_then(|limit| u32::try_from(limit).ok())
-            .unwrap_or(DEFAULT_CRITERIA_LIMIT);
-        let human_reasons = project
-            .setting("humanActionReasons")
-            .and_then(|reasons| reasons.as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|reason| reason["name"].as_str())
-            .collect();
+        let criteria_limit = project.criteria_limit().unwrap_or(DEFAULT_CRITERIA_LIMIT);
+        let human_reasons = project.human_reasons();
         let names: Vec<&str> = files.keys().map(String::as_str).collect();
         let rounds = names
             .iter()

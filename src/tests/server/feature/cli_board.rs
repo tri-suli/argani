@@ -1,0 +1,160 @@
+//! `board` and `board --write`.
+
+use super::*;
+
+/// The board of a successful call: the projects with the codes of their tasks.
+fn tasks_shown(value: &Value) -> Vec<(String, Vec<String>)> {
+    let projects = value["data"]["projects"].as_array().into_iter().flatten();
+    projects
+        .map(|project| {
+            let tasks = project["tasks"].as_array().into_iter().flatten();
+            let codes = tasks.map(|task| task["code"].as_str().unwrap_or_default().to_owned());
+            let name = project["name"].as_str().unwrap_or_default().to_owned();
+            (name, codes.collect())
+        })
+        .collect()
+}
+
+/// A second project, `api`, with `API-7`.
+fn with_two_projects() -> Fixture {
+    let fixture = Fixture::new();
+    fixture.project("api", "API", &fixture.root.join("api"));
+    let task = fixture.home().join("projects/api/tasks/07-login");
+    fs::create_dir_all(&task).unwrap();
+    fs::write(task.join("request.md"), "Fix the login\n").unwrap();
+    fixture
+}
+
+#[test]
+fn shows_the_project_of_the_directory_or_every_project() {
+    let fixture = with_two_projects();
+    let web = ("web".to_owned(), vec!["WEB-12".to_owned()]);
+    let api = ("api".to_owned(), vec!["API-7".to_owned()]);
+
+    let (exit, one) = fixture.json(&["board"], "");
+    assert_eq!((exit, tasks_shown(&one)), (0, vec![web.clone()]));
+
+    for (arguments, text) in [
+        (["board", "--all"], ""),
+        (["board", "--from-skill"], "--all\n"),
+    ] {
+        let (exit, every) = fixture.json(&arguments, text);
+        let found = tasks_shown(&every);
+        assert_eq!((exit, found), (0, vec![api.clone(), web.clone()]));
+    }
+    let skill = fixture.json(&["board", "--from-skill"], "\n");
+    assert_eq!(skill, (0, one));
+    let outside = fixture.root.display().to_string();
+    let (exit, value) = fixture.json(&["board", "--dir", &outside], "");
+    assert_eq!((exit, key(&value)), (3, "project-not-registered"));
+    assert!(message(&value).contains(&outside));
+}
+
+// req: FR-BRD-001 AC 3
+#[test]
+fn shows_an_empty_board_without_creating_the_home() {
+    let fixture = Fixture::without_home();
+
+    let (exit, value) = fixture.json(&["board", "--all"], "");
+
+    assert_eq!(exit, 0);
+    assert_eq!(value["data"]["projects"], json!([]));
+    assert!(!fixture.home().exists());
+}
+
+// req: FR-BRD-012 AC 2
+#[test]
+fn leaves_every_file_as_it_is_however_often_the_board_is_shown() {
+    let fixture = with_two_projects();
+    let history = "{\"ts\":\"2026-03-01T09:00:00.000Z\"";
+    fs::write(fixture.task().join("history.jsonl"), history).unwrap();
+    let before = fixture.files();
+
+    for _ in 0..10 {
+        assert_eq!(fixture.json(&["board", "--all"], "").0, 0);
+    }
+
+    assert_eq!(fixture.files(), before);
+}
+
+#[test]
+fn warns_about_the_damaged_lines_of_a_history() {
+    let fixture = Fixture::new();
+    let history = fixture.task().join("history.jsonl");
+    fs::write(&history, "not json\n{\"ts\":\"2026").unwrap();
+
+    let (exit, value) = fixture.json(&["board"], "");
+
+    assert_eq!((exit, key(&value)), (0, "data-line-skipped"), "{value}");
+    assert_eq!(value["messages"].as_array().map(Vec::len), Some(1));
+    let shown = message(&value);
+    assert!(shown.starts_with("2 "), "{shown}");
+    assert!(shown.contains(&history.display().to_string()), "{shown}");
+}
+
+// req: FR-BRD-018 AC 3, FR-BRD-018 AC 4
+#[test]
+fn writes_the_derived_board_to_board_json_and_nothing_else() {
+    let fixture = with_two_projects();
+    let file = fixture.home().join("board.json");
+    let stale = json!({"projects": [{"name": "web", "tasks": [
+        {"code": "WEB-12", "stage": "done"}]}]});
+    fs::write(&file, stale.to_string()).unwrap();
+    let mut before = fixture.files();
+
+    let (_, shown) = fixture.json(&["board", "--all"], "");
+    let (exit, written) = fixture.json(&["board", "--write"], "");
+
+    let stage = &shown["data"]["projects"][1]["tasks"][0]["stage"];
+    assert_eq!(stage, "needs-intake");
+    assert_eq!((exit, &written["data"]), (0, &json!({})));
+    let content = fs::read(&file).unwrap();
+    let found: Value = serde_json::from_slice(&content).unwrap();
+    assert_eq!(found, shown["data"]);
+    let mut after = fixture.files();
+    before.remove(&file);
+    after.remove(&file);
+    assert_eq!(after, before);
+}
+
+#[test]
+fn reports_a_board_that_cannot_be_written() {
+    let fixture = Fixture::new();
+    let file = fixture.home().join("board.json");
+    fs::create_dir(&file).unwrap();
+
+    let (exit, value) = fixture.json(&["board", "--write"], "");
+
+    assert_eq!((exit, key(&value)), (3, "board-export-failed"), "{value}");
+    assert!(message(&value).contains(&file.display().to_string()));
+}
+
+#[test]
+fn creates_a_private_home_to_write_the_first_board() {
+    let fixture = Fixture::without_home();
+
+    let (exit, value) = fixture.json(&["board", "--write"], "");
+
+    assert_eq!(exit, 0, "{value}");
+    let home = fixture.home();
+    let mode = fs::metadata(&home).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    for entry in ["home.json", "projects", "events", "board.json"] {
+        assert!(home.join(entry).exists(), "{entry}");
+    }
+}
+
+#[test]
+fn replaces_the_board_file_as_a_whole() {
+    let fixture = Fixture::new();
+    let file = fixture.home().join("board.json");
+    let copy = fixture.root.join("old-board.json");
+    fs::write(&file, "old").unwrap();
+    // The same file under another name, which a write in place would change.
+    fs::hard_link(&file, &copy).unwrap();
+
+    assert_eq!(fixture.json(&["board", "--write"], "").0, 0);
+
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "old");
+    assert_ne!(fs::read_to_string(&file).unwrap(), "old");
+}

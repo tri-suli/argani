@@ -64,6 +64,12 @@ pub enum Refusal {
         criterion: String,
         seconds: u64,
     },
+    /// Another task is worked on in this project without a diff command.
+    NoDiffTaskActive {
+        task: TaskCode,
+        active: TaskCode,
+        title: String,
+    },
     /// The same action of the task holds its work marker.
     ActionRunning {
         task: TaskCode,
@@ -92,6 +98,7 @@ impl Refusal {
             Self::TimeLimitReasonMissing { .. } => key::TIME_LIMIT_REASON_MISSING,
             Self::Unreadable { .. } => key::TASK_UNREADABLE,
             Self::AcceptanceResultUnrecorded { .. } => key::ACCEPTANCE_RESULT_UNRECORDED,
+            Self::NoDiffTaskActive { .. } => key::NO_DIFF_TASK_ACTIVE,
             Self::ActionRunning { .. } => key::ACTION_RUNNING,
             Self::NotWaiting { .. } => key::TASK_NOT_WAITING,
             Self::AnswerInvalid { .. } => key::ANSWER_INVALID,

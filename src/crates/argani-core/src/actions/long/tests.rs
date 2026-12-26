@@ -45,7 +45,7 @@ fn quick(fixture: &Fixture) -> Result<Stage> {
     fixture.actions().long_action(
         &fixture.task,
         &run(),
-        |_| Ok(()),
+        |_, _| Ok(()),
         |_| Ok(()),
         |_, ()| Ok(note("done")),
     )
@@ -73,7 +73,7 @@ fn applies_the_result_of_work_on_an_unchanged_task() {
         .long_action(
             &fixture.task,
             &run(),
-            |_| Ok(()),
+            |_, _| Ok(()),
             |running| {
                 running.effects = outside("AC-1");
                 let folder = running.folder();
@@ -105,7 +105,7 @@ fn drops_the_result_and_records_the_command_when_the_task_is_cancelled() {
     let result = fixture.actions().long_action(
         &fixture.task,
         &run(),
-        |_| Ok(()),
+        |_, _| Ok(()),
         |running| {
             running.effects = outside("AC-1");
             assert!(!running.should_stop());
@@ -140,7 +140,7 @@ fn refuses_after_another_change_without_a_record_of_harmless_work() {
     let result = fixture.actions().long_action(
         &fixture.task,
         &run(),
-        |_| Ok(()),
+        |_, _| Ok(()),
         |_| {
             fixture.put("plan.md", "changed\n");
             Ok(())
@@ -160,7 +160,7 @@ fn runs_the_same_action_of_a_task_only_once_at_a_time() {
         .long_action(
             &fixture.task,
             &run(),
-            |_| Ok(()),
+            |_, _| Ok(()),
             |_| {
                 assert_eq!(
                     refusal(quick(&fixture)),
@@ -179,7 +179,7 @@ fn leaves_no_work_folder_after_a_refusal_or_a_failure() {
     let refused = fixture.actions().long_action(
         &fixture.task,
         &run(),
-        |_| Err(Refusal::NoteMissing.into()),
+        |_, _| Err(Refusal::NoteMissing.into()),
         |_| -> Result<()> { panic!("work after a refusal") },
         |_, ()| Ok(Plan::default()),
     );
@@ -187,7 +187,7 @@ fn leaves_no_work_folder_after_a_refusal_or_a_failure() {
     let failed = fixture.actions().long_action(
         &fixture.task,
         &run(),
-        |_| Ok(()),
+        |_, _| Ok(()),
         |_| -> Result<()> { Err(Refusal::NoteMissing.into()) },
         |_, ()| Ok(Plan::default()),
     );
@@ -236,7 +236,7 @@ fn never_applies_the_result_of_work_that_was_told_to_stop() {
     let refused = refusal(fixture.actions().long_action(
         &fixture.task,
         &run(),
-        |_| Ok(()),
+        |_, _| Ok(()),
         |running| {
             fixture.put("cancel.md", "x\n");
             assert!(running.should_stop());
@@ -265,7 +265,7 @@ fn does_not_take_a_task_that_cannot_be_read_for_a_changed_one() {
         .long_action(
             &fixture.task,
             &run(),
-            |_| Ok(()),
+            |_, _| Ok(()),
             |running| {
                 mode(0o000);
                 let stop = running.should_stop();
@@ -317,7 +317,7 @@ fn keeps_the_claim_and_the_work_folder_fresh_during_long_work() {
         .long_action(
             &fixture.task,
             &action,
-            |_| Ok(()),
+            |_, _| Ok(()),
             |running| {
                 let long_ago = SystemTime::now() - Duration::from_secs(600);
                 for second in 1..=130 {
@@ -356,7 +356,7 @@ fn refuses_a_session_that_another_one_holds_the_task_against() {
     let result = fixture.actions().long_action(
         &fixture.task,
         &action,
-        |_| Ok(()),
+        |_, _| Ok(()),
         |_| -> Result<()> { panic!("work after a refusal") },
         |_, ()| Ok(Plan::default()),
     );
@@ -374,7 +374,7 @@ fn records_nothing_when_the_work_folder_was_taken_as_stale() {
     let result = fixture.actions().long_action(
         &fixture.task,
         &run(),
-        |_| Ok(()),
+        |_, _| Ok(()),
         |running| {
             fs::remove_dir_all(running.folder()).unwrap();
             let part = running.apply_part("AC-1", |_| Ok(note("part")));
@@ -405,7 +405,7 @@ fn ignores_the_time_limit_and_the_file_that_others_write_meanwhile() {
         .long_action(
             &fixture.task,
             &action,
-            |_| Ok(()),
+            |_, _| Ok(()),
             |running| {
                 fixture.put("time-limit.md", "x\n");
                 fixture.put("review/round-1/review-code.md", "x\n");
@@ -424,7 +424,7 @@ fn reports_a_failure_of_work_on_a_cancelled_task_as_closed() {
     let result = fixture.actions().long_action(
         &fixture.task,
         &run(),
-        |_| Ok(()),
+        |_, _| Ok(()),
         |running| -> Result<()> {
             running.effects = outside("AC-1");
             fixture.actions().cancel(&fixture.task, None, Via::Cli)?;
@@ -452,7 +452,7 @@ fn records_each_part_and_only_discards_what_was_not_recorded() {
     let result = fixture.actions().long_action(
         &fixture.task,
         &run(),
-        |_| Ok(()),
+        |_, _| Ok(()),
         |running| {
             running.effects = outside("AC-1");
             running.apply_part("AC-1", |_| Ok(part("first")))?;
@@ -495,7 +495,7 @@ fn waits_a_minute_for_the_task_lock_before_it_gives_a_part_up() {
     let result = actions.long_action(
         &fixture.task,
         &run(),
-        |_| Ok(()),
+        |_, _| Ok(()),
         |running| {
             running.effects = outside("AC-1");
             let lock = Lock::Task {

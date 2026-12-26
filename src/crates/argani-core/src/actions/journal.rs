@@ -53,6 +53,11 @@ impl Actions<'_> {
         Ok(())
     }
 
+    /// Leaves a folder to delete after the output.
+    pub(super) fn discard(&self, discarded: Discarded) {
+        self.pending.discarded.borrow_mut().push(discarded);
+    }
+
     pub(super) fn warn_of(&self, warning: Option<home::Error>) {
         self.pending.warnings.borrow_mut().extend(warning);
     }

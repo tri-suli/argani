@@ -9,6 +9,7 @@ mod journal;
 mod links;
 mod long;
 pub mod redaction;
+mod snapshot;
 mod spec_check;
 mod split;
 #[cfg(test)]
@@ -20,5 +21,6 @@ pub use direction::{Target, Via};
 pub use framework::{Actions, Error, Refusal, Result};
 pub use journal::Pending;
 pub use links::{LinkChange, LinkReport};
+pub use snapshot::SnapshotOutcome;
 pub use split::SplitReport;
 pub use waiting::{Answer, AnswerProblem, QuestionReply, Reply};

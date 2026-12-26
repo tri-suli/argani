@@ -34,7 +34,7 @@ fn quick(fixture: &Fixture) -> super::Result<Stage> {
             name: "run",
             ..LongAction::default()
         },
-        |_| Ok(()),
+        |_, _| Ok(()),
         |_| Ok(()),
         |_, ()| Ok(Default::default()),
     )
@@ -129,7 +129,7 @@ fn stops_at_a_task_or_a_work_folder_that_cannot_be_used() {
             name: "run",
             ..LongAction::default()
         },
-        |_| Ok(()),
+        |_, _| Ok(()),
         |_| Ok(()),
         |_, ()| Ok(Default::default()),
     )));

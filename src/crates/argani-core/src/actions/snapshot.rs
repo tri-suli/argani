@@ -1,0 +1,269 @@
+//! Making the snapshot of a project without a diff command (FR-BRD-021): reserved under the
+//! task and project locks, built without a lock, and published under both again. The
+//! reservation makes its task the only one that is worked on in the project.
+
+use std::cell::RefCell;
+use std::path::Path;
+
+use argani_messages::key;
+use argani_platform::clock;
+use argani_platform::lock::{Lock, LockGuard};
+use serde_json::Value;
+
+use crate::factory::{ClaimFile, SessionId};
+use crate::home::{Event, FoundTask, History, Project, TaskCode, TaskData, request_title};
+use crate::snapshot::{self, Marker, Status};
+use crate::stage::{self, Stage};
+
+use super::aftermath::Discarded;
+use super::direction::open;
+use super::framework::{Actions, Current, Plan, Refusal, Result, Write};
+use super::long::{LongAction, WORK_FOLDERS};
+
+/// The role of the agent that changes the files of the project.
+const BUILDER: &str = "builder";
+
+/// What `create_snapshot` did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotOutcome {
+    /// The snapshot of the task is usable and stays.
+    Kept,
+    /// `recreated` is the warning `snapshot-recreated`: changes of an earlier Build are not in
+    /// the new snapshot.
+    Created { recreated: bool },
+}
+
+/// What the history and the claim say about Builds.
+struct Builds {
+    current_started: bool,
+    earlier_ran: bool,
+}
+
+impl Actions<'_> {
+    pub fn create_snapshot(
+        &self,
+        task: &FoundTask,
+        session: Option<&SessionId>,
+    ) -> Result<SnapshotOutcome> {
+        self.home.ensure()?;
+        let project_folder = self.home.project_folder(&task.project);
+        let data = TaskData::read(&task.folder, &task.code)?;
+        let root = Path::new(&data.project_root);
+        let code = task.code.to_string();
+        // Checked without a lock: reading every copy may take long.
+        if Marker::check_usable(&project_folder, &code, root).is_ok() {
+            let task_lock = self.acquire(&self.task_lock_of(task))?;
+            if let Some(session) = session {
+                let claim = self.home.task_claim(task, &task_lock);
+                claim.check(self.now(), session)?;
+            }
+            open(task, &self.current(task)?)?;
+            return Ok(SnapshotOutcome::Kept);
+        }
+        let project = self.home.project(&task.project)?;
+        let ignore = texts(&project, "snapshotIgnore");
+        let reserved = RefCell::new(None);
+        let mut recreated = false;
+        let action = LongAction {
+            name: "create-snapshot",
+            session,
+            ignored: None,
+        };
+        let done = self.long_action(
+            task,
+            &action,
+            |current, work| {
+                let work_dir = work
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned());
+                let marker = self.reserve(task, current, &project, root, work_dir)?;
+                reserved.replace(Some(marker));
+                Ok(())
+            },
+            // shortcut: the copy is not stopped and keeps no claim fresh while it runs; check
+            // `should_stop` inside it if a copy ever takes minutes.
+            |running| Ok(snapshot::create(root, &ignore, running.folder())?),
+            |current, size| {
+                let Some(marker) = reserved.borrow().clone() else {
+                    return Ok(Plan::default());
+                };
+                let builds = self.builds(task, current.snapshot.revision())?;
+                recreated = builds.earlier_ran;
+                let work = self.home.root().join(WORK_FOLDERS);
+                let work = work.join(marker.work_dir.as_deref().unwrap_or_default());
+                let ready = Marker {
+                    status: Status::Ready,
+                    work_dir: None,
+                    created_at: clock::rfc3339(self.now()),
+                    size_bytes: Some(size),
+                    ..marker
+                };
+                let project_lock = self.project_lock(task)?;
+                snapshot::publish(&work, &project_folder, &ready, &project_lock)?;
+                self.discard(Discarded::Trash(project_folder.clone()));
+                let notice = recreated.then(|| {
+                    Write::Event(Event::Notice {
+                        key: key::SNAPSHOT_RECREATED.name().to_owned(),
+                        criteria: None,
+                    })
+                });
+                Ok(Plan {
+                    writes: notice.into_iter().collect(),
+                    ..Plan::default()
+                })
+            },
+        );
+        match done {
+            Ok(_) => Ok(SnapshotOutcome::Created { recreated }),
+            Err(error) => {
+                // A failure of the release leaves what a stopped process leaves: a
+                // reservation that the next run takes over.
+                if let Some(marker) = reserved.into_inner() {
+                    let _ = self.release(task, &marker);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// The prepare phase, under the task lock: checks the active task and reserves the project.
+    fn reserve(
+        &self,
+        task: &FoundTask,
+        current: &Current,
+        project: &Project,
+        root: &Path,
+        work_dir: Option<String>,
+    ) -> Result<Marker> {
+        open(task, current)?;
+        if project
+            .setting("diffCommand")
+            .is_some_and(|value| !value.is_null())
+        {
+            let column = current.stage.column();
+            let task = task.code.clone();
+            return Err(Refusal::NotAllowed { task, column }.into());
+        }
+        let project_folder = self.home.project_folder(&task.project);
+        let project_lock = self.project_lock(task)?;
+        let code = task.code.to_string();
+        let found = match Marker::read(&project_folder) {
+            // A damaged one names no task and may be replaced.
+            Err(snapshot::Error::Invalid { .. }) => None,
+            found => found?,
+        };
+        if let Some(other) = found.as_ref().filter(|marker| marker.task != code) {
+            if let Some((active, title)) = self.active_task(project, &other.task)? {
+                return Err(Refusal::NoDiffTaskActive {
+                    task: task.code.clone(),
+                    active,
+                    title,
+                }
+                .into());
+            }
+            snapshot::remove(&project_folder, &project_lock)?;
+            self.discard(Discarded::Trash(project_folder.clone()));
+        }
+        let own = found.as_ref().filter(|marker| marker.task == code);
+        let revision = current.snapshot.revision();
+        // A reservation of this task is what a stopped run left, so no Build can have run.
+        if own.is_none_or(|marker| marker.status == Status::Ready)
+            && self.builds(task, revision)?.current_started
+        {
+            let file = snapshot::snapshot_folder(&project_folder);
+            return Err(snapshot::Error::Invalid { file }.into());
+        }
+        let marker = Marker {
+            schema_version: snapshot::SCHEMA_VERSION,
+            task: code,
+            work_tree: root.to_owned(),
+            revision,
+            status: Status::Reserved,
+            work_dir,
+            created_at: clock::rfc3339(self.now()),
+            size_bytes: None,
+            other: own.map(|marker| marker.other.clone()).unwrap_or_default(),
+        };
+        marker.write(&project_folder)?;
+        // The folder of the run that left the old reservation, or of the one that was removed.
+        if let Some(old) = found.and_then(|marker| marker.work_dir) {
+            self.discard(Discarded::Work(
+                self.home.root().join(WORK_FOLDERS).join(old),
+            ));
+        }
+        Ok(marker)
+    }
+
+    /// Takes away the reservation of this run, and no other.
+    fn release(&self, task: &FoundTask, reservation: &Marker) -> Result<()> {
+        let _task_lock = self.acquire(&self.task_lock_of(task))?;
+        let project_lock = self.project_lock(task)?;
+        let project_folder = self.home.project_folder(&task.project);
+        let ours = Marker::read(&project_folder)?.is_some_and(|marker| {
+            marker.task == reservation.task && marker.work_dir == reservation.work_dir
+        });
+        if ours {
+            snapshot::remove(&project_folder, &project_lock)?;
+            self.discard(Discarded::Trash(project_folder));
+        }
+        Ok(())
+    }
+
+    fn project_lock(&self, task: &FoundTask) -> Result<LockGuard<'_>> {
+        let project = task.project.clone();
+        self.acquire(&Lock::Project { project })
+    }
+
+    /// The code and title of the task that `code` names, while it is neither gone, Done, nor
+    /// cancelled.
+    fn active_task(&self, project: &Project, code: &str) -> Result<Option<(TaskCode, String)>> {
+        let Some(code) = TaskCode::parse(code) else {
+            return Ok(None);
+        };
+        let folders = self.home.task_folders(&project.name)?;
+        let Some(folder) = folders
+            .into_iter()
+            .find(|folder| folder.number == Some(code.number))
+        else {
+            return Ok(None);
+        };
+        let snapshot = crate::home::TaskSnapshot::read(&folder.path)?;
+        let closed = matches!(
+            stage::derive(Some(&snapshot), Some(project)),
+            Stage::Done | Stage::Cancelled
+        );
+        Ok((!closed).then(|| (code, request_title(&folder.path))))
+    }
+
+    fn builds(&self, task: &FoundTask, revision: u32) -> Result<Builds> {
+        let history = History::read(&task.folder)?;
+        let mut runs: Vec<(String, u32)> = history
+            .entries
+            .into_iter()
+            .filter_map(|entry| match entry.event {
+                Event::Run(record) => Some((record.run.step.role, record.run.step.revision)),
+                _ => None,
+            })
+            .collect();
+        if let ClaimFile::Present(claim) = self.home.read_claim(&task.project, task.code.number)? {
+            let running = claim.running_agents.into_iter();
+            runs.extend(running.map(|agent| (agent.run.step.role, agent.run.step.revision)));
+        }
+        let builder = |wanted: &dyn Fn(u32) -> bool| {
+            runs.iter().any(|(role, of)| role == BUILDER && wanted(*of))
+        };
+        Ok(Builds {
+            current_started: builder(&|of| of == revision),
+            earlier_ran: builder(&|of| of < revision),
+        })
+    }
+}
+
+fn texts(project: &Project, key: &str) -> Vec<String> {
+    let list = project.setting(key).and_then(Value::as_array);
+    let texts = list.into_iter().flatten().filter_map(Value::as_str);
+    texts.map(str::to_owned).collect()
+}
+
+#[cfg(test)]
+mod tests;

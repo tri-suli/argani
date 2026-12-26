@@ -1,0 +1,220 @@
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+
+use super::super::testing::{Fixture, fixture, fixture_with, refusal};
+use super::*;
+use crate::actions::Error;
+use crate::stage::tests::Folder;
+
+/// A task with a project folder of one file, without a diff command.
+fn task() -> Fixture {
+    of(fixture(Folder::spec_approved()))
+}
+
+fn of(task: Fixture) -> Fixture {
+    let root = root(&task);
+    fs::write(root.join("a.txt"), "a\n").unwrap();
+    let data = json!({
+        "schemaVersion": 1, "createdAt": "2026-12-01T10:00:00.000Z",
+        "workingDirectory": root, "projectRoot": root, "continues": null,
+        "continuesEdited": false, "splitFrom": null, "splitIndex": null,
+        "splitReason": null, "after": [], "requestLanguage": null,
+    });
+    task.put("task.json", &data.to_string());
+    task
+}
+
+fn root(task: &Fixture) -> PathBuf {
+    task.home.project("web").unwrap().paths[0].clone()
+}
+
+fn project_folder(task: &Fixture) -> PathBuf {
+    task.home.project_folder("web")
+}
+
+fn marker(task: &Fixture) -> Option<Marker> {
+    Marker::read(&project_folder(task)).unwrap()
+}
+
+fn builder_runs(task: &Fixture, revision: u32) {
+    let at = "2026-12-05T10:00:00.000Z";
+    let run = json!({
+        "run": 1, "role": "builder", "agent": "argani:builder", "mode": null, "paths": null,
+        "scope": null, "criteria": null, "stage": "needs-build", "round": null,
+        "revision": revision, "model": null, "startedAt": at, "returnCount": 0, "write": [],
+    });
+    let claim = json!({
+        "schemaVersion": 1, "session": "a".repeat(32), "agentSession": null, "claimedAt": at,
+        "lastActivityAt": at, "hookCheckedAt": at, "waiting": false, "waitUntil": null,
+        "runningAgents": [run],
+    });
+    let file = task.home.claim_file("web", 1);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, claim.to_string()).unwrap();
+}
+
+/// A snapshot entry of another task or of a stopped run.
+fn reservation(task: &Fixture, code: &str) {
+    let marker = Marker {
+        schema_version: snapshot::SCHEMA_VERSION,
+        task: code.to_owned(),
+        work_tree: root(task),
+        revision: 0,
+        status: Status::Reserved,
+        work_dir: Some("0123456789abcdef".to_owned()),
+        created_at: "2026-12-05T10:00:00.000Z".to_owned(),
+        size_bytes: None,
+        other: serde_json::Map::new(),
+    };
+    marker.write(&project_folder(task)).unwrap();
+}
+
+fn create(task: &Fixture) -> Result<SnapshotOutcome> {
+    let actions = task.actions();
+    let outcome = actions.create_snapshot(&task.task, None);
+    actions.after_output().unwrap();
+    outcome
+}
+
+fn created() -> SnapshotOutcome {
+    SnapshotOutcome::Created { recreated: false }
+}
+
+fn left_behind(task: &Fixture) -> Vec<String> {
+    let entries = fs::read_dir(project_folder(task)).unwrap().flatten();
+    entries
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".trash-"))
+        .collect()
+}
+
+// req: FR-BRD-021 AC 1
+#[test]
+fn publishes_a_snapshot_and_keeps_a_usable_one() {
+    let task = task();
+    assert_eq!(create(&task).unwrap(), created());
+    let folder = snapshot::snapshot_folder(&project_folder(&task));
+    assert_eq!(
+        fs::read_to_string(folder.join("files/a.txt")).unwrap(),
+        "a\n"
+    );
+    assert!(folder.join("manifest.json").exists());
+    let found = marker(&task).unwrap();
+    assert_eq!(
+        (found.task.as_str(), found.status),
+        ("WEB-1", Status::Ready)
+    );
+    assert_eq!(found.size_bytes, Some(2));
+    assert_eq!(fs::read_dir(root(&task)).unwrap().count(), 1);
+    fs::write(root(&task).join("a.txt"), "b\n").unwrap();
+    assert_eq!(create(&task).unwrap(), SnapshotOutcome::Kept);
+    assert_eq!(
+        fs::read_to_string(folder.join("files/a.txt")).unwrap(),
+        "a\n"
+    );
+}
+
+// req: FR-BRD-021 AC 6
+#[test]
+fn works_on_one_task_of_a_project_at_a_time() {
+    let task = task();
+    let other = task.home.tasks_folder("web").join("02-b");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("request.md"), "# Request: Other\n").unwrap();
+    reservation(&task, "WEB-2");
+    let refused = refusal(create(&task));
+    assert!(
+        matches!(refused, Refusal::NoDiffTaskActive { .. }),
+        "{refused:?}"
+    );
+    assert_eq!(marker(&task).unwrap().task, "WEB-2");
+    fs::remove_dir_all(other).unwrap();
+    assert_eq!(create(&task).unwrap(), created());
+    assert_eq!(marker(&task).unwrap().task, "WEB-1");
+}
+
+// req: FR-BRD-021 AC 5
+#[test]
+fn takes_over_the_reservation_that_a_stopped_run_left() {
+    let task = task();
+    reservation(&task, "WEB-1");
+    let old = task.home.root().join("tmp/0123456789abcdef");
+    fs::create_dir_all(&old).unwrap();
+    assert_eq!(create(&task).unwrap(), created());
+    assert!(!old.exists());
+    assert_eq!(left_behind(&task), Vec::<String>::new());
+}
+
+#[test]
+fn releases_the_reservation_when_the_work_fails() {
+    let task = task();
+    let secret = root(&task).join("b.txt");
+    fs::write(&secret, "b\n").unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+    let result = create(&task);
+    assert!(matches!(result, Err(Error::Snapshot(_))), "{result:?}");
+    assert_eq!(marker(&task), None);
+    assert_eq!(
+        fs::read_dir(task.home.root().join("tmp")).unwrap().count(),
+        0
+    );
+}
+
+// req: FR-BRD-021 AC 10
+#[test]
+fn does_not_remake_a_snapshot_once_the_build_of_the_revision_has_run() {
+    let task = task();
+    task.put("revisions/1/revise-note.md", "x\n");
+    create(&task).unwrap();
+    let manifest = snapshot::snapshot_folder(&project_folder(&task)).join("manifest.json");
+    fs::remove_file(manifest).unwrap();
+    builder_runs(&task, 1);
+    let result = create(&task);
+    assert!(
+        matches!(
+            result,
+            Err(Error::Snapshot(snapshot::Error::Invalid { .. }))
+        ),
+        "{result:?}"
+    );
+}
+
+// req: FR-BRD-021 AC 11
+#[test]
+fn warns_when_the_changes_of_an_earlier_build_are_left_out() {
+    let task = task();
+    create(&task).unwrap();
+    builder_runs(&task, 0);
+    task.put("revisions/1/revise-note.md", "x\n");
+    let manifest = snapshot::snapshot_folder(&project_folder(&task)).join("manifest.json");
+    fs::write(manifest, "damaged").unwrap();
+    assert_eq!(
+        create(&task).unwrap(),
+        SnapshotOutcome::Created { recreated: true }
+    );
+    assert!(task.history().entries.iter().any(|entry| matches!(
+        &entry.event,
+        Event::Notice { key, .. } if key == "snapshot-recreated"
+    )));
+    assert_eq!(marker(&task).unwrap().revision, 1);
+    assert_eq!(left_behind(&task), Vec::<String>::new());
+}
+
+#[test]
+fn makes_no_snapshot_for_a_project_with_a_diff_command_or_a_closed_task() {
+    let setting: Value = json!({"diffCommand": "git diff"});
+    let diffed = of(fixture_with(Folder::spec_approved(), setting));
+    let refused = refusal(create(&diffed));
+    assert!(matches!(refused, Refusal::NotAllowed { .. }), "{refused:?}");
+    assert_eq!(marker(&diffed), None);
+    let closed = task();
+    closed.put("cancel.md", "x\n");
+    assert!(matches!(
+        refusal(create(&closed)),
+        Refusal::TaskClosed { .. }
+    ));
+    assert_eq!(marker(&closed), None);
+}

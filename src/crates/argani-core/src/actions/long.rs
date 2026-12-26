@@ -1,9 +1,6 @@
 //! Actions whose work may take long (FR-ARC-005): prepared under the task lock, run without any
 //! lock but their work marker, and applied only when the task is still as it was.
 
-// Its callers are the long actions, the first of which is not written yet.
-#![cfg_attr(not(test), expect(dead_code))]
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -33,6 +30,7 @@ const PART_LOCK_LIMIT: Duration = Duration::from_secs(60);
 pub(super) enum Effects {
     #[default]
     None,
+    #[cfg_attr(not(test), expect(dead_code))] // no action of this layer runs a command yet
     /// A command of the project; `criteria` are those that it proves.
     Outside { criteria: Option<Vec<String>> },
 }
@@ -83,6 +81,8 @@ impl<'a> Running<'a> {
         self.stopped
     }
 
+    // Its caller is `task run-acceptance`, which needs the steps of the factory.
+    #[cfg_attr(not(test), expect(dead_code))]
     /// Records one finished part of the work while the rest goes on. What the task looks like
     /// after it is what the next part is compared with.
     pub(super) fn apply_part(
@@ -210,7 +210,7 @@ impl Actions<'_> {
         &self,
         task: &FoundTask,
         action: &LongAction,
-        prepare: impl FnOnce(&Current) -> Result<()>,
+        prepare: impl FnOnce(&Current, &Path) -> Result<()>,
         work: impl FnOnce(&mut Running) -> Result<T>,
         apply: impl FnOnce(&Current, T) -> Result<Plan>,
     ) -> Result<Stage> {
@@ -221,7 +221,6 @@ impl Actions<'_> {
             claim.check(self.now(), session)?;
         }
         let current = self.current(task)?;
-        prepare(&current)?;
         let marker = Lock::Work {
             project: task.project.clone(),
             number: task.code.number,
@@ -234,11 +233,16 @@ impl Actions<'_> {
             .ok_or_else(|| Refusal::ActionRunning {
                 task: task.code.clone(),
             })?;
+        let folder = self.work_folder()?;
+        // After the marker, so that a second run cannot undo what this one prepares.
+        prepare(&current, &folder).inspect_err(|_| {
+            let _ = fs::remove_dir_all(&folder);
+        })?;
         let mut running = Running {
             actions: self,
             task,
             action,
-            folder: self.work_folder()?,
+            folder,
             before: (current.stage.clone(), BTreeMap::new()),
             beat: self.now(),
             stopped: false,

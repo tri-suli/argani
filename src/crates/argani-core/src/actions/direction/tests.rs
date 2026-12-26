@@ -828,3 +828,15 @@ fn timeless(text: &str) -> String {
     }
     words.join("\"")
 }
+
+/// A `link` of a stopped cancellation records the summary and leaves the snapshot.
+#[test]
+fn takes_away_the_snapshot_that_a_cancelled_task_still_has() {
+    let task = building();
+    task.actions().cancel(&task.task, None, Via::Cli).unwrap();
+    let project = snapshot_of(&task, "WEB-1");
+
+    task.actions().sync(&task.task, None).unwrap();
+
+    assert!(!project.join("snapshot.json").exists());
+}

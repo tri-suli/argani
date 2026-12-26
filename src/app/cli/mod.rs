@@ -1,5 +1,6 @@
 //! Command line interface: turns results of the core into machine output and exit codes.
 
+pub mod agent_input;
 pub mod answer;
 pub mod arguments;
 pub mod call;

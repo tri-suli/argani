@@ -19,6 +19,7 @@ mod arguments;
 mod cli_actions;
 mod cli_board;
 mod cli_command;
+mod cli_factory;
 mod cli_help;
 mod cli_project;
 mod cli_task;
@@ -462,7 +463,7 @@ fn finds_the_task_by_code_or_slug() {
     assert_eq!(code.0, 0);
 }
 
-const BUILT: [&[&str]; 7] = [
+const BUILT: [&[&str]; 10] = [
     &["board"],
     &["check"],
     &["project", "register"],
@@ -470,6 +471,9 @@ const BUILT: [&[&str]; 7] = [
     &["task", "command"],
     &["task", "approve"],
     &["task", "create-snapshot"],
+    &["factory", "split"],
+    &["factory", "time-limit"],
+    &["factory", "record-link"],
 ];
 
 #[test]

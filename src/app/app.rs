@@ -231,23 +231,23 @@ fn factory(action: Factory, call: &mut Call) -> Result<Answer, Answer> {
             commands::factory::report_run::run(call)
         }
         Factory::Split(reported) => {
-            call.input(&reported.input)?;
-            call.task(&reported.claimed.task)?;
-            commands::factory::split::run(call)
+            let input = call.input(&reported.input)?;
+            let found = call.task(&reported.claimed.task)?;
+            commands::factory::split::run(call, &found, &reported.claimed.session, &input)
         }
         Factory::TimeLimit(reported) => {
-            call.input(&reported.input)?;
-            call.task(&reported.claimed.task)?;
-            commands::factory::time_limit::run(call)
+            let input = call.input(&reported.input)?;
+            let found = call.task(&reported.claimed.task)?;
+            commands::factory::time_limit::run(call, &found, &reported.claimed.session, &input)
         }
         Factory::Release(claimed) => {
             call.task(&claimed.task)?;
             commands::factory::release::run(call)
         }
         Factory::RecordLink(reported) => {
-            call.input(&reported.input)?;
-            call.task(&reported.claimed.task)?;
-            commands::factory::record_link::run(call)
+            let input = call.input(&reported.input)?;
+            let found = call.task(&reported.claimed.task)?;
+            commands::factory::record_link::run(call, &found, &reported.claimed.session, &input)
         }
     })
 }

@@ -274,6 +274,18 @@ fn refuses_an_origin_that_cannot_be_one() {
     assert_eq!((exit, key(&value)), (3, "task-not-found"), "{value}");
 }
 
+/// What the board says of the tasks `WEB-7` and `WEB-12`.
+fn linked(fixture: &Fixture) -> (Value, u64) {
+    let (exit, value) = fixture.json(&["board"], "");
+    assert_eq!(exit, 0, "{value}");
+    let project = &value["data"]["projects"][0];
+    let tasks = project["tasks"].as_array().unwrap();
+    let origin = tasks.iter().find(|task| task["code"] == "WEB-7");
+    let origin = origin.unwrap_or_else(|| panic!("{value}"));
+    let fixes = origin["metrics"]["fixTasks"].as_u64().unwrap();
+    (origin["continuedBy"].clone(), fixes)
+}
+
 fn links(fixture: &Fixture) -> usize {
     let history = read(fixture, "history.jsonl");
     let entries = history.lines().filter_map(|l| serde_json::from_str(l).ok());
@@ -284,6 +296,41 @@ fn links(fixture: &Fixture) -> usize {
 
 fn task_data(fixture: &Fixture) -> Value {
     serde_json::from_str(&read(fixture, "task.json")).unwrap()
+}
+
+// req: FR-BRD-010 AC 3
+#[test]
+fn keeps_a_link_of_intake_as_the_human_left_it() {
+    let fixture = task_fixture();
+    done_task(&fixture, "07-old");
+    let report = r#"{"code":"WEB-7","kind":"follow-up","reason":"Melanjutkan WEB-7."}"#;
+    let record = ["factory", "record-link", "WEB-12", "--session", SESSION];
+    let (exit, value) = fixture.json(&record, report);
+    assert_eq!(
+        (exit, &value["data"]["recorded"]),
+        (0, &json!(true)),
+        "{value}"
+    );
+    assert_eq!(key(&value), "task-link-detected", "{value}");
+
+    assert_eq!(command(&fixture, "link WEB-12 --type fix").0, 0);
+    assert_eq!(task_data(&fixture)["continues"]["kind"], "fix");
+    assert_eq!(linked(&fixture).1, 1);
+    assert_eq!(command(&fixture, "link WEB-12 --remove WEB-7").0, 0);
+    assert_eq!(linked(&fixture).1, 0);
+    assert_eq!(links(&fixture), 3);
+
+    let (exit, value) = fixture.json(&record, report);
+    assert_eq!(
+        (exit, &value["data"]["recorded"]),
+        (0, &json!(false)),
+        "{value}"
+    );
+    let stored = task_data(&fixture);
+    assert_eq!(
+        (&stored["continues"], &stored["continuesEdited"]),
+        (&Value::Null, &json!(true))
+    );
 }
 
 // req: FR-BRD-010 AC 6

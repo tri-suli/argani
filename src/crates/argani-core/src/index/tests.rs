@@ -443,6 +443,29 @@ fn gives_nothing_once_a_project_file_reads_otherwise_than_it_did() {
 }
 
 #[test]
+fn fills_a_database_with_other_tables_anew() {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "First");
+    refreshed(&home).unwrap();
+    let kept = rows(&home);
+    let database = Connection::open(home.index_file()).unwrap();
+    database
+        .execute_batch(
+            "DROP TABLE source; CREATE TABLE source (ledger_bytes INTEGER NOT NULL);
+            INSERT INTO source VALUES (0); DROP TABLE task; CREATE TABLE task (code TEXT);
+            PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    drop(database);
+    assert_eq!(read(&home), None);
+
+    refreshed(&home).unwrap();
+
+    assert_eq!(rows(&home), kept);
+    assert_eq!(read(&home).map(|tasks| tasks.len()), Some(1));
+}
+
+#[test]
 fn takes_a_link_that_leads_to_itself_for_nothing() {
     let (_folder, home, directory) = web();
     create(&home, &directory, "First");

@@ -20,7 +20,7 @@ use crate::home::{
 use crate::ledger;
 
 /// Another number means other tables; such a database is emptied and filled again.
-const INDEX_SCHEMA_VERSION: i64 = 2;
+const INDEX_SCHEMA_VERSION: i64 = 1;
 /// How long SQLite waits for another writer.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(1);
 

@@ -362,6 +362,7 @@ fn gives_nothing_from_an_index_that_is_not_the_one_it_writes() {
     for damage in [
         "PRAGMA user_version = 99",
         "UPDATE source SET ledger_bytes = 1",
+        "UPDATE source SET folders = 'x'",
         "UPDATE task SET continues_kind = 'x'",
         "ALTER TABLE task DROP COLUMN title",
         "DROP TABLE source",
@@ -376,6 +377,48 @@ fn gives_nothing_from_an_index_that_is_not_the_one_it_writes() {
     }
     fs::write(home.index_file(), "not a database").unwrap();
     assert_eq!(read(&home), None);
+}
+
+#[test]
+fn gives_nothing_after_a_task_that_it_could_not_take_in() -> Result<()> {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "First");
+    let locks = locks(&home);
+    let tasks = home.lock_tasks(&locks, &holder(), "web").unwrap();
+    let new = NewTask {
+        request: "Second",
+        working_directory: &directory,
+        project_root: &directory,
+        link: NewLink::None,
+    };
+    let prepared = tasks.prepare(&new)?;
+    // Another action reads the ledger with the new number but without the folder.
+    refreshed(&home)?;
+    let database = Connection::open(home.index_file()).unwrap();
+    database.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    let (_, warning) = prepared.publish()?;
+
+    drop(database);
+    assert!(warning.is_some());
+    assert_eq!(read(&home), None);
+    Ok(())
+}
+
+#[test]
+fn gives_nothing_while_the_task_folders_are_others_than_it_read() -> Result<()> {
+    let (folder, home, directory) = web();
+    let (task, _) = create(&home, &directory, "First");
+    summarise(&home, &summary("WEB-1"));
+    let away = folder.path().join("away");
+    fs::rename(&task.folder, &away).unwrap();
+    refreshed(&home)?;
+    assert_eq!(read(&home).unwrap()[0].folder, None);
+
+    fs::rename(&away, &task.folder).unwrap();
+
+    assert_eq!(read(&home), None);
+    Ok(())
 }
 
 #[test]

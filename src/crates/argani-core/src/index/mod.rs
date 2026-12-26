@@ -14,18 +14,20 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
-use crate::home::{ArganiHome, Error, LinkKind, Result, TaskCode, TaskData, request_title};
+use crate::home::{
+    ArganiHome, Error, LinkKind, Result, TaskCode, TaskData, TaskFolder, request_title,
+};
 use crate::ledger;
 
 /// Another number means other tables; such a database is emptied and filled again.
-const INDEX_SCHEMA_VERSION: i64 = 1;
+const INDEX_SCHEMA_VERSION: i64 = 2;
 /// How long SQLite waits for another writer.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// A task whose folder exists has `folder`; one whose folder is gone has the fields of its last
 /// summary. No column or stage of an existing task is kept, so the folder stays its only source.
 const TABLES: &str = "DROP TABLE IF EXISTS source;
-CREATE TABLE source (ledger_bytes INTEGER NOT NULL);
+CREATE TABLE source (ledger_bytes INTEGER NOT NULL, folders TEXT NOT NULL);
 DROP TABLE IF EXISTS task;
 CREATE TABLE task (
     code TEXT NOT NULL,
@@ -80,9 +82,16 @@ pub struct IndexedTask {
     pub cancelled: Option<bool>,
 }
 
-/// The rows of the index, with the length and the damaged lines of the ledger that they were
-/// read with.
-fn rows(home: &ArganiHome) -> Result<(Vec<IndexedTask>, u64, usize)> {
+/// The names of the task folders of each project.
+type Folders = BTreeMap<String, Vec<String>>;
+
+fn names_of(folders: &[TaskFolder]) -> Vec<String> {
+    folders.iter().map(|folder| folder.name.clone()).collect()
+}
+
+/// The rows of the index, with the task folders and the length and the damaged lines of the
+/// ledger that they were read with.
+fn rows(home: &ArganiHome) -> Result<(Vec<IndexedTask>, Folders, u64, usize)> {
     let ledger = ledger::read(home)?;
     let tasks = ledger.tasks();
     let registered = home.projects()?;
@@ -150,16 +159,25 @@ fn rows(home: &ArganiHome) -> Result<(Vec<IndexedTask>, u64, usize)> {
             });
         }
     }
-    Ok((rows, ledger.bytes, ledger.skipped_lines))
+    let folders = projects
+        .into_iter()
+        .map(|(name, (_, folders))| (name.to_owned(), names_of(&folders)))
+        .collect();
+    Ok((rows, folders, ledger.bytes, ledger.skipped_lines))
 }
 
-fn replace(database: &Connection, rows: &str, ledger_bytes: u64) -> rusqlite::Result<()> {
+fn replace(
+    database: &Connection,
+    rows: &str,
+    folders: &str,
+    ledger_bytes: u64,
+) -> rusqlite::Result<()> {
     database
         .execute_batch(TABLES)
         .and_then(|()| {
             // A file length always fits.
             let bytes = i64::try_from(ledger_bytes).unwrap_or(i64::MAX);
-            database.execute("INSERT INTO source VALUES (?1)", [bytes])
+            database.execute("INSERT INTO source VALUES (?1, ?2)", (bytes, folders))
         })
         .and_then(|_| database.execute(INSERT, [rows]))
         .and_then(|_| database.pragma_update(None, "user_version", INDEX_SCHEMA_VERSION))
@@ -185,13 +203,14 @@ fn fill(database: &mut Connection, home: &ArganiHome) -> std::result::Result<usi
             message: "the index has another schema".to_owned(),
         });
     }
-    let (rows, ledger_bytes, skipped_lines) = rows(home).map_err(|error| Failure {
+    let (rows, folders, ledger_bytes, skipped_lines) = rows(home).map_err(|error| Failure {
         damage: false,
         message: format!("{error:?}"),
     })?;
     // Rows of strings and flags always serialize; SQLite would reject an empty text anyway.
     let rows = serde_json::to_string(&rows).unwrap_or_default();
-    replace(&transaction, &rows, ledger_bytes).and_then(|()| transaction.commit())?;
+    let folders = serde_json::to_string(&folders).unwrap_or_default();
+    replace(&transaction, &rows, &folders, ledger_bytes).and_then(|()| transaction.commit())?;
     Ok(skipped_lines)
 }
 
@@ -244,21 +263,41 @@ pub fn refresh(home: &ArganiHome, action_lock: &LockGuard<'_>) -> Result<usize> 
     })
 }
 
-/// The tasks as one JSON value, only from an index of this schema and of a ledger of this
+/// The tasks as one JSON value with the task folders, only from an index of this schema and of a ledger of this
 /// length. One statement, so that all of it is from one moment.
 const CURRENT_TASKS: &str = "SELECT (
     SELECT json_group_array(json_object('code', code, 'project', project, 'folder', folder,
         'title', title, 'continuesCode', continues_code, 'continuesKind', continues_kind,
         'column', board_column, 'createdAt', created_at, 'doneAt', done_at,
         'cancelled', json(CASE cancelled WHEN 1 THEN 'true' WHEN 0 THEN 'false' ELSE 'null' END)))
-    FROM (SELECT * FROM task ORDER BY project, code))
+    FROM (SELECT * FROM task ORDER BY project, code)), folders
 FROM pragma_user_version, source
 WHERE user_version = ?1 AND ledger_bytes = ?2";
 
+/// Whether every project has the task folders that the index was filled from.
+fn has_the_folders(home: &ArganiHome, stored: &Folders) -> Option<bool> {
+    let registered = home.projects().ok()?;
+    let names: BTreeSet<&str> = registered
+        .iter()
+        .map(|file| file.folder.as_str())
+        .chain(stored.keys().map(String::as_str))
+        .collect();
+    for name in names {
+        let found = names_of(&home.task_folders(name).ok()?);
+        if stored
+            .get(name)
+            .map_or(!found.is_empty(), |kept| *kept != found)
+        {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
 /// The tasks of the index, or `None` when it is not current: missing, damaged, of another
-/// schema, or older than the ledger. The caller then reads the folders and the ledger itself.
-/// Takes no lock and writes nothing. A folder that was changed without a ledger entry does not
-/// show here, so a caller that follows `folder` still looks for it.
+/// schema, older than the ledger, or filled from other task folders than there are. The caller
+/// then reads the folders and the ledger itself. Takes no lock and writes nothing. A title or a
+/// link that was changed by hand does not show here.
 pub fn read(home: &ArganiHome) -> Option<Vec<IndexedTask>> {
     let ledger_bytes = fs::metadata(home.ledger_file()).map_or(0, |found| found.len());
     // No ledger is longer than an i64 counts.
@@ -266,8 +305,14 @@ pub fn read(home: &ArganiHome) -> Option<Vec<IndexedTask>> {
         INDEX_SCHEMA_VERSION,
         i64::try_from(ledger_bytes).unwrap_or(-1),
     ];
-    let tasks: String = open(home, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .and_then(|database| database.query_row(CURRENT_TASKS, current, |row| row.get(0)))
+    let (tasks, folders): (String, String) = open(home, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|database| {
+            database.query_row(CURRENT_TASKS, current, |row| {
+                row.get(0).and_then(|tasks| Ok((tasks, row.get(1)?)))
+            })
+        })
         .ok()?;
+    let folders = serde_json::from_str(&folders).ok()?;
+    has_the_folders(home, &folders)?.then_some(())?;
     serde_json::from_str(&tasks).ok()
 }

@@ -80,3 +80,32 @@ fn writes_nothing_for_a_limit_that_the_task_cannot_take() {
         .unwrap();
     assert!(!task.has("time-limit.md"));
 }
+
+#[test]
+fn starts_from_the_limit_of_the_risk_of_the_intent() {
+    for (risk, from) in [("medium", "60m"), ("high", "120m")] {
+        let folder = low_risk();
+        let intent = String::from_utf8(folder.0.files["intent.md"].clone().unwrap()).unwrap();
+        let intent = intent.replacen("Risk: low", &format!("Risk: {risk}"), 1);
+        let task = fixture(folder.with("intent.md", intent));
+        task.actions()
+            .change_time_limit(&task.task, None, "3h", "more work")
+            .unwrap();
+        let written = task.read("time-limit.md");
+        assert!(written.contains(&format!("\nFrom: {from}\n")), "{written}");
+    }
+}
+
+#[test]
+fn changes_no_limit_of_a_project_that_cannot_be_read() {
+    let task = fixture(low_risk());
+    let file = task.home.project_folder("web").join("project.json");
+    std::fs::write(file, "{").unwrap();
+    let before = task.tree();
+    let refused = refusal(
+        task.actions()
+            .change_time_limit(&task.task, None, "45m", "why"),
+    );
+    assert!(matches!(refused, Refusal::NotAllowed { .. }), "{refused:?}");
+    assert_eq!(task.tree(), before);
+}

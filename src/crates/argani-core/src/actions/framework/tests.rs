@@ -9,11 +9,11 @@ use argani_platform::lock::Lock;
 use super::super::direction::Target;
 use super::super::testing::{Fixture, environment, finishes_in_child, fixture, found, in_child};
 use super::super::{Via, long::Effects};
-use super::{Actions, Error, Refusal, Write};
+use super::{Actions, AnswerProblem, Error, Refusal, Write};
 use crate::home::{self, Event, FoundTask, TaskCode};
 use crate::snapshot::{self, Marker, Status};
 use crate::stage::tests::Folder;
-use crate::stage::{Column, Stage};
+use crate::stage::{Column, Stage, TaskProblem};
 
 fn is_home_error<T: std::fmt::Debug>(result: super::Result<T>) -> bool {
     matches!(result, Err(Error::Home(_)))
@@ -63,6 +63,31 @@ fn names_each_refusal_with_its_catalog_entry() {
             "rework-no-review",
         ),
         (Refusal::NoteMissing, "usage"),
+        (
+            Refusal::TimeLimitReasonMissing { task: task.clone() },
+            "time-limit-reason-missing",
+        ),
+        (
+            Refusal::Unreadable {
+                task: task.clone(),
+                problem: TaskProblem::ConfigUnreadable,
+            },
+            "task-unreadable",
+        ),
+        (
+            Refusal::NotWaiting {
+                task: task.clone(),
+                column,
+            },
+            "task-not-waiting",
+        ),
+        (
+            Refusal::AnswerInvalid {
+                question: 1,
+                problem: AnswerProblem::Form,
+            },
+            "answer-invalid",
+        ),
         (Refusal::ActionRunning { task }, "action-running"),
         (Refusal::Violations(Vec::new()), "artifact-invalid"),
     ];

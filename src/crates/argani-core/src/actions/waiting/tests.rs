@@ -958,3 +958,30 @@ fn asks_again_when_the_round_that_the_human_let_through_has_a_finding() {
         "{content}"
     );
 }
+
+#[test]
+fn takes_an_empty_choice_and_results_without_a_note_for_what_they_are() {
+    let task = waiting(Folder::new().with("intent.md", intent_with("draft", "", QUESTION)));
+    let reply = answer(Reply::Questions(vec![(
+        1,
+        QuestionReply::Choices(Vec::new()),
+    )]));
+    let refused = refusal(task.actions().answer(&task.task, &reply, &environment()));
+    assert!(
+        matches!(refused, Refusal::AnswerInvalid { .. }),
+        "{refused:?}"
+    );
+
+    let task = waiting(human_round());
+    let reply = answer(Reply::Results {
+        results: vec![(2, true)],
+        note: None,
+    });
+    task.actions()
+        .answer(&task.task, &reply, &environment())
+        .unwrap();
+    assert!(
+        task.read("needs-human.md")
+            .contains("\nAnswer: AC-2 PASS\n")
+    );
+}

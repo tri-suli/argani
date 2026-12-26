@@ -62,7 +62,6 @@ impl ArganiHome {
     }
 }
 
-/// `working_paths` says whether a pattern may make `directory` a project root.
 /// `working_paths` says whether a pattern may make `directory`, a real path, a project root.
 fn claims(entry: &ProjectFile, directory: &Path, working_paths: bool) -> bool {
     let Ok(project) = &entry.project else {
@@ -125,6 +124,8 @@ pub(super) fn comparable_text(text: &str, ignore_case: bool) -> String {
 
 /// `*` and `?` stay within one segment; every other character stands for itself. The part
 /// before the first segment with a wildcard is resolved like any path.
+// shortcut: a directory that matches only by a symlink after that part is not found, because the
+// directory is compared by its real path; resolve the matches on disk when that is reported.
 pub(super) fn matches_pattern(pattern: &str, directory: &Path, ignore_case: bool) -> bool {
     let parts = Path::new(pattern).components();
     let wild = |part: &Component| part.as_os_str().to_string_lossy().contains(['*', '?']);

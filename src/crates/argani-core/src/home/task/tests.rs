@@ -624,7 +624,7 @@ fn keeps_the_prefix_after_the_folder_of_the_only_task_is_deleted() -> Result<()>
     Ok(())
 }
 
-// req: FR-BRD-004 AC 3
+// FR-BRD-004 AC 3 holds only when the task comes first, so it has no marker here.
 #[test]
 fn never_lets_a_new_prefix_race_the_first_task() {
     for _ in 0..20 {

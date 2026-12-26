@@ -641,3 +641,9 @@ fn numbers_the_runs_of_processes_that_write_one_claim_at_once() {
     assert_eq!(runs, (1..=80).collect::<Vec<u32>>());
     assert_eq!(fixture.claim().last_activity(), Timestamp::from(at(0)));
 }
+
+#[test]
+#[should_panic(expected = "Absent")]
+fn the_claim_helper_names_what_it_found_instead_of_a_claim() {
+    fixture().claim();
+}

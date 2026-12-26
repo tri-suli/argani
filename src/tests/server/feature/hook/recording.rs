@@ -80,17 +80,23 @@ fn keeps_the_known_scopes_and_criteria_of_the_input() {
 
 // PRD-06 section 10.8 step 2 (a): a key that is there is used, whatever its value.
 #[test]
-fn binds_no_run_to_a_round_it_cannot_read() {
+fn binds_no_run_to_a_key_it_cannot_read() {
     let fixture = Fixture::new();
     fixture.claim("s1", &[(BUILDER, None, &[])]);
+    let unreadable = [
+        "Round: abc",
+        "Round: 99999999999",
+        "Checklist:",
+        "Acceptance criteria: zz",
+    ];
 
-    for (name, round) in [("a", "Round: abc"), ("b", "Round: 99999999999")] {
-        stop_with(&fixture, name, round);
+    for line in ["Round: 1"].iter().chain(&unreadable) {
+        stop_with(&fixture, "a", line);
     }
 
     let stops = fixture.named("agent-stop");
-    let runs: Vec<&Value> = stops.iter().map(|event| &event["run"]).collect();
-    assert_eq!(runs, [&Value::Null, &Value::Null]);
+    let bound: Vec<bool> = stops.iter().map(|event| !event["run"].is_null()).collect();
+    assert_eq!(bound, [true, false, false, false, false]);
 }
 
 #[test]

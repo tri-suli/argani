@@ -172,9 +172,12 @@ fn puts_each_answer_below_its_question() {
     );
 }
 
+// req: FR-BRD-027 AC 4
 #[test]
 fn records_the_handover_of_a_done_answer_before_the_entry() {
-    let task = waiting_step("handover-uncertain", "needs-handover");
+    let folder = step_entry("handover-uncertain", "needs-handover")
+        .with("decision.md", decision("APPROVE", 1));
+    let task = fixture(folder);
     let reply = Reply::Done {
         link: Some("https://example.test/mr/12".to_owned()),
         note: Some("Merged by hand.".to_owned()),
@@ -192,6 +195,12 @@ fn records_the_handover_of_a_done_answer_before_the_entry() {
     );
     let content = task.read("needs-human.md");
     assert!(content.contains("Answer: DONE https://example.test/mr/12\n~~~text\n"));
+    let entries = crate::ledger::read(&task.home).unwrap().entries;
+    assert!(entries.iter().rev().any(|entry| matches!(
+        entry,
+        crate::ledger::Entry::TaskSummary(summary)
+            if summary.column == "Done" && summary.done_at.is_some()
+    )));
 }
 
 /// The task with an open entry that a factory step wrote.

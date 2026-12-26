@@ -1,10 +1,13 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
-use super::super::testing::{Fixture, fixture};
+use argani_messages::Language;
+
+use super::super::testing::{Fixture, fixture, now};
 use crate::actions::framework::Plan;
 use crate::actions::{Error, Via};
-use crate::home;
+use crate::board;
+use crate::home::{self, FoundTask, NewLink, NewTask};
 use crate::index;
 use crate::ledger::{self, Entry, TaskSummary};
 use crate::stage::tests::{Folder, decision, handover};
@@ -88,4 +91,111 @@ fn only_warns_when_the_index_cannot_be_written() {
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(matches!(warnings[0], home::Error::IndexUnwritable { .. }));
     assert!(task.has("cancel.md"));
+}
+
+fn board(task: &Fixture) -> Vec<u8> {
+    let board = board::compute(&task.home, now(), Language::En).unwrap();
+    serde_json::to_vec(&board).unwrap()
+}
+
+/// A second task of the project, created the way every task is.
+fn create(task: &Fixture, request: &str) -> FoundTask {
+    let root = task.home.project("web").unwrap().paths[0].clone();
+    let tasks = task
+        .home
+        .lock_tasks(task.actions().locks, task.actions().holder, "web")
+        .unwrap();
+    let new = NewTask {
+        request,
+        working_directory: &root,
+        project_root: &root,
+        link: NewLink::None,
+    };
+    tasks.prepare(&new).unwrap().publish().unwrap().0
+}
+
+fn marked_missing(task: &Fixture, code: &str) -> usize {
+    let entries = ledger::read(&task.home).unwrap().entries;
+    entries
+        .iter()
+        .filter(|entry| matches!(entry, Entry::TaskMissing { code: of, .. } if of == code))
+        .count()
+}
+
+// req: FR-BRD-027 AC 1
+#[test]
+fn reads_the_same_board_without_the_index_and_rebuilds_it_at_the_next_write() {
+    let task = fixture(Folder::built(&[]));
+    task.actions().sync(&task.task, None).unwrap();
+    let before = board(&task);
+    fs::remove_file(task.home.index_file()).unwrap();
+    assert_eq!(board(&task), before);
+    assert!(!task.home.index_file().exists());
+    task.actions().sync(&task.task, None).unwrap();
+    assert!(index::read(&task.home).is_some());
+}
+
+// req: FR-BRD-027 AC 2, FR-BRD-027 AC 7
+#[test]
+fn marks_a_deleted_folder_missing_until_a_write_on_it_after_it_is_back() {
+    let task = fixture(Folder::spec_approved());
+    let other = create(&task, "Second");
+    let actions = task.actions();
+    actions.sync(&other, None).unwrap();
+    let linking = task.home.project("web").unwrap().paths[0].clone();
+    task.put(
+        "task.json",
+        &serde_json::json!({
+            "schemaVersion": 1, "createdAt": "2026-12-01T10:00:00.000Z",
+            "workingDirectory": linking, "projectRoot": linking,
+            "continues": {"code": "WEB-2", "kind": "fix", "detectedBy": "human", "reason": null},
+            "continuesEdited": false, "splitFrom": null, "splitIndex": null,
+            "splitReason": null, "after": [], "requestLanguage": null,
+        })
+        .to_string(),
+    );
+    let missing = |task: &Fixture| {
+        let board = board::compute(&task.home, now(), Language::En).unwrap();
+        let found = board.projects.iter().flat_map(|project| &project.tasks);
+        let link = found
+            .filter(|found| found.code.as_deref() == Some("WEB-1"))
+            .find_map(|found| found.continues.as_ref());
+        link.unwrap().missing
+    };
+    let away = task.home.root().join("away");
+    fs::rename(&other.folder, &away).unwrap();
+    create(&task, "Third");
+    assert_eq!(marked_missing(&task, "WEB-2"), 1);
+    assert!(missing(&task));
+    fs::rename(&away, &other.folder).unwrap();
+    let before = summaries(&task).len();
+    actions.sync(&other, None).unwrap();
+    let after = summaries(&task);
+    assert_eq!(after.len(), before + 1);
+    assert_eq!(after.last().unwrap().code, "WEB-2");
+    assert!(!missing(&task));
+}
+
+// req: FR-BRD-027 AC 6
+#[test]
+fn brings_the_summary_of_a_stopped_handover_up_to_date_at_the_next_write_on_the_task() {
+    // What a stop between `handover.md` and the summary leaves.
+    let folder = Folder::clean()
+        .with("decision.md", decision("APPROVE", 1))
+        .with("handover.md", handover(1));
+    let task = fixture(folder);
+    create(&task, "Second");
+    let of_first = |task: &Fixture| {
+        let found = summaries(task).into_iter();
+        found.filter(|summary| summary.code == "WEB-1").count()
+    };
+    assert_eq!(of_first(&task), 0);
+    let shown = board::compute(&task.home, now(), Language::En).unwrap();
+    let mut found = shown.projects.iter().flat_map(|project| &project.tasks);
+    assert!(found.any(|found| found.code.as_deref() == Some("WEB-1") && found.column == "Done"));
+    task.actions()
+        .write_task(&task.task, |_| Ok(Plan::default()))
+        .unwrap();
+    assert_eq!(of_first(&task), 1);
+    assert_eq!(summaries(&task).last().unwrap().column, "Done");
 }

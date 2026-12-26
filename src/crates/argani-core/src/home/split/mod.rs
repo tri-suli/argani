@@ -120,9 +120,9 @@ impl ArganiHome {
             .iter()
             .filter_map(|(_, data, _)| data.split_index)
             .max();
-        let mut next = largest.map_or(2, |largest| largest.saturating_add(1).max(2));
+        let mut next = largest.map_or(Some(2), |largest| Some(largest.checked_add(1)?.max(2)));
         let mut taken = HashSet::new();
-        let numbers: HashMap<u32, u32> = parts
+        let numbers = parts
             .iter()
             .map(|part| {
                 let wanted = title(&part.description);
@@ -131,14 +131,20 @@ impl ArganiHome {
                     .filter(|(.., title)| *title == wanted)
                     .filter_map(|(_, data, _)| data.split_index)
                     .find(|index| taken.insert(*index));
-                let number = earlier.unwrap_or_else(|| {
-                    let number = next;
-                    next = next.saturating_add(1);
-                    number
-                });
-                (part.index, number)
+                let number = match earlier {
+                    Some(number) => number,
+                    None => {
+                        let number = next.ok_or_else(|| Error::SplitReportInvalid {
+                            task: origin.clone(),
+                            index: part.index,
+                        })?;
+                        next = number.checked_add(1);
+                        number
+                    }
+                };
+                Ok((part.index, number))
             })
-            .collect();
+            .collect::<Result<HashMap<u32, u32>>>()?;
         let renumbered = parts.iter().map(|part| SplitPart {
             index: numbers[&part.index],
             after: part

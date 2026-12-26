@@ -200,6 +200,24 @@ fn continues_the_numbers_after_a_revision() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn refuses_a_new_part_after_the_largest_number() -> Result<()> {
+    let (_folder, home, directory) = web();
+    let last = part(u32::MAX - 1, "a", &[]);
+    split(&home, &directory, &[last])?;
+    let number = |parts: &[SplitPart]| home.number_parts("web", &origin(), parts);
+
+    let numbered = number(&[part(2, "b", &[])])?;
+    let refused = number(&[part(2, "b", &[]), part(3, "c", &[])]);
+
+    assert_eq!(numbered[0].index, u32::MAX);
+    assert!(matches!(
+        refused,
+        Err(Error::SplitReportInvalid { index: 3, .. })
+    ));
+    Ok(())
+}
+
 // The numbering half of FR-BRD-011 AC 6; the damaged `split` entry belongs to the history.
 #[test]
 fn gives_an_earlier_part_its_number_again_and_maps_the_links() -> Result<()> {

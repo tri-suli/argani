@@ -85,11 +85,12 @@ impl ArganiHome {
             && !name.contains(['\\', '\0', '\n', '\r'])
             && name.split('/').all(|part| !part.is_empty());
         let mut path = folder.to_owned();
-        let linked = name.split('/').any(|part| {
-            path.push(part);
-            path.is_symlink()
-        });
-        (valid && !linked).then_some(path)
+        let usable = valid
+            && name.split('/').all(|part| {
+                path.push(part);
+                !path.is_symlink()
+            });
+        usable.then_some(path)
     }
 }
 

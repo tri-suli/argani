@@ -815,6 +815,23 @@ fn refuses_the_step_of_a_forked_session_on_a_held_and_on_a_lapsed_claim() {
 }
 
 #[test]
+fn lets_the_step_of_another_orchestrator_session_take_a_lapsed_claim() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    claim.start(at(0), &request("a")).unwrap();
+
+    // Its CLI session differs, but it is not a fork: the orchestrator session differs too.
+    let taken = claim.resume(at(40), "other", Some("b")).unwrap().claim;
+
+    assert_eq!(
+        (taken.session.as_str(), taken.agent_session),
+        ("other", None)
+    );
+    assert_eq!(fixture.claim().session, "other");
+}
+
+#[test]
 fn lets_a_step_go_on_with_a_claim_without_a_cli_session_and_writes_none() {
     let fixture = fixture();
     let lock = task_lock(&fixture.locks);

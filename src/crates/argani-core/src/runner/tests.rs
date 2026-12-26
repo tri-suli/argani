@@ -381,3 +381,22 @@ fn no_other_product_code_starts_a_program() -> io::Result<()> {
     assert_eq!(offenders, Vec::<String>::new());
     Ok(())
 }
+
+#[test]
+fn ends_by_force_a_child_that_outlives_the_leader_of_its_group() -> io::Result<()> {
+    let folder = Folder::new()?;
+    let closed = pipe_closed(&folder.path("pipe"));
+    let ready = folder.path("ready");
+    // Only the child ignores the signal, so the shell that leads the group ends at once.
+    let script = "(trap '' TERM; exec 3>pipe; : >ready; exec sleep 30) & wait";
+
+    let outcome = folder.run(Program::Shell(script), Some(GUARD), &mut || ready.exists())?;
+
+    assert_eq!(outcome.ending, Ending::Stopped);
+    // Shorter than the child lives by itself.
+    assert!(
+        closed.recv_timeout(Duration::from_secs(10)).is_ok(),
+        "a child survived"
+    );
+    Ok(())
+}

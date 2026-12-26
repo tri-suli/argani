@@ -114,7 +114,14 @@ fn spellings(home: &ArganiHome, user_home: Option<&Path>, cwd: &Path) -> Vec<Str
         spellings.push(real.display().to_string());
     }
     if user_home.is_some_and(|user| user.join(".argani") == configured) {
-        spellings.extend(["~/.argani", "$HOME/.argani", "${HOME}/.argani"].map(str::to_owned));
+        let below_user = [
+            "~/.argani",
+            "$HOME/.argani",
+            "${HOME}/.argani",
+            "\"$HOME\"/.argani",
+            "\"${HOME}\"/.argani",
+        ];
+        spellings.extend(below_user.map(str::to_owned));
     }
     spellings
 }
@@ -140,7 +147,7 @@ fn mention<'a>(text: &'a str, spellings: &[String], ignore_case: bool) -> Option
         }
     };
     let folded = fold(text);
-    let start = spellings
+    let (start, spelled) = spellings
         .iter()
         .filter_map(|path| {
             let path = fold(path);
@@ -148,13 +155,15 @@ fn mention<'a>(text: &'a str, spellings: &[String], ignore_case: bool) -> Option
                 .match_indices(&path)
                 .map(|(start, _)| start)
                 .find(|start| !continues_name(&folded[start + path.len()..]))
+                .map(|start| (start, path.len()))
         })
         .min()?;
     let rest = &text[start..];
-    let end = rest.find([
+    // A spelling may itself hold quotes, so the word ends after it at the earliest.
+    let end = rest[spelled..].find([
         ' ', '\t', '\n', '\'', '"', ';', '|', '&', '<', '>', '(', ')', '`',
     ]);
-    Some(&rest[..end.unwrap_or(rest.len())])
+    Some(&rest[..end.map_or(rest.len(), |end| spelled + end)])
 }
 
 /// Whether the first program of `segment` is the Argani binary.

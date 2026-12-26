@@ -21,7 +21,7 @@ fn task_of(context: &Context, cwd: &Path, path: &str) -> Option<TaskPath> {
     let path = path
         .replacen("${ARGANI_HOME}", &root, 1)
         .replacen("$ARGANI_HOME", &root, 1);
-    let path = ["~", "${HOME}", "$HOME"]
+    let path = ["~", "${HOME}", "$HOME", "\"${HOME}\"", "\"$HOME\""]
         .iter()
         .find_map(|user_home| path.strip_prefix(user_home))
         .map_or_else(|| path.clone(), |rest| format!("{user}{rest}"));

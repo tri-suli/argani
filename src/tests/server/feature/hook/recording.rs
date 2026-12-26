@@ -228,11 +228,14 @@ fn judges_an_edit_of_every_occurrence_as_one() {
 fn names_the_task_of_a_command_that_writes_the_home_variable() {
     let fixture = Fixture::new();
     fixture.claim("s1", &[]);
-    let command = "cat ${ARGANI_HOME}/projects/web/tasks/12-contact/spec.md";
+    for home in ["${ARGANI_HOME}", "\"$HOME\"/.argani", "\"${HOME}\"/.argani"] {
+        let command = format!("cat {home}/projects/web/tasks/12-contact/spec.md");
 
-    denial(fixture.decision("before-shell", &fixture.shell(None, command)));
+        denial(fixture.decision("before-shell", &fixture.shell(None, &command)));
 
-    assert_eq!(fixture.named("write-denied")[0]["task"], "WEB-12");
+        let events = fixture.named("write-denied");
+        assert_eq!(events.last().unwrap()["task"], "WEB-12", "{home}");
+    }
 }
 
 /// Writes a claim whose running runs take `(agent, round, criteria)`, numbered from 1.

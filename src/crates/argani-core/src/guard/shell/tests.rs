@@ -714,3 +714,19 @@ fn judges_no_agent_whose_name_only_starts_like_an_argani_agent() {
 
     assert_eq!(fixture.judge(other, "cat ~/.argani/a"), "none");
 }
+
+#[test]
+fn knows_the_home_variable_that_is_quoted_on_its_own() {
+    let fixture = Fixture::new();
+
+    for spelling in ["\"$HOME\"/.argani", "\"${HOME}\"/.argani"] {
+        let command = format!("cat {spelling}/home.json");
+        let Decision::Deny(denial) = fixture.decide(HOLDER, &command) else {
+            panic!("{command}");
+        };
+        assert_eq!(denial.path, format!("{spelling}/home.json"));
+    }
+    for command in ["cat '$HOME'/.argani/a", "cat \"$HOME\"/.argani-backup"] {
+        assert_eq!(fixture.judge(HOLDER, command), "none", "{command}");
+    }
+}

@@ -103,7 +103,8 @@ fn intake(task: &Task<'_>) -> Option<Stage> {
     if !task.passes(&Artifact::Intent) || draft && task.answered("intent.md") {
         return Some(Stage::NeedsIntake);
     }
-    if let Some(number) = allowed_return(task, Gate::Intent) {
+    // Rule 5 has already stopped a third return that no answered entry holds.
+    if let Some(number) = open_return(task, Gate::Intent) {
         return Some(Stage::NeedsIntentFix { number });
     }
     draft.then_some(Stage::NeedsIntentApproval)
@@ -118,7 +119,7 @@ fn specification(task: &Task<'_>) -> Option<Stage> {
     {
         return Some(Stage::NeedsSpec);
     }
-    if let Some(number) = allowed_return(task, Gate::Spec) {
+    if let Some(number) = open_return(task, Gate::Spec) {
         return Some(Stage::NeedsSpecFix { number });
     }
     draft.then_some(Stage::NeedsSpecApproval)
@@ -136,16 +137,9 @@ fn open_return(task: &Task<'_>, gate: Gate) -> Option<u32> {
 }
 
 /// Whether an entry, open or answered, holds the third or a later return.
-fn returns_entry(task: &Task<'_>, gate: Gate, number: u32, answered: bool) -> bool {
+fn returns_entry(task: &Task<'_>, gate: Gate, number: u32) -> bool {
     let source = Condition::ReturnsUsedUp { gate, number }.source();
-    task.visits
-        .iter()
-        .any(|visit| visit.source == source && (!answered || visit.answered))
-}
-
-fn allowed_return(task: &Task<'_>, gate: Gate) -> Option<u32> {
-    open_return(task, gate)
-        .filter(|number| *number <= 2 || returns_entry(task, gate, *number, true))
+    task.visits.iter().any(|visit| visit.source == source)
 }
 
 /// Rule 5: an open entry, or a condition that has no entry yet.
@@ -163,7 +157,7 @@ fn waiting(task: &Task<'_>, decision: Option<&str>) -> Option<Waiting> {
         .or_else(|| {
             [Gate::Intent, Gate::Spec].into_iter().find_map(|gate| {
                 let number = open_return(task, gate).filter(|number| *number > 2)?;
-                (!returns_entry(task, gate, number, false))
+                (!returns_entry(task, gate, number))
                     .then_some(Condition::ReturnsUsedUp { gate, number })
             })
         })

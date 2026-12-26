@@ -31,9 +31,9 @@ mod steps;
 
 use bench::{Bench, home, temporary_folder, write_folder};
 use explore::{Graph, explore};
-use folder::{build_folder, entry_round, human_answer, reason, source};
+use folder::{build_folder, entry_round, reason, source};
 use read_back::read_back;
-use state::{Condition, MAXIMUM_HUMAN_STEPS, RoundKind, RoundResult, Rules, Stage, State, bit};
+use state::{MAXIMUM_HUMAN_STEPS, Rules, Stage, State, bit};
 use steps::{Step, steps};
 
 /// Set by `cargo xtask stage-model --conformance-steps`.
@@ -42,10 +42,6 @@ const HUMAN_STEPS_VARIABLE: &str = "ARGANI_STAGE_MODEL_CONFORMANCE_STEPS";
 const REPORT_VARIABLE: &str = "ARGANI_STAGE_MODEL_REPORT";
 /// How many fixed states the binary derives too.
 const STATES_THROUGH_BINARY: usize = 1_000;
-/// The states that `cannot_be_built` skips up to 0, 1, and 2 human steps, so that a wider rule
-/// does not pass unnoticed.
-const SKIPPED_STATES: [usize; 3] = [1_026, 26_184, 448_678];
-
 /// The stage derivation under test.
 type Derivation = fn(Option<&TaskSnapshot>, Option<&Project>) -> Derived;
 
@@ -270,21 +266,6 @@ fn has_action(step: Step) -> bool {
         )
 }
 
-/// A state that no task folder can hold: the latest round of a task with a `human-action`
-/// criterion is clean before the human has answered for it. The stage table wins over the model
-/// (PRD-14 section 10.4): it calls a round clean only when every criterion has `Result: PASS`, and
-/// that one has no entry until the answer (PRD-03 section 10.7), but the step `review-clean` of
-/// the model (section 10.4.1) does not wait for it.
-fn cannot_be_built(state: &State) -> bool {
-    let number = state.latest_round_number();
-    state.has_human_action_criterion
-        && state
-            .rounds()
-            .last()
-            .is_some_and(|latest| latest.complete_result() == Some(RoundResult::Clean))
-        && human_answer(state, number).is_none()
-}
-
 /// The states of `graph` whose folder is not compared yet. Two states that differ only in what no
 /// file holds, the handled findings and the human budget, give the same folder and the same steps.
 /// Without a budget there is no human step, so that stays apart.
@@ -295,7 +276,7 @@ fn new_folders(graph: &Graph, seen: &mut HashSet<State>) -> Vec<usize> {
             let mut key = **state;
             key.handled = Default::default();
             key.human_steps_left = key.human_steps_left.min(1);
-            !cannot_be_built(state) && seen.insert(key)
+            seen.insert(key)
         })
         .map(|(index, _)| index)
         .collect()
@@ -353,21 +334,11 @@ fn every_state_and_action_conforms_to_the_model() {
         .filter(|steps| *steps <= MAXIMUM_HUMAN_STEPS)
         .expect("the conformance budget is a number from 0 to 3");
     let started = Instant::now();
-    let (mut states, mut folders, mut unbuildable) = (0, 0, 0);
+    let (mut states, mut folders) = (0, 0);
     let mut seen = HashSet::new();
     let mut without_action = BTreeMap::new();
     for (steps_left, has_human_action, graph) in graphs(budget) {
         states += graph.states.len();
-        unbuildable += graph.states.iter().filter(|s| cannot_be_built(s)).count();
-        // Both graphs of this budget are explored once the one with the criterion is.
-        let locked = SKIPPED_STATES.get(usize::from(steps_left));
-        if let Some(&locked) = locked.filter(|_| has_human_action)
-            && unbuildable != locked
-        {
-            fail(&format!(
-                "{unbuildable} states are skipped up to {steps_left} human steps, not {locked}"
-            ));
-        }
         for state in &graph.states {
             for (step, _) in steps(state, Rules::TABLE) {
                 if is_binary_or_human(step) && !has_action(step)
@@ -392,10 +363,6 @@ fn every_state_and_action_conforms_to_the_model() {
     println!(
         "total: {states} states, {folders} folders conform; time: {:.1} s",
         elapsed.as_secs_f64()
-    );
-    println!(
-        "NOT compared: {unbuildable} states that no folder can hold, the latest round is clean \
-         before the human answers for its human-action criterion"
     );
     println!(
         "NOT compared: steps of the model without an action, with the states that offer them:"
@@ -477,43 +444,6 @@ fn a_second_round_with_the_number_of_the_first_fails() {
     );
 }
 
-#[test]
-fn skips_only_a_latest_round_that_is_clean_before_the_answer() {
-    let with_result = |has_human_action, result| {
-        let mut state = State::new(0, has_human_action);
-        state.open_round(RoundKind::Automatic);
-        state.change_latest_round(|round| round.result = result);
-        state
-    };
-    let clean = with_result(true, Some(RoundResult::Clean));
-    assert!(cannot_be_built(&clean));
-    let mut asked = clean;
-    asked.add_entry(Condition::HumanAction, 1);
-    assert!(cannot_be_built(&asked));
-    let mut answered = asked;
-    answered.close_entries();
-    assert!(!cannot_be_built(&answered));
-    let mut drifted = clean;
-    drifted.open_round(RoundKind::Drift);
-    assert!(!cannot_be_built(&drifted));
-    let mut outdated = clean;
-    outdated.change_latest_round(|round| round.acceptance_outdated = true);
-    assert!(!cannot_be_built(&outdated));
-    assert!(!cannot_be_built(&State::new(0, true)));
-    assert!(!cannot_be_built(&with_result(
-        false,
-        Some(RoundResult::Clean)
-    )));
-    for result in [
-        None,
-        Some(RoundResult::Changes),
-        Some(RoundResult::FailedCriterion),
-        Some(RoundResult::WaitsForHumanAction),
-    ] {
-        assert!(!cannot_be_built(&with_result(true, result)), "{result:?}");
-    }
-}
-
 /// What `board` says of a task: the stage, and at `needs-human` the reason, visit, and round.
 fn on_the_board(state: &State) -> Value {
     let stage = state.stage(Rules::TABLE);
@@ -537,10 +467,7 @@ fn on_the_board(state: &State) -> Value {
 
 #[test]
 fn the_binary_derives_the_fixed_states_as_the_model_does() {
-    let all: Vec<State> = graphs(0)
-        .flat_map(|(_, _, graph)| graph.states)
-        .filter(|state| !cannot_be_built(state))
-        .collect();
+    let all: Vec<State> = graphs(0).flat_map(|(_, _, graph)| graph.states).collect();
     let states: Vec<State> = (0..STATES_THROUGH_BINARY)
         .map(|index| all[index * all.len() / STATES_THROUGH_BINARY])
         .collect();

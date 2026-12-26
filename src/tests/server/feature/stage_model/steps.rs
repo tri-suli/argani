@@ -367,11 +367,16 @@ fn review_steps(state: &State, rules: Rules, add: &mut impl FnMut(Step, &dyn Fn(
             });
         }
     };
-    add(Step::ReviewClean, &record(RoundResult::Clean));
+    // A `human-action` criterion has no result until the human has answered, so the round is not
+    // clean before that (PRD-03 section 10.7, which wins over this step of PRD-14 section 10.4.1).
+    let waits = state.has_human_action_criterion
+        && !state.has_answered(Condition::HumanAction, round as u8);
+    if !waits {
+        add(Step::ReviewClean, &record(RoundResult::Clean));
+    }
     add(Step::ReviewBad, &record(RoundResult::Changes));
     add(Step::ReviewFail, &record(RoundResult::FailedCriterion));
-    if state.has_human_action_criterion && !state.has_answered(Condition::HumanAction, round as u8)
-    {
+    if waits {
         add(Step::ReviewWait, &record(RoundResult::WaitsForHumanAction));
     }
 }

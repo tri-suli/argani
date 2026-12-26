@@ -66,7 +66,6 @@ fn failure<T: std::fmt::Debug>(result: Result<T>) -> home::Error {
     }
 }
 
-// req: FR-BRD-010 AC 7
 #[test]
 fn adds_a_link_of_a_done_task_once() {
     let task = linked(done());
@@ -90,7 +89,6 @@ fn adds_a_link_of_a_done_task_once() {
     assert_eq!(task.tree(), before);
 }
 
-// req: FR-BRD-010 AC 8
 #[test]
 fn keeps_a_corrected_link_from_being_recognised_again() {
     let task = linked(Folder::spec_approved());
@@ -228,7 +226,7 @@ fn fix(task: &Fixture) -> FoundTask {
     tasks.prepare(&new).unwrap().publish().unwrap().0
 }
 
-// req: FR-BRD-010 AC 1, FR-BRD-010 AC 4
+// req: FR-BRD-010 AC 4
 #[test]
 fn shows_a_fix_on_its_origin_until_the_fix_is_cancelled() {
     let task = linked(Folder::spec_approved());
@@ -249,7 +247,6 @@ fn shows_a_fix_on_its_origin_until_the_fix_is_cancelled() {
 }
 
 // Two `link` entries here means the two `by: human` ones; the report of `intake` has its own.
-// req: FR-BRD-010 AC 3
 #[test]
 fn corrects_a_detected_link_and_never_gets_it_back() {
     let task = linked(Folder::spec_approved());

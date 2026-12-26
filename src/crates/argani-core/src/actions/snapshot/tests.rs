@@ -119,7 +119,7 @@ fn publishes_a_snapshot_and_keeps_a_usable_one() {
         (found.task.as_str(), found.status),
         ("WEB-1", Status::Ready)
     );
-    assert_eq!(found.size_bytes, Some(2));
+    assert_eq!((found.size_bytes, found.work_dir), (Some(2), None));
     assert_eq!(fs::read_dir(root(&task)).unwrap().count(), 1);
     fs::write(root(&task).join("a.txt"), "b\n").unwrap();
     assert_eq!(create(&task).unwrap(), SnapshotOutcome::Kept);
@@ -189,8 +189,9 @@ fn does_not_remake_a_snapshot_once_the_build_of_the_revision_has_run() {
     task.put("revisions/1/revise-note.md", "x\n");
     assert_eq!(marker(&task).unwrap().revision, 0);
     let manifest = snapshot::snapshot_folder(&project_folder(&task)).join("manifest.json");
-    fs::remove_file(manifest).unwrap();
+    fs::remove_file(&manifest).unwrap();
     builder_runs(&task, 1);
+    let before = marker(&task);
     let result = create(&task);
     assert!(
         matches!(
@@ -199,6 +200,8 @@ fn does_not_remake_a_snapshot_once_the_build_of_the_revision_has_run() {
         ),
         "{result:?}"
     );
+    assert!(!manifest.exists());
+    assert_eq!(marker(&task), before);
 }
 
 // req: FR-BRD-021 AC 11
@@ -464,6 +467,23 @@ fn recreated_notices(task: &Fixture) -> usize {
         |entry| matches!(&entry.event, Event::Notice { key, .. } if key == "snapshot-recreated"),
     );
     notices.count()
+}
+
+#[test]
+fn warns_again_when_a_later_build_is_left_out() {
+    let task = to_be_recreated();
+    create(&task).unwrap();
+    builder_history(&task, 1);
+    task.put("revisions/2/revise-note.md", "x\n");
+    let manifest = snapshot::snapshot_folder(&project_folder(&task)).join("manifest.json");
+    fs::write(manifest, "damaged").unwrap();
+
+    assert_eq!(
+        create(&task).unwrap(),
+        SnapshotOutcome::Created { recreated: true }
+    );
+
+    assert_eq!(recreated_notices(&task), 2);
 }
 
 /// In a child of the test below: the creation that the crash interface stops.

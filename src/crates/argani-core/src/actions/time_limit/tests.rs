@@ -89,7 +89,8 @@ fn starts_from_the_limit_of_the_risk_of_the_intent() {
         let intent = intent.replacen("Risk: low", &format!("Risk: {risk}"), 1);
         let task = fixture(folder.with("intent.md", intent));
         task.actions()
-            .change_time_limit(&task.task, None, "3h", "more work")
+            // The maximum itself is still allowed.
+            .change_time_limit(&task.task, None, "4h", "more work")
             .unwrap();
         let written = task.read("time-limit.md");
         assert!(written.contains(&format!("\nFrom: {from}\n")), "{written}");

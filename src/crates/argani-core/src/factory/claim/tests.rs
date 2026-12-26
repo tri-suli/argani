@@ -294,6 +294,25 @@ fn writes_the_activity_at_most_once_a_minute() {
 
 // req: FR-BRD-013 AC 8
 #[test]
+fn never_overwrites_an_activity_file_of_a_newer_schema() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let session = claim.start(at(0), &request("a")).unwrap().claim.session;
+    claim
+        .start_run(at(0), &session, step("builder"), None, Vec::new())
+        .unwrap();
+    let file = fixture.home.activity_file("web", 1);
+    let newer = r#"{"schemaVersion":2,"seenAt":"later"}"#;
+    fs::write(&file, newer).unwrap();
+
+    let written = fixture.home.record_activity("web", 1, Some("a"), at(1));
+
+    assert!(!written.unwrap());
+    assert_eq!(fs::read_to_string(&file).unwrap(), newer);
+}
+
+#[test]
 fn keeps_the_claim_of_the_new_session_while_the_old_one_still_has_events() {
     let fixture = fixture();
     let lock = task_lock(&fixture.locks);

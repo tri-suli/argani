@@ -9,9 +9,12 @@ use serde_json::json;
 
 use super::super::direction::Target;
 use super::super::testing::{Fixture, environment, finishes_in_child, fixture, found, in_child};
-use super::super::{LinkChange, SplitReport, Via, long::LongAction};
+use super::super::waiting::Answer;
+use super::super::{LinkChange, Reply, SplitReport, Via, long::LongAction};
 
 use super::{Actions, AnswerProblem, Error, Refusal, Write};
+use crate::factory::SessionId;
+use crate::home::testing::tree;
 use crate::home::{self, Event, FoundTask, LinkKind, SplitPart, SplitReason, TaskCode};
 use crate::snapshot::{self, Marker, Status};
 use crate::stage::tests::Folder;
@@ -502,4 +505,136 @@ fn writes_task_folders_only_from_the_known_places() {
             "snapshot/store.rs",
         ]
     );
+}
+
+type Run = fn(&Fixture, &SessionId) -> super::Result<()>;
+
+/// Every write action on a task, as a factory step where it can be one.
+const EVERY_ACTION: [(&str, Run); 8] = [
+    ("sync", |task, session| {
+        task.actions().sync(&task.task, Some(session)).map(drop)
+    }),
+    ("approve", |task, session| {
+        task.actions()
+            .approve(&task.task, Target::Spec, Some(session), &environment())
+            .map(drop)
+    }),
+    ("answer", |task, _| {
+        let note = Answer {
+            visit: None,
+            reply: Reply::Note("Fix it.".to_owned()),
+            via: Via::Cli,
+        };
+        task.actions()
+            .answer(&task.task, &note, &environment())
+            .map(drop)
+    }),
+    ("time limit", |task, session| {
+        task.actions()
+            .change_time_limit(&task.task, Some(session), "45m", "why")
+            .map(drop)
+    }),
+    ("snapshot", |task, session| {
+        task.actions()
+            .create_snapshot(&task.task, Some(session))
+            .map(drop)
+    }),
+    ("rework", |task, _| {
+        task.actions().rework(&task.task, "note").map(drop)
+    }),
+    ("revise", |task, _| {
+        let actions = task.actions();
+        actions
+            .revise(&task.task, Target::Spec, "note", Via::Cli)
+            .map(drop)
+    }),
+    ("cancel", |task, _| {
+        task.actions().cancel(&task.task, None, Via::Cli).map(drop)
+    }),
+];
+
+/// A claimed task with `task.json`, a snapshot and an activity file.
+fn with_every_file(session: &SessionId) -> Fixture {
+    let task = fixture(Folder::built(&[]));
+    task.claim(session.as_str());
+    let root = task.home.project("web").unwrap().paths[0].clone();
+    let data = json!({"schemaVersion": 1, "createdAt": "2026-12-05T10:00:00.000Z",
+        "workingDirectory": root, "projectRoot": root, "requestLanguage": null,
+        "continues": null, "continuesEdited": false, "splitFrom": null, "splitIndex": null,
+        "splitReason": null, "after": []});
+    task.put("task.json", &data.to_string());
+    let actions = task.actions();
+    actions.create_snapshot(&task.task, Some(session)).unwrap();
+    let activity = json!({"schemaVersion": 1, "agentSession": null,
+        "at": "2026-12-05T10:00:00.000Z"});
+    fs::write(task.home.activity_file("web", 1), activity.to_string()).unwrap();
+    task
+}
+
+/// The corpus of a newer schema: a home in use in which one versioned file is one version ahead.
+/// The activity file is not here: no action reads more of it than the time.
+#[test]
+fn stops_on_a_file_of_a_newer_schema_without_changing_it() {
+    let session = SessionId::parse("00000000000000000000000000000001").unwrap();
+    for name in [
+        "home.json",
+        "projects/web/project.json",
+        "projects/web/tasks/01-a/task.json",
+        "projects/web/claims/1.json",
+    ] {
+        for (action, run) in EVERY_ACTION {
+            let task = with_every_file(&session);
+            make_newer(&task.home.root().join(name));
+            let before = tree(task.home.root());
+
+            let result = run(&task, &session);
+
+            assert!(
+                matches!(
+                    result,
+                    Err(Error::Home(home::Error::HomeSchemaNewer { found: 2, .. }))
+                ),
+                "{name}, {action}: {result:?}"
+            );
+            assert_eq!(tree(task.home.root()), before, "{name}, {action}");
+        }
+    }
+}
+
+/// The files of a snapshot concern the actions that make, use or remove it.
+#[test]
+fn leaves_a_snapshot_of_a_newer_schema_as_it_is() {
+    let session = SessionId::parse("00000000000000000000000000000001").unwrap();
+    for name in [
+        "projects/web/snapshot.json",
+        "projects/web/snapshot/manifest.json",
+    ] {
+        for (action, run) in EVERY_ACTION {
+            let task = with_every_file(&session);
+            let file = task.home.root().join(name);
+            make_newer(&file);
+            let before = fs::read(&file).unwrap();
+
+            let result = run(&task, &session);
+
+            // Only an action that ends the task may take the whole snapshot away.
+            if action != "cancel" {
+                assert_eq!(fs::read(&file).unwrap(), before, "{name}, {action}");
+            }
+            assert!(
+                !matches!(
+                    result,
+                    Err(Error::Home(home::Error::HomeFileInvalid { .. }))
+                        | Err(Error::Snapshot(snapshot::Error::Invalid { .. }))
+                ),
+                "{name}, {action}: {result:?}"
+            );
+        }
+    }
+}
+
+fn make_newer(file: &std::path::Path) {
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    value["schemaVersion"] = json!(2);
+    fs::write(file, value.to_string()).unwrap();
 }

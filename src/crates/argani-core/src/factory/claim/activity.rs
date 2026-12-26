@@ -69,6 +69,14 @@ impl ArganiHome {
             at: now.into(),
         };
         let path = self.activity_file(project, number);
+        // A file of a newer schema is never overwritten (PRD-05 section 10.2).
+        let newer = fs::read(&path)
+            .ok()
+            .and_then(|content| serde_json::from_slice::<serde_json::Value>(&content).ok())
+            .is_some_and(|old| old["schemaVersion"].as_u64() > Some(CLAIM_SCHEMA_VERSION));
+        if newer {
+            return Ok(false);
+        }
         serde_json::to_vec(&activity)
             .map_err(std::io::Error::from)
             .and_then(|content| file::write_atomic(&path, &content, false))

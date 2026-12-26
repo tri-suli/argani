@@ -11,7 +11,7 @@ use argani_platform::file;
 use argani_platform::lock::{ActionLocks, Holder, Lock, LockGuard};
 
 use crate::checker::Violation;
-use crate::factory::SessionId;
+use crate::factory::{ClaimFile, SessionId};
 use crate::home::error::at;
 use crate::home::{
     self, ArganiHome, Column, Event, FoundTask, History, Project, TaskCode, TaskData, TaskSnapshot,
@@ -310,13 +310,33 @@ impl Actions<'_> {
 
     pub(super) fn current(&self, task: &FoundTask) -> Result<Current> {
         let snapshot = TaskSnapshot::read(&task.folder)?;
-        let project = self.home.project(&task.project).ok();
+        self.refuse_newer_claim(task)?;
+        // A file of a newer schema stops every action on the task (PRD-05 section 10.2). One
+        // that is missing or damaged is for the action to judge.
+        if let Err(newer @ home::Error::HomeSchemaNewer { .. }) =
+            TaskData::read(&task.folder, &task.code)
+        {
+            return Err(newer.into());
+        }
+        let project = match self.home.project(&task.project) {
+            Err(newer @ home::Error::HomeSchemaNewer { .. }) => return Err(newer.into()),
+            project => project.ok(),
+        };
         let stage = stage::derive(Some(&snapshot), project.as_ref());
         Ok(Current {
             snapshot,
             project,
             stage,
         })
+    }
+
+    fn refuse_newer_claim(&self, task: &FoundTask) -> Result<()> {
+        let (project, number) = (&task.project, task.code.number);
+        if let ClaimFile::Newer(found) = self.home.read_claim(project, number)? {
+            let file = self.home.claim_file(project, number);
+            return Err(home::Error::HomeSchemaNewer { file, found }.into());
+        }
+        Ok(())
     }
 
     /// The path of `name` in the task folder, refused when it would leave it through a link.

@@ -69,7 +69,12 @@ impl Actions<'_> {
         let code = task.code.to_string();
         let seen = entry(&project_folder)?;
         // Checked without a lock: reading every copy may take long.
-        if Marker::check_usable(&project_folder, &code, root).is_ok() {
+        let usable = Marker::check_usable(&project_folder, &code, root);
+        // A snapshot of a newer version is never replaced (PRD-05 section 10.2).
+        if let Err(newer @ snapshot::Error::SchemaNewer { .. }) = usable {
+            return Err(newer.into());
+        }
+        if usable.is_ok() {
             let task_lock = self.acquire(&self.task_lock_of(task))?;
             if let Some(session) = session {
                 let claim = self.home.task_claim(task, &task_lock);

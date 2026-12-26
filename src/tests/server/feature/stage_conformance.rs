@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use argani_core::home::{Project, TaskSnapshot};
-use argani_core::stage::{self, Condition as Missing, Stage as Derived, Waiting};
+use argani_core::stage::{self, Condition as Missing, Finding, Stage as Derived, Waiting};
 use serde_json::{Value, json};
 
 #[path = "stage_conformance/bench.rs"]
@@ -23,7 +23,6 @@ mod explore;
 mod folder;
 #[path = "stage_conformance/read_back.rs"]
 mod read_back;
-#[expect(dead_code, reason = "the mutants and properties are for stage_model")]
 #[path = "stage_model/state.rs"]
 mod state;
 #[expect(dead_code, reason = "the properties of the model are for stage_model")]
@@ -34,7 +33,7 @@ use bench::{Bench, home, temporary_folder, write_folder};
 use explore::{Graph, explore};
 use folder::{build_folder, entry_round, human_answer, reason, source};
 use read_back::read_back;
-use state::{MAXIMUM_HUMAN_STEPS, RoundResult, Rules, Stage, State};
+use state::{Condition, MAXIMUM_HUMAN_STEPS, RoundKind, RoundResult, Rules, Stage, State, bit};
 use steps::{Step, steps};
 
 /// Set by `cargo xtask stage-model --conformance-steps`.
@@ -43,6 +42,9 @@ const HUMAN_STEPS_VARIABLE: &str = "ARGANI_STAGE_MODEL_CONFORMANCE_STEPS";
 const REPORT_VARIABLE: &str = "ARGANI_STAGE_MODEL_REPORT";
 /// How many fixed states the binary derives too.
 const STATES_THROUGH_BINARY: usize = 1_000;
+/// The states that `cannot_be_built` skips up to 0, 1, and 2 human steps, so that a wider rule
+/// does not pass unnoticed.
+const SKIPPED_STATES: [usize; 3] = [1_026, 26_184, 448_678];
 
 /// The stage derivation under test.
 type Derivation = fn(Option<&TaskSnapshot>, Option<&Project>) -> Derived;
@@ -68,11 +70,42 @@ fn model_name(stage: Stage) -> &'static str {
     }
 }
 
-/// The stage of the model and, at `needs-human`, its condition.
+/// The stage of the model with its round, the findings of a spec check, and, at `needs-human`,
+/// its condition.
 fn expected(state: &State) -> String {
     let stage = state.stage(Rules::TABLE);
-    if stage != Stage::NeedsHuman {
-        return model_name(stage).to_owned();
+    let (name, round) = (model_name(stage), state.latest_round_number());
+    match stage {
+        Stage::NeedsHuman => {}
+        Stage::NeedsSpecCheck => {
+            let found = state.unhandled_findings();
+            let kinds = [
+                ("changes", found.changes),
+                ("failure", found.failures),
+                ("note", found.notes),
+            ];
+            let outstanding: Vec<String> = (1..round)
+                .flat_map(|earlier| {
+                    let of_round = kinds.iter().filter(move |(_, set)| set & bit(earlier) != 0);
+                    of_round.map(move |(kind, _)| format!("{kind} {earlier}"))
+                })
+                .collect();
+            return format!("{name} {round} {outstanding:?}");
+        }
+        // Rule 13 opens round 1, or round 2 after the rework of round 1.
+        Stage::NeedsReview => {
+            let second = round == 1 && state.needs_rework(Rules::TABLE) && state.rework_is_done();
+            let next = if round == 0 || second {
+                round + 1
+            } else {
+                round
+            };
+            return format!("{name} {next}");
+        }
+        Stage::NeedsRework | Stage::NeedsDecision | Stage::NeedsHandover => {
+            return format!("{name} {round}");
+        }
+        _ => return name.to_owned(),
     }
     let open = (1..).zip(state.entries()).find(|(_, entry)| entry.open);
     if let Some((visit, entry)) = open {
@@ -94,6 +127,14 @@ fn expected(state: &State) -> String {
     })
 }
 
+fn finding(found: &Finding) -> String {
+    match found {
+        Finding::Review { round, .. } => format!("changes {round}"),
+        Finding::Criterion { round, .. } => format!("failure {round}"),
+        Finding::HumanNote { round } => format!("note {round}"),
+    }
+}
+
 /// The same words for a stage of the implementation.
 fn described(stage: &Derived) -> String {
     match stage {
@@ -110,6 +151,14 @@ fn described(stage: &Derived) -> String {
             condition.source()
         ),
         Derived::Error(problem) => format!("error {problem:?}"),
+        Derived::NeedsSpecCheck { round, outstanding } => {
+            let outstanding: Vec<String> = outstanding.iter().map(finding).collect();
+            format!("{} {round} {outstanding:?}", stage.name())
+        }
+        Derived::NeedsReview { round }
+        | Derived::NeedsRework { round }
+        | Derived::NeedsDecision { round }
+        | Derived::NeedsHandover { round } => format!("{} {round}", stage.name()),
         other => other.name().to_owned(),
     }
 }
@@ -222,10 +271,10 @@ fn has_action(step: Step) -> bool {
 }
 
 /// A state that no task folder can hold: the latest round of a task with a `human-action`
-/// criterion is clean before the human has answered for it. The table calls a round clean only
-/// when every criterion has `Result: PASS`, and that one has no entry until the answer (PRD-03
-/// section 10.7), but the step `review-clean` of the model (PRD-14 section 10.4.1) does not wait
-/// for it.
+/// criterion is clean before the human has answered for it. The stage table wins over the model
+/// (PRD-14 section 10.4): it calls a round clean only when every criterion has `Result: PASS`, and
+/// that one has no entry until the answer (PRD-03 section 10.7), but the step `review-clean` of
+/// the model (section 10.4.1) does not wait for it.
 fn cannot_be_built(state: &State) -> bool {
     let number = state.latest_round_number();
     state.has_human_action_criterion
@@ -294,7 +343,6 @@ fn graphs(budget: u8) -> impl Iterator<Item = (u8, bool, Graph)> {
     })
 }
 
-// req: FR-QAS-007
 #[test]
 fn every_state_and_action_conforms_to_the_model() {
     let requested = std::env::var(HUMAN_STEPS_VARIABLE).ok();
@@ -311,6 +359,15 @@ fn every_state_and_action_conforms_to_the_model() {
     for (steps_left, has_human_action, graph) in graphs(budget) {
         states += graph.states.len();
         unbuildable += graph.states.iter().filter(|s| cannot_be_built(s)).count();
+        // Both graphs of this budget are explored once the one with the criterion is.
+        let locked = SKIPPED_STATES.get(usize::from(steps_left));
+        if let Some(&locked) = locked.filter(|_| has_human_action)
+            && unbuildable != locked
+        {
+            fail(&format!(
+                "{unbuildable} states are skipped up to {steps_left} human steps, not {locked}"
+            ));
+        }
         for state in &graph.states {
             for (step, _) in steps(state, Rules::TABLE) {
                 if is_binary_or_human(step) && !has_action(step)
@@ -346,6 +403,7 @@ fn every_state_and_action_conforms_to_the_model() {
     for (step, count) in without_action {
         println!("  {step}: {count}");
     }
+    println!("NOT compared: the actions of a factory step (PRD-14 section 10.4.6)");
     // NFR-QAS-003, for the release build of `cargo xtask stage-model`.
     let minutes = match budget {
         1 => Some(10),
@@ -391,11 +449,69 @@ fn a_round_three_that_opens_by_itself_fails_with_its_path() {
     let states = new_folders(&graph, &mut HashSet::new());
     let report = first_difference(&graph, &states, opens_round_three).expect("the mutant is found");
     println!("{report}");
-    assert!(report.contains("review-bad, "), "{report}");
+    let path = report.lines().nth(1).unwrap_or_default();
+    assert!(path.ends_with("open-round, review-bad"), "{report}");
     assert!(
-        report.contains("implementation: needs-review\n"),
+        report.contains("implementation: needs-review 3\n"),
         "{report}"
     );
+}
+
+/// An implementation whose rule 13 reviews round 1 again where the table opens round 2.
+fn reviews_round_one_again(snapshot: Option<&TaskSnapshot>, project: Option<&Project>) -> Derived {
+    match stage::derive(snapshot, project) {
+        Derived::NeedsReview { round: 2 } => Derived::NeedsReview { round: 1 },
+        other => other,
+    }
+}
+
+#[test]
+fn a_second_round_with_the_number_of_the_first_fails() {
+    let (_, _, graph) = graphs(0).next().unwrap();
+    let states = new_folders(&graph, &mut HashSet::new());
+    let report = first_difference(&graph, &states, reviews_round_one_again);
+    let report = report.expect("the mutant is found");
+    assert!(
+        report.contains("model: needs-review 2\nimplementation: needs-review 1\n"),
+        "{report}"
+    );
+}
+
+#[test]
+fn skips_only_a_latest_round_that_is_clean_before_the_answer() {
+    let with_result = |has_human_action, result| {
+        let mut state = State::new(0, has_human_action);
+        state.open_round(RoundKind::Automatic);
+        state.change_latest_round(|round| round.result = result);
+        state
+    };
+    let clean = with_result(true, Some(RoundResult::Clean));
+    assert!(cannot_be_built(&clean));
+    let mut asked = clean;
+    asked.add_entry(Condition::HumanAction, 1);
+    assert!(cannot_be_built(&asked));
+    let mut answered = asked;
+    answered.close_entries();
+    assert!(!cannot_be_built(&answered));
+    let mut drifted = clean;
+    drifted.open_round(RoundKind::Drift);
+    assert!(!cannot_be_built(&drifted));
+    let mut outdated = clean;
+    outdated.change_latest_round(|round| round.acceptance_outdated = true);
+    assert!(!cannot_be_built(&outdated));
+    assert!(!cannot_be_built(&State::new(0, true)));
+    assert!(!cannot_be_built(&with_result(
+        false,
+        Some(RoundResult::Clean)
+    )));
+    for result in [
+        None,
+        Some(RoundResult::Changes),
+        Some(RoundResult::FailedCriterion),
+        Some(RoundResult::WaitsForHumanAction),
+    ] {
+        assert!(!cannot_be_built(&with_result(true, result)), "{result:?}");
+    }
 }
 
 /// What `board` says of a task: the stage, and at `needs-human` the reason, visit, and round.
@@ -419,7 +535,6 @@ fn on_the_board(state: &State) -> Value {
     json!({"stage": model_name(stage), "reason": reason_of, "visit": visit, "round": round})
 }
 
-// req: FR-QAS-007
 #[test]
 fn the_binary_derives_the_fixed_states_as_the_model_does() {
     let all: Vec<State> = graphs(0)

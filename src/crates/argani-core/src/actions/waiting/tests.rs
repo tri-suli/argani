@@ -6,6 +6,7 @@ use crate::actions::testing::{
 use crate::actions::{Error, Refusal};
 use crate::factory::SessionId;
 use crate::home;
+use crate::snapshot::{self, Marker, Status};
 use crate::stage::tests::{
     ANSWERED, Folder, QUESTION, decision, handover, human_round, intent, intent_with, returned,
     visit,
@@ -793,4 +794,97 @@ fn approves_no_document_that_breaks_a_rule_and_leaves_the_entry_open() {
         assert!(matches!(refused, Refusal::Violations(_)), "{refused:?}");
         assert_eq!(task.tree(), before, "{name}");
     }
+}
+
+fn done() -> Reply {
+    Reply::Done {
+        link: None,
+        note: None,
+    }
+}
+
+#[test]
+fn takes_the_snapshot_away_with_an_answer_that_closes_the_task() {
+    for (task, reply) in [
+        (waiting(rounds_used_up()), Reply::Cancel),
+        (waiting_step("handover-uncertain", "needs-handover"), done()),
+    ] {
+        let project = task.home.project_folder("web");
+        std::fs::create_dir_all(snapshot::snapshot_folder(&project)).unwrap();
+        let marker = Marker {
+            schema_version: snapshot::SCHEMA_VERSION,
+            task: "WEB-1".to_owned(),
+            work_tree: "/work".into(),
+            revision: 0,
+            status: Status::Ready,
+            work_dir: None,
+            created_at: "2026-12-05T10:00:00.000Z".to_owned(),
+            size_bytes: None,
+            other: serde_json::Map::new(),
+        };
+        marker.write(&project).unwrap();
+        task.actions()
+            .answer(&task.task, &answer(reply), &environment())
+            .unwrap();
+        assert_eq!(Marker::read(&project).unwrap(), None);
+    }
+}
+
+#[test]
+fn finishes_no_done_answer_of_a_cancelled_task() {
+    let folder =
+        step_entry("handover-uncertain", "needs-handover").with("cancel.md", "# Cancelled: a\n");
+    let task = fixture(folder);
+    let before = task.tree();
+    let reply = answer(done());
+    let refused = refusal(task.actions().answer(&task.task, &reply, &environment()));
+    assert!(
+        matches!(
+            refused,
+            Refusal::TaskClosed {
+                cancelled: true,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(task.tree(), before);
+}
+
+#[test]
+fn drops_the_recorded_steps_of_another_round() {
+    let folder = step_entry("handover-uncertain", "needs-handover")
+        .with("decision.md", decision("APPROVE", 1))
+        .with(
+            "handover.md",
+            "# Handover: a\n\nRound: 2\nMethod: steps\nVia: argani\n\n## merge\nResult: done\n",
+        );
+    let task = fixture(folder);
+    let reply = answer(done());
+    task.actions()
+        .answer(&task.task, &reply, &environment())
+        .unwrap();
+    let handover = task.read("handover.md");
+    assert!(handover.contains("Round: 1\n"), "{handover}");
+    assert!(!handover.contains("## merge"), "{handover}");
+}
+
+#[test]
+fn refuses_a_choice_of_a_multiple_question_that_is_given_twice() {
+    let questions = format!("{QUESTION}\nChoice: multiple\n1. x\n2. y");
+    let task = waiting(Folder::new().with("intent.md", intent_with("draft", "", &questions)));
+    let before = task.tree();
+    let reply = answer(Reply::Questions(vec![(
+        1,
+        QuestionReply::Choices(vec![1, 1]),
+    )]));
+    let refused = refusal(task.actions().answer(&task.task, &reply, &environment()));
+    assert_eq!(
+        refused,
+        Refusal::AnswerInvalid {
+            question: 1,
+            problem: AnswerProblem::Choice
+        }
+    );
+    assert_eq!(task.tree(), before);
 }

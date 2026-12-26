@@ -14,7 +14,7 @@ use super::super::testing::{
 use super::*;
 use crate::actions::{Error, Target, Via};
 use crate::home::{self, testing::locks};
-use crate::stage::tests::Folder;
+use crate::stage::tests::{Folder, decision, handover};
 
 /// A task with a project folder of one file, without a diff command.
 fn task() -> Fixture {
@@ -143,7 +143,20 @@ fn works_on_one_task_of_a_project_at_a_time() {
         "{refused:?}"
     );
     assert_eq!(marker(&task).unwrap().task, "WEB-2");
-    fs::remove_dir_all(other).unwrap();
+    fs::remove_dir_all(&other).unwrap();
+    assert_eq!(create(&task).unwrap(), created());
+    assert_eq!(marker(&task).unwrap().task, "WEB-1");
+
+    // A Done task does not hold the project either.
+    let done = Folder::clean()
+        .with("decision.md", decision("APPROVE", 1))
+        .with("handover.md", handover(1));
+    for (name, content) in &done.0.files {
+        let path = other.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content.as_deref().unwrap()).unwrap();
+    }
+    reservation(&task, "WEB-2");
     assert_eq!(create(&task).unwrap(), created());
     assert_eq!(marker(&task).unwrap().task, "WEB-1");
 }

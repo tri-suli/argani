@@ -295,6 +295,55 @@ fn does_nothing_with_a_home_variable_it_cannot_use() {
     assert_eq!(fixture.files(), before);
 }
 
+/// The first row of the guard tables for every actor, judged twice. The other rows are in the
+/// guard corpus of the core, which cannot be given an unusable variable.
+// req: NFR-HOK-004
+#[test]
+fn judges_an_unusable_home_variable_the_same_for_every_actor() {
+    let mut fixture = Fixture::new();
+    fixture
+        .environment
+        .push(("ARGANI_HOME", "relative/h".to_owned()));
+    let agents = [
+        "intake",
+        "spec-writer",
+        "builder",
+        "reviewer",
+        "verifier",
+        "approver",
+    ];
+    let mut actors = vec![("s1", None), ("s2", None)];
+    let names = agents.map(|name| format!("argani:{name}"));
+    actors.extend(names.iter().map(|name| ("s1", Some(name.as_str()))));
+    let spec = fixture.file("spec.md");
+
+    for (session, agent) in actors {
+        for (event, tool_name, tool_input) in [
+            (
+                "before-write",
+                "Write",
+                json!({"file_path": spec, "content": "x"}),
+            ),
+            (
+                "before-shell",
+                "Bash",
+                json!({"command": "cat ~/.argani/a"}),
+            ),
+            ("before-read", "Read", json!({"file_path": spec})),
+        ] {
+            let tool = json!({"tool_name": tool_name, "tool_input": tool_input});
+            let input = fixture.input(session, agent, tool);
+            for _ in 0..2 {
+                assert_eq!(
+                    fixture.decision(event, &input),
+                    None,
+                    "{session} {agent:?} {event}"
+                );
+            }
+        }
+    }
+}
+
 // req: FR-HOK-001 AC 6, FR-BRD-001 AC 5
 #[test]
 fn refuses_only_writes_into_a_home_that_must_not_be_written() {

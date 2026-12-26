@@ -2,6 +2,10 @@
 //! It knows nothing about the hook format of a CLI agent and writes nothing.
 
 mod claims;
+#[cfg(test)]
+mod corpus {
+    mod tests;
+}
 mod path;
 mod project;
 mod shell;

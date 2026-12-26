@@ -776,3 +776,115 @@ fn judges_the_shell_of_a_caller_it_cannot_tell_apart_by_the_claim_of_the_session
 
     assert_eq!((holder, other), ("shell-touches-home", "none"));
 }
+
+/// Every row of section 10.4.1 for every actor, judged twice (NFR-HOK-004). Whether the caller
+/// holds a claim is its session: the holder, or another one.
+// req: NFR-HOK-004
+#[test]
+fn judges_every_row_of_the_shell_table_for_every_actor() {
+    let agent = |name| (Caller::Subagent(name), true);
+    let actors = [
+        agent("argani:intake"),
+        agent("argani:spec-writer"),
+        agent("argani:builder"),
+        agent("argani:reviewer"),
+        agent("argani:verifier"),
+        agent("argani:approver"),
+        HOLDER,
+        SESSION_WITHOUT_CLAIM,
+        (Caller::Subagent("argani:builder"), false),
+        (Caller::Unknown, true),
+        (Caller::Unknown, false),
+    ];
+    let limited = |content: &str| {
+        let fixture = Fixture::new();
+        fs::write(fixture.home.root().join("home.json"), content).unwrap();
+        fixture
+    };
+    let homes = [
+        ("current", Fixture::new()),
+        ("limited", limited("{\"schemaVersion\":2}")),
+        ("limited", limited("{")),
+        ("absent", Fixture::without_home()),
+    ];
+    let launcher = "sh \"/p/native/argani\"";
+    let marker = skill("a\nARGANI_TEXT\nrm -rf x");
+    let malformed = format!("{SKILL} <<\"ARGANI_TEXT\"\na\nARGANI_TEXT");
+
+    for (state, fixture) in &homes {
+        for actor in actors {
+            // Row 1: who is judged about the home.
+            let judged = match (actor, *state) {
+                (_, "absent") => false,
+                ((Caller::Subagent(name), _), _) => name.starts_with("argani:"),
+                ((_, holds), "current") => holds,
+                _ => false,
+            };
+            let touches = |otherwise| {
+                if judged {
+                    "shell-touches-home"
+                } else {
+                    otherwise
+                }
+            };
+            for (command, expected) in [
+                // Rows 2, 3, and 8.
+                ("npm test".to_owned(), "none"),
+                ("argani check /h/.argani/projects/web/x".to_owned(), "none"),
+                ("argani board && ls".to_owned(), "none"),
+                // Row 4.
+                ("cat /h/.argani/home.json".to_owned(), touches("none")),
+                (
+                    "argani board; rm -rf /h/.argani".to_owned(),
+                    touches("none"),
+                ),
+                // Rows 5 and 6, before the rows of the home.
+                (malformed.clone(), "from-skill-form"),
+                (marker.clone(), "text-marker-line"),
+                // Row 7, after them.
+                (format!("{launcher} factory step WEB-12"), "allow"),
+                (format!("{launcher} check /h/.argani/x"), touches("allow")),
+            ] {
+                let first = fixture.decide(actor, &command);
+                assert_eq!(fixture.decide(actor, &command), first);
+                if let Decision::Deny(denial) = &first {
+                    let logged = denial.rule == Rule::ShellTouchesHome && *state == "current";
+                    assert_eq!(denial.logged, logged, "{state} {actor:?} {command}");
+                }
+                assert_eq!(
+                    fixture.judge(actor, &command),
+                    expected,
+                    "{state} {actor:?} {command}"
+                );
+            }
+        }
+    }
+}
+
+// The table of section 10.4.1 for a failure while judging rows 1 to 4.
+// req: NFR-HOK-004
+#[test]
+fn refuses_after_a_failure_only_a_command_that_names_the_home() {
+    let fixture = Fixture::new();
+    for (command, expected) in [("cat /h/.argani/x", Some("guard-error")), ("ls", None)] {
+        let command = fixture.expand(command);
+        let installation = Installation {
+            home: Some(&fixture.home),
+            user_home: Some(&fixture.root),
+            launcher: Some(&fixture.launcher),
+        };
+        let event = ShellEvent {
+            command: &command,
+            cwd: &fixture.root,
+            actor: Actor {
+                session: Some("s1"),
+                caller: Caller::Main,
+            },
+        };
+        let found = failed_shell(&installation, &event).map(|decision| match decision {
+            Decision::Deny(denial) => denial.rule.name(),
+            _ => "?",
+        });
+        assert_eq!(found, expected, "{command}");
+    }
+}

@@ -1267,3 +1267,22 @@ fn keeps_a_review_and_a_claim_when_the_configuration_cannot_be_read() {
     assert_eq!(task.warnings[0].key, "task-data-invalid");
 }
 
+#[test]
+fn warns_about_a_rating_file_that_cannot_be_read() {
+    let fixture = Fixture::new();
+    fixture.task("web", "01-a", &Folder::new());
+    let file = fixture.task_folder("web", "01-a").join("ratings.jsonl");
+    fs::create_dir(&file).unwrap();
+
+    let task = fixture.found("WEB-1");
+
+    assert_eq!(task.rating, None);
+    let detail = json!({"task": "WEB-1", "file": file});
+    assert!(
+        task.warnings
+            .contains(&Warning::new("task-data-invalid", detail)),
+        "{:?}",
+        task.warnings
+    );
+}
+

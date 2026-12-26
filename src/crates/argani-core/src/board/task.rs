@@ -1,6 +1,7 @@
 //! One task of the board, read from its folder, history, and claim.
 
 use std::fs;
+use std::io;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -282,9 +283,22 @@ fn time_limit(
 }
 
 /// The rating in force: the last lawful line of `ratings.jsonl`, unless it withdraws.
-fn rating(folder: &std::path::Path, warnings: &mut Vec<Warning>) -> Option<Value> {
+fn rating(
+    folder: &std::path::Path,
+    code: Option<&TaskCode>,
+    warnings: &mut Vec<Warning>,
+) -> Option<Value> {
     let path = folder.join("ratings.jsonl");
-    let content = fs::read(&path).ok()?;
+    let content = match fs::read(&path) {
+        Ok(content) => content,
+        Err(error) => {
+            if error.kind() != io::ErrorKind::NotFound {
+                let detail = json!({"task": code.map(ToString::to_string), "file": path});
+                warnings.push(Warning::new(key::TASK_DATA_INVALID.name(), detail));
+            }
+            return None;
+        }
+    };
     let mut entries = 0;
     let mut skipped = 0;
     let mut current = None;
@@ -380,7 +394,7 @@ pub(super) fn read(
         review
     });
     let metrics = metrics::read(&snapshot, entries, &durations, now, &mut warnings);
-    let rating = rating(&folder.path, &mut warnings);
+    let rating = rating(&folder.path, code.as_ref(), &mut warnings);
     let (visit, round) = match &stage {
         stage::Stage::NeedsHuman(Waiting::Open { visit, round, .. }) => (Some(*visit), *round),
         stage::Stage::NeedsHuman(Waiting::Missing(condition)) => (None, condition.round()),

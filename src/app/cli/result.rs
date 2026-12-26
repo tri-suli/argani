@@ -82,10 +82,6 @@ impl ResultKind {
 }
 
 /// What the entry means for the action that reports it; the key alone cannot tell.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no built subcommand writes a notice yet")
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     /// The action stopped because of it.

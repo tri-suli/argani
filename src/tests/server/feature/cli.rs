@@ -1115,8 +1115,11 @@ fn warns_on_standard_error_when_the_event_log_cannot_be_written() {
     let (exit, value) = line(&output);
     assert_eq!((exit, key(&value)), (4, "internal-error"));
     let stderr = text(&output.stderr);
-    assert!(stderr.contains("argani task sync"), "{stderr}");
-    assert!(stderr.contains(&events.display().to_string()), "{stderr}");
+    let warning = format!(
+        "argani: the event log in {} cannot be written: ",
+        events.display()
+    );
+    assert!(stderr.contains(&warning), "{stderr}");
 }
 
 #[test]
@@ -1150,6 +1153,28 @@ fn project_json(home: &Path, name: &str) -> Value {
     serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
 }
 
+#[test]
+fn tells_in_the_language_of_the_project_when_no_handover_was_saved() {
+    let fixture = Fixture::without_home();
+    let web = fixture.root.join("web");
+    let missing = " Cara penyerahan tidak disimpan";
+    let mut answers = api_answers();
+    answers["language"] = json!("indonesian");
+
+    let (_, without) = register(&fixture, &web, &answers);
+    answers["handover"] = json!("none");
+    let (_, with) = register(&fixture, &web, &answers);
+
+    let texts = [without, with].map(|value| value["messages"][0]["text"].to_string());
+    assert!(texts[0].contains(missing), "{}", texts[0]);
+    assert!(
+        texts[1].contains("Konfigurasi proyek api disimpan"),
+        "{}",
+        texts[1]
+    );
+    assert!(!texts[1].contains(missing), "{}", texts[1]);
+}
+
 /// Everything of the Argani home but its lock files.
 fn data(fixture: &Fixture) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut found = fixture.files();
@@ -1167,7 +1192,7 @@ fn creates_the_home_that_the_variable_names_when_it_registers_the_first_project(
 
     let (exit, value) = register(&fixture, &fixture.root.join("web"), &api_answers());
 
-    assert_eq!((exit, value["messages"].clone()), (0, json!([])), "{value}");
+    assert_eq!((exit, key(&value)), (0, "project-saved"), "{value}");
     assert_eq!(value["data"]["project"], "api");
     let mode = fs::metadata(&home).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);

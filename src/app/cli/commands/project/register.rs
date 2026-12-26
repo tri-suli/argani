@@ -2,13 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
+use argani_core::guard::project_info;
+use argani_messages::{key, label};
 use argani_platform::clock;
 use argani_platform::lock::{ActionLocks, Holder};
 use serde_json::{Map, Value, json};
 
 use crate::cli::answer::Answer;
 use crate::cli::call::Call;
-use crate::cli::result::ResultKind;
+use crate::cli::result::Role;
 
 /// `input` is the JSON object of the answers of `/argani:init`.
 pub fn run(call: &Call, input: &str, directory: Option<&Path>) -> Answer {
@@ -28,7 +30,16 @@ pub fn run(call: &Call, input: &str, directory: Option<&Path>) -> Answer {
     let locks = ActionLocks::new(call.home.root());
     match call.home.register(&locks, &holder, &directory, settings) {
         Ok(project) => {
-            let mut answer = Answer::new(ResultKind::Ok);
+            let language = project_info(&call.home, &project.name).language;
+            let handover = match project.setting("handover") {
+                Some(_) => None,
+                None => label(language, key::PROJECT_SAVED_HANDOVER_NOT_SAVED, &[]),
+            };
+            let values = [
+                ("project", project.name.as_str()),
+                ("handover", handover.as_deref().unwrap_or_default()),
+            ];
+            let mut answer = Answer::report(language, key::PROJECT_SAVED, Role::Notice, &values);
             answer.data = Map::from_iter([
                 ("project".to_owned(), json!(project.name)),
                 ("prefix".to_owned(), json!(project.prefix)),

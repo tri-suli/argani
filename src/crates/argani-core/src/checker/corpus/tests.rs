@@ -465,6 +465,7 @@ fn run(fixture: &str, moment: char) -> Vec<Violation> {
     let task_files: &[&str] = match () {
         () if has("return-line") => &["returns/intent-1.md", "returns/intent-2.md"],
         () if has("after-spec") => &["intent.md", "spec.md"],
+        () if folder == "decision" => &["review/round-2/review-code.md"],
         () => &["intent.md"],
     };
 

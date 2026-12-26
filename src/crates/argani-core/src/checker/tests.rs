@@ -95,14 +95,24 @@ fn every_template_passes_once_filled_in() {
         task_files: &["intent.md"],
         ..Context::EMPTY
     };
+    // A decision is written after its round; a return is not allowed by then.
+    let reviewed = Context {
+        task_files: &["intent.md", "review/round-1/review-code.md"],
+        ..context
+    };
     let environment = environment();
     for artifact in every_artifact() {
+        let context = if artifact == Artifact::Decision {
+            &reviewed
+        } else {
+            &context
+        };
         let content = filled(&artifact);
         let source = Source::Bytes(content.as_bytes());
         // The spec gate returns a spec that exists, before there is a plan.
         for moment in [Moment::Write(&environment), Moment::Stage] {
             assert_eq!(
-                check(&artifact, source, &context, moment),
+                check(&artifact, source, context, moment),
                 [],
                 "{artifact:?}"
             );
@@ -891,4 +901,50 @@ fn finds_verify_without_a_space_after_it() {
     let intent = text("intent/valid-contact-page.md").replace("proyek\n", "proyek verify:npm\n");
     let found = at_stage(&Artifact::Intent, &intent, &Context::EMPTY);
     assert_eq!(keys(&found), ["ac-verify-in-intent"]);
+}
+
+#[test]
+fn holds_the_round_of_a_decision_against_the_last_round_only_while_it_is_recorded() {
+    let approve = text("decision/valid-approve.md");
+    let round: u32 = approve
+        .lines()
+        .find_map(|line| line.strip_prefix("Round: "))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let folder = |round: u32| format!("review/round-{round}/review-code.md");
+    let (same, later, spelled) = (
+        folder(round),
+        folder(round + 1),
+        "review/round-x/a".to_owned(),
+    );
+    let environment = environment();
+    for (files, lawful) in [
+        (vec![same.as_str(), spelled.as_str()], true),
+        (vec![same.as_str(), later.as_str()], false),
+        (Vec::new(), false),
+    ] {
+        let context = Context {
+            task_files: &files,
+            ..Context::EMPTY
+        };
+        for moment in [Moment::Write(&environment), Moment::Action(&environment)] {
+            let found = check(
+                &Artifact::Decision,
+                Source::Bytes(approve.as_bytes()),
+                &context,
+                moment,
+            );
+            assert_eq!(found.is_empty(), lawful, "{files:?} {found:?}");
+        }
+        for moment in [Moment::Stage, Moment::Audit] {
+            let found = check(
+                &Artifact::Decision,
+                Source::Bytes(approve.as_bytes()),
+                &context,
+                moment,
+            );
+            assert_eq!(keys(&found), [""; 0], "{files:?}");
+        }
+    }
 }

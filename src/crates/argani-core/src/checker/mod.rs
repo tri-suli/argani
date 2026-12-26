@@ -195,7 +195,7 @@ pub fn check(
         }
         Artifact::Plan => {}
         Artifact::Build => plain::build(&document, &mut report),
-        Artifact::Decision => plain::decision(&document, &mut report),
+        Artifact::Decision => plain::decision(&document, context, moment, &mut report),
         Artifact::Review { checklist, .. } => review::check(&document, checklist, &mut report),
         Artifact::Acceptance { round } => {
             acceptance::check(*round, &document, context, moment, &mut report);

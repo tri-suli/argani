@@ -1,0 +1,479 @@
+//! The abstract model of the stage table (PRD-14 FR-QAS-006), run by `cargo xtask stage-model`.
+//! It explores every state that a new task reaches and checks the properties, the regressions, and
+//! the mutants of PRD-14 section 10.4. It never calls the stage derivation of the product.
+
+#[path = "stage_model/explore.rs"]
+mod explore;
+#[path = "stage_model/properties.rs"]
+mod properties;
+#[path = "stage_model/state.rs"]
+mod state;
+#[path = "stage_model/steps.rs"]
+mod steps;
+
+use explore::{ROUND_BOUND, explore};
+use properties::{Bounds, verify};
+use state::{
+    Condition, Document, Gate, Handover, MAXIMUM_HUMAN_STEPS, RoundKind, Rules, Stage, State,
+};
+use steps::{Answer, RETURN_BOUND, Step, steps};
+
+use Answer::{Cancel, Note};
+use Stage::{
+    Cancelled, NeedsBuild, NeedsDecision, NeedsHandover, NeedsHuman, NeedsIntake,
+    NeedsIntentApproval, NeedsIntentFix, NeedsReview, NeedsRework, NeedsSpec, NeedsSpecApproval,
+    NeedsSpecCheck, NeedsSpecFix,
+};
+
+/// Set by `cargo xtask stage-model --human-steps`.
+const HUMAN_STEPS_VARIABLE: &str = "ARGANI_STAGE_MODEL_HUMAN_STEPS";
+const DEFAULT_HUMAN_STEPS: u8 = 2;
+
+/// Reference state counts of PRD-14 section 10.4.1, per human budget: without and with a
+/// `human-action` criterion.
+const REFERENCE_STATES: [[usize; 2]; 3] = [[2_117, 2_345], [48_593, 58_527], [778_779, 1_017_484]];
+const REFERENCE_TOTAL: usize = 1_907_845;
+/// Counts at 3 human steps, for which the table has no reference. They are recorded from this model, so
+/// that a change of it is made on purpose.
+const RECORDED_STATES_AT_THREE: [usize; 2] = [10_444_072, 14_920_018];
+
+// req: FR-QAS-006 AC 1, FR-ART-018 AC 12
+#[test]
+fn every_exploration_holds_the_properties_and_the_reference_counts() {
+    let requested = std::env::var(HUMAN_STEPS_VARIABLE).ok();
+    let budget = requested
+        .as_deref()
+        .map_or(Some(DEFAULT_HUMAN_STEPS), |text| {
+            text.parse()
+                .ok()
+                .filter(|steps| *steps <= MAXIMUM_HUMAN_STEPS)
+        });
+    assert!(
+        budget.is_some(),
+        "{HUMAN_STEPS_VARIABLE} must be a number from 0 to {MAXIMUM_HUMAN_STEPS}"
+    );
+    let budget = budget.unwrap_or_default();
+    println!(
+        "bounds: {RETURN_BOUND} returns per gate, {ROUND_BOUND} live rounds, {budget} human steps"
+    );
+    let mut total = 0;
+    for steps_left in 0..=budget {
+        for (column, has_human_action) in [false, true].into_iter().enumerate() {
+            let graph = explore(State::new(steps_left, has_human_action), Rules::TABLE);
+            let bounds = verify(&graph, Rules::TABLE).map_err(|violation| violation.to_string());
+            let count = graph.states.len();
+            total += count;
+            println!(
+                "human steps {steps_left}, human-action criterion {has_human_action}: {count} states, {bounds:?}"
+            );
+            // P-8: a change of these maxima is a change of the model, to be made on purpose.
+            let recorded = Bounds {
+                rounds: 4,
+                intent_returns: 3,
+                spec_returns: 3,
+            };
+            assert_eq!(bounds, Ok(recorded));
+            let reference = REFERENCE_STATES
+                .get(usize::from(steps_left))
+                .unwrap_or(&RECORDED_STATES_AT_THREE);
+            assert_eq!(count, reference[column]);
+        }
+    }
+    println!("total: {total} states, all properties hold");
+    if usize::from(budget) + 1 == REFERENCE_STATES.len() {
+        assert_eq!(total, REFERENCE_TOTAL);
+    }
+}
+
+/// `DEPAN` of PRD-14 section 10.4.3: a new task up to `needs-build`.
+const FRONT: [Step; 4] = [
+    Step::Intake,
+    Step::ApproveIntent,
+    Step::SpecWrite,
+    Step::ApproveSpec,
+];
+
+/// The states of a fixed path from a new task, the new task first, with a budget of 3 human steps.
+fn walk(rules: Rules, path: &[Step]) -> Vec<State> {
+    let mut states = vec![State::new(3, false)];
+    for wanted in path {
+        let state = states[states.len() - 1];
+        let next = steps(&state, rules)
+            .into_iter()
+            .find(|(step, _)| step == wanted);
+        assert!(
+            next.is_some(),
+            "step '{wanted}' is not available at {:?}",
+            state.stage(rules)
+        );
+        states.extend(next.map(|(_, state)| state));
+    }
+    states
+}
+
+fn stages(rules: Rules, states: &[State]) -> Vec<Stage> {
+    states.iter().map(|state| state.stage(rules)).collect()
+}
+
+fn last(states: &[State]) -> State {
+    states[states.len() - 1]
+}
+
+/// The labels of the steps at the end of a path, `revise` left out.
+fn available(state: State) -> Vec<Step> {
+    steps(&state, Rules::TABLE)
+        .into_iter()
+        .map(|(step, _)| step)
+        .filter(|step| !step.is_revise())
+        .collect()
+}
+
+/// `intake`, `approve-intent`, and three returns of the intent with their fixes in between.
+fn third_intent_return() -> Vec<Step> {
+    let cycle = [Step::ReturnIntent, Step::IntakeFix, Step::ApproveIntent];
+    let mut path = vec![Step::Intake, Step::ApproveIntent];
+    path.extend(cycle);
+    path.extend(cycle);
+    path.push(Step::ReturnIntent);
+    path
+}
+
+/// The path of U-2 up to its `answer-note`.
+fn answered_intent_returns() -> Vec<Step> {
+    let mut path = third_intent_return();
+    path.extend([Step::SyncEntry, Step::Answer(Note)]);
+    path
+}
+
+/// The path of U-2.
+fn intent_gate() -> Vec<Step> {
+    let mut path = answered_intent_returns();
+    path.push(Step::IntakeFix);
+    path.extend([Step::ApproveIntent, Step::SpecWrite, Step::ApproveSpec]);
+    path
+}
+
+/// P-7 at the third return of a gate, `path` ending with that return.
+fn assert_third_return_waits(path: &[Step], gate: Gate) {
+    let mut path = path.to_vec();
+    assert_eq!(
+        available(last(&walk(Rules::TABLE, &path))),
+        [Step::SyncEntry]
+    );
+    path.push(Step::SyncEntry);
+    let waiting = last(&walk(Rules::TABLE, &path));
+    let entry = waiting
+        .open_entry()
+        .map(|entry| (entry.condition, entry.number));
+    assert_eq!(entry, Some((Condition::ReturnsUsedUp(gate), 3)));
+    assert_eq!(
+        available(waiting),
+        [Step::Answer(Note), Step::Answer(Cancel)]
+    );
+    path.push(Step::Answer(Note));
+    let answered = last(&walk(Rules::TABLE, &path));
+    assert_eq!((answered.returns(gate), answered.return_line(gate)), (3, 2));
+}
+
+// req: FR-QAS-006
+#[test]
+fn u1_a_spec_check_in_round_one_still_needs_rework() {
+    let mut path = FRONT.to_vec();
+    path.extend([
+        Step::Build,
+        Step::OpenRound,
+        Step::ReviewBad,
+        Step::SyncCopy,
+        Step::SpecCheckPartial,
+        Step::SpecCheckFinish,
+        Step::ApproveSpec,
+        Step::ReworkBuild,
+        Step::OpenRound,
+    ]);
+    let states = walk(Rules::TABLE, &path);
+    assert_eq!(
+        stages(Rules::TABLE, &states)[FRONT.len()..],
+        [
+            NeedsBuild,
+            NeedsReview,
+            NeedsReview,
+            NeedsSpecCheck,
+            NeedsSpecCheck,
+            NeedsSpecCheck,
+            NeedsSpecApproval,
+            NeedsRework,
+            NeedsReview,
+            NeedsReview,
+        ]
+    );
+    let rounds = last(&states).rounds().to_vec();
+    assert_eq!(rounds.len(), 2);
+    assert_eq!(rounds[1].kind, RoundKind::Automatic);
+}
+
+// req: FR-QAS-006, FR-ART-030 AC 5
+#[test]
+fn u2_the_third_return_of_the_intent_waits_for_a_human() {
+    assert_eq!(
+        stages(Rules::TABLE, &walk(Rules::TABLE, &intent_gate())),
+        [
+            NeedsIntake,
+            NeedsIntentApproval,
+            NeedsSpec,
+            NeedsIntentFix,
+            NeedsIntentApproval,
+            NeedsSpec,
+            NeedsIntentFix,
+            NeedsIntentApproval,
+            NeedsSpec,
+            NeedsHuman,
+            NeedsHuman,
+            NeedsIntentFix,
+            NeedsIntentApproval,
+            NeedsSpec,
+            NeedsSpecApproval,
+            NeedsBuild,
+        ]
+    );
+    assert_third_return_waits(&third_intent_return(), Gate::Intent);
+}
+
+// req: FR-QAS-006, FR-ART-030 AC 5
+#[test]
+fn u3_the_third_return_of_the_spec_waits_for_a_human() {
+    let cycle = [Step::ReturnSpec, Step::SpecFix, Step::ApproveSpec];
+    let mut path = intent_gate();
+    let start = path.len();
+    path.extend(cycle);
+    path.extend(cycle);
+    path.push(Step::ReturnSpec);
+    assert_third_return_waits(&path, Gate::Spec);
+    path.extend([Step::SyncEntry, Step::Answer(Note)]);
+    path.extend([Step::SpecFix, Step::ApproveSpec, Step::Build]);
+    let states = walk(Rules::TABLE, &path);
+    assert_eq!(
+        stages(Rules::TABLE, &states)[start + 1..],
+        [
+            NeedsSpecFix,
+            NeedsSpecApproval,
+            NeedsBuild,
+            NeedsSpecFix,
+            NeedsSpecApproval,
+            NeedsBuild,
+            NeedsHuman,
+            NeedsHuman,
+            NeedsSpecFix,
+            NeedsSpecApproval,
+            NeedsBuild,
+            NeedsReview,
+        ]
+    );
+    let end = last(&states);
+    assert!(!end.return_is_open(Gate::Intent) && !end.return_is_open(Gate::Spec));
+}
+
+// req: FR-QAS-006, FR-ART-030 AC 5
+#[test]
+fn u4_revise_of_the_spec_without_a_spec_is_refused() {
+    let mut path = answered_intent_returns();
+    let state = last(&walk(Rules::TABLE, &path));
+    let found: Vec<Step> = steps(&state, Rules::TABLE)
+        .into_iter()
+        .map(|(step, _)| step)
+        .collect();
+    assert!(!found.contains(&Step::ReviseSpec) && found.contains(&Step::ReviseIntent));
+    path.extend([Step::IntakeFix, Step::ApproveIntent, Step::SpecWrite]);
+    let states = stages(Rules::TABLE, &walk(Rules::TABLE, &path));
+    assert_eq!(
+        states[states.len() - 4..],
+        [
+            NeedsIntentFix,
+            NeedsIntentApproval,
+            NeedsSpec,
+            NeedsSpecApproval
+        ]
+    );
+}
+
+/// The path of U-5.
+fn revise_after_an_uncertain_handover() -> Vec<Step> {
+    let mut path = FRONT.to_vec();
+    path.extend([
+        Step::Build,
+        Step::OpenRound,
+        Step::ReviewClean,
+        Step::Approve,
+        Step::HandoverUncertain,
+        Step::ReviseSpec,
+        Step::SpecWrite,
+        Step::ApproveSpec,
+        Step::Build,
+        Step::OpenRound,
+        Step::ReviewClean,
+        Step::Approve,
+    ]);
+    path
+}
+
+// req: FR-QAS-006, FR-ART-030 AC 5
+#[test]
+fn u5_revise_moves_the_handover_away() {
+    let states = walk(Rules::TABLE, &revise_after_an_uncertain_handover());
+    let found = stages(Rules::TABLE, &states);
+    assert_eq!(
+        found[found.len() - 6..],
+        [
+            NeedsSpecApproval,
+            NeedsBuild,
+            NeedsReview,
+            NeedsReview,
+            NeedsDecision,
+            NeedsHandover,
+        ]
+    );
+    assert_eq!(last(&states).handover, Handover::Missing);
+}
+
+// req: FR-QAS-006, FR-ART-030 AC 5
+#[test]
+fn u6_a_spec_check_that_drops_the_return_line_brings_no_spec_fix_back() {
+    let mut path = FRONT.to_vec();
+    path.extend([
+        Step::ReturnSpec,
+        Step::SpecFix,
+        Step::ApproveSpec,
+        Step::Build,
+        Step::OpenRound,
+        Step::ReviewBad,
+        Step::SyncCopy,
+        Step::SpecCheckDropReturn,
+        Step::ApproveSpec,
+        Step::ReworkBuild,
+    ]);
+    let states = walk(Rules::TABLE, &path);
+    let found = stages(Rules::TABLE, &states);
+    assert_eq!(
+        found[found.len() - 5..],
+        [
+            NeedsSpecCheck,
+            NeedsSpecCheck,
+            NeedsSpecApproval,
+            NeedsRework,
+            NeedsReview,
+        ]
+    );
+    let first_review = found.iter().position(|stage| *stage == NeedsReview);
+    assert!(first_review.is_some_and(|start| !found[start..].contains(&NeedsSpecFix)));
+    assert_eq!(last(&states).return_line(Gate::Spec), 0);
+}
+
+// req: FR-QAS-006
+#[test]
+fn u7_cancel_on_the_third_return_cancels_the_task() {
+    let mut path = third_intent_return();
+    path.extend([Step::SyncEntry, Step::Answer(Cancel)]);
+    let states = walk(Rules::TABLE, &path);
+    assert_eq!(last(&states).stage(Rules::TABLE), Cancelled);
+}
+
+// req: FR-QAS-006 AC 3
+#[test]
+fn mutant_1_the_old_round_one_rule_skips_the_rework() {
+    let mutant = Rules {
+        spec_copy_keeps_round_one_in_rework: false,
+        ..Rules::TABLE
+    };
+    let mut path = FRONT.to_vec();
+    path.extend([
+        Step::Build,
+        Step::OpenRound,
+        Step::ReviewBad,
+        Step::SyncCopy,
+        Step::SpecCheckPartial,
+        Step::ApproveSpec,
+        Step::ReviewClean,
+    ]);
+    let states = walk(mutant, &path);
+    assert_eq!(
+        stages(mutant, &states)[FRONT.len()..],
+        [
+            NeedsBuild,
+            NeedsReview,
+            NeedsReview,
+            NeedsSpecCheck,
+            NeedsSpecCheck,
+            NeedsSpecApproval,
+            NeedsReview,
+            NeedsDecision,
+        ]
+    );
+    assert_eq!(last(&states).rounds().len(), 1);
+    // The table still runs the spec check where the mutant asks for approval.
+    path.truncate(path.len() - 2);
+    assert_eq!(
+        last(&walk(Rules::TABLE, &path)).stage(Rules::TABLE),
+        NeedsSpecCheck
+    );
+}
+
+// req: FR-QAS-006 AC 3
+#[test]
+fn mutant_2_revise_without_its_document_asks_the_answered_entry_again() {
+    let mutant = Rules {
+        revise_needs_target_document: false,
+        ..Rules::TABLE
+    };
+    let mut path = answered_intent_returns();
+    path.push(Step::ReviseSpec);
+    let states = walk(mutant, &path);
+    let found = stages(mutant, &states);
+    assert_eq!(found[found.len() - 2..], [NeedsIntentFix, NeedsHuman]);
+    let end = last(&states);
+    assert!(end.entries().is_empty() && end.spec == Document::Missing);
+}
+
+// req: FR-QAS-006 AC 3
+#[test]
+fn mutant_3_revise_that_keeps_the_handover_skips_its_steps() {
+    let mutant = Rules {
+        revise_moves_handover: false,
+        ..Rules::TABLE
+    };
+    let states = walk(mutant, &revise_after_an_uncertain_handover());
+    let end = last(&states);
+    assert_eq!(end.stage(mutant), NeedsHandover);
+    assert_eq!(end.handover, Handover::FromEarlierRevision(1));
+    let found = verify(&explore(State::new(1, false), mutant), mutant);
+    assert_eq!(
+        found.err().map(|violation| violation.property),
+        Some("handover steps of an earlier revision skipped")
+    );
+}
+
+// req: FR-QAS-006 AC 3, FR-QAS-006 AC 4
+#[test]
+fn mutant_4_without_the_returns_used_up_condition_a_fourth_return_is_written() {
+    let mutant = Rules {
+        returns_used_up_condition: false,
+        ..Rules::TABLE
+    };
+    let found = verify(&explore(State::new(0, false), mutant), mutant);
+    assert!(found.is_err());
+    let Err(violation) = found else {
+        return;
+    };
+    println!("{violation}");
+    assert_eq!(violation.property, "P-7 (returns written without a human)");
+    assert!(violation.path.iter().all(|step| !step.is_human()));
+    let returns = |wanted| {
+        violation
+            .path
+            .iter()
+            .filter(|step| **step == wanted)
+            .count()
+    };
+    assert_eq!(
+        returns(Step::ReturnIntent).max(returns(Step::ReturnSpec)),
+        4
+    );
+}

@@ -99,5 +99,10 @@ name = "end_to_end"
 path = "tests/server/feature/end_to_end/main.rs"
 test = false
 
+[[test]]
+name = "stage_model"
+path = "tests/server/feature/stage_model.rs"
+test = false
+
 [lints]
 workspace = true

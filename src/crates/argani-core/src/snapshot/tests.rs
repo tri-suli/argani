@@ -549,6 +549,7 @@ fn a_file_above_the_limit_is_recorded_but_not_copied() {
     assert!(!patch.contains("@@"));
 }
 
+// req: FR-TEC-006 AC 13
 #[test]
 fn refuses_copies_above_the_total_before_anything_is_written() {
     let fixture = Fixture::new();
@@ -608,6 +609,7 @@ impl Fixture {
     }
 }
 
+// req: FR-TEC-006 AC 15
 #[test]
 fn a_damaged_snapshot_is_refused_and_an_extra_file_is_not_noticed() {
     let damages: [fn(&Fixture); 4] = [
@@ -860,6 +862,7 @@ fn names_are_quoted_as_git_does_and_ordered_by_their_bytes() {
     );
 }
 
+// req: FR-TEC-006 AC 21
 #[cfg(target_os = "linux")]
 #[test]
 fn a_name_that_the_argani_home_refuses_is_an_error_that_quotes_it() {
@@ -1402,15 +1405,13 @@ fn a_line_comparison_that_ran_past_the_time_limit_is_thrown_away() {
     assert!(matches!(result, Err(Error::DiffTimeout)));
 }
 
-// req: FR-TEC-006 AC 1
-#[test]
-fn a_snapshot_is_made_and_compared_without_git_on_the_path() {
+fn rerun_the_first_test(path: &std::ffi::OsStr) {
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "snapshot::tests::a_change_of_one_file_is_the_whole_diff_and_the_project_stays_as_it_was",
         ])
-        .env("PATH", "")
+        .env("PATH", path)
         .output()
         .unwrap();
 
@@ -1428,4 +1429,24 @@ fn names_the_new_path_of_a_renamed_or_copied_file() {
         changed_paths(diff.as_bytes()),
         ["newer.rs", "cd.rs", "same.rs"]
     );
+}
+
+// req: FR-TEC-006 AC 1
+#[test]
+fn a_snapshot_is_made_and_compared_without_git_on_the_path() {
+    rerun_the_first_test("".as_ref());
+}
+
+// The only program on the path is a `git` that records that it was run.
+// req: FR-TEC-006 AC 2
+#[test]
+fn a_snapshot_is_made_and_compared_without_running_git() {
+    let folder = tempfile::tempdir().unwrap();
+    let git = folder.path().join("git");
+    fs::write(&git, "#!/bin/sh\n: > \"$0.ran\"\n").unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+
+    rerun_the_first_test(folder.path().as_os_str());
+
+    assert!(!folder.path().join("git.ran").exists());
 }

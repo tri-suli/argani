@@ -128,8 +128,9 @@ fn run_within(
     }
     status.map(|status| Outcome {
         ending: match cut_short {
-            _ if !complete => Ending::TooMuchOutput,
+            // What a stopped command still writes does not change why it was stopped.
             Some(ending) => ending,
+            None if !complete => Ending::TooMuchOutput,
             None => Ending::Exited(process::exit_code(status)),
         },
         stdout: RawOutput(invocation.stdout.to_owned()),
@@ -151,7 +152,7 @@ fn watch(
         if limit.is_some_and(|limit| started.elapsed() >= limit) {
             cut_short = Some(Ending::TimedOut);
         } else if halt.load(Ordering::Acquire) {
-            cut_short = Some(Ending::Stopped);
+            cut_short = Some(Ending::TooMuchOutput);
         } else if watched.elapsed() >= WATCH_EVERY {
             watched = Instant::now();
             cut_short = should_stop().then_some(Ending::Stopped);

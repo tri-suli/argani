@@ -400,3 +400,56 @@ fn ends_by_force_a_child_that_outlives_the_leader_of_its_group() -> io::Result<(
     );
     Ok(())
 }
+
+/// Writes more than the safety limit of the test, but only once it is asked to end.
+const FLOODS_WHEN_STOPPED: &str =
+    "trap 'head -c 200000 /dev/zero; exit 0' TERM; : >ready; sleep 30 & wait";
+
+impl Folder {
+    fn run_with_little_room(
+        &self,
+        program: &str,
+        limit: Duration,
+        should_stop: &mut dyn FnMut() -> bool,
+    ) -> io::Result<Ending> {
+        let stdout = self.path("output");
+        let invocation = Invocation {
+            program: Program::Shell(program),
+            directory: self.0.path(),
+            limit: Some(limit),
+            stdout: &stdout,
+            stderr: None,
+        };
+        run_within(&invocation, should_stop, 100_000).map(|outcome| outcome.ending)
+    }
+}
+
+#[test]
+fn output_written_while_a_command_is_stopped_does_not_change_why_it_was_stopped() -> io::Result<()>
+{
+    let folder = Folder::new()?;
+    let ready = folder.path("ready");
+    let ending = folder.run_with_little_room(FLOODS_WHEN_STOPPED, GUARD, &mut || ready.exists())?;
+    assert_eq!(ending, Ending::Stopped);
+
+    for attempt in 0..8 {
+        let folder = Folder::new()?;
+        let limit = Duration::from_millis(200 << attempt);
+        let ending = folder.run_with_little_room(FLOODS_WHEN_STOPPED, limit, &mut || false)?;
+        assert_eq!(ending, Ending::TimedOut);
+        if folder.path("ready").exists() {
+            return Ok(());
+        }
+    }
+    panic!("the shell never got ready");
+}
+
+#[test]
+fn a_command_that_ends_by_itself_with_too_much_output_says_so() -> io::Result<()> {
+    let folder = Folder::new()?;
+
+    let ending = folder.run_with_little_room("head -c 200000 /dev/zero", GUARD, &mut || false)?;
+
+    assert_eq!(ending, Ending::TooMuchOutput);
+    Ok(())
+}

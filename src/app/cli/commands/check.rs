@@ -1,6 +1,6 @@
 //! `argani check`: checks one artifact as its writer must (FR-ART-019, FR-ARC-024).
 
-use argani_core::checker::Violation;
+use argani_core::checker::{Artifact, Violation};
 use argani_core::home::{FoundTask, TaskSnapshot};
 use argani_core::stage::check_artifact;
 use serde_json::{Value, json};
@@ -12,6 +12,10 @@ use crate::cli::refusal;
 use crate::cli::result::ResultKind;
 
 pub fn run(call: &Call, task: &FoundTask, file: &str) -> Answer {
+    // Before the task folder is read, so that a foreign name opens no file.
+    if Artifact::from_path(file).is_none() {
+        return call.usage();
+    }
     let read = call
         .home
         .project(&task.project)

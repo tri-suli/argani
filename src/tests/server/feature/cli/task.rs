@@ -233,3 +233,16 @@ fn adds_what_the_action_skipped_to_its_answer() {
     assert_eq!((exit, key(&value)), (0, "data-line-skipped"), "{value}");
     assert!(message(&value).contains("ledger.jsonl"), "{value}");
 }
+
+#[test]
+fn reads_no_file_for_a_name_that_is_no_artifact() {
+    let fixture = task_fixture();
+    let locked = fixture.task().join("notes");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let (exit, value) = fixture.json(&["check", "WEB-12", "notes.md"], "");
+
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!((exit, key(&value)), (2, "usage"), "{value}");
+}

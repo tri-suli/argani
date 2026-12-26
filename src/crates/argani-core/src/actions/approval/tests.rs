@@ -1,0 +1,126 @@
+use super::super::testing::{Fixture, fixture, refusal};
+use super::*;
+use crate::stage::tests::Folder;
+
+/// Approves with a `PATH` that has only `npm`.
+fn approve(fixture: &Fixture) -> Result<Stage> {
+    let environment = Environment {
+        program_exists: &|program| program == "npm",
+        screenshot_tool: true,
+        recorded_criteria: &[],
+        working_file: &|_| None,
+    };
+    fixture.actions().approve(&fixture.task, &environment)
+}
+
+fn keys(refusal: Refusal) -> Vec<&'static str> {
+    match refusal {
+        Refusal::Violations(found) => found.iter().map(|found| found.key.name()).collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The file of `folder`, turned back into a draft.
+fn drafted(folder: &Folder, name: &str) -> String {
+    let content = String::from_utf8(folder.0.files[name].clone().unwrap()).unwrap();
+    let status = content
+        .lines()
+        .find(|line| line.starts_with("Status: "))
+        .unwrap();
+    content.replacen(status, DRAFT, 1)
+}
+
+/// The task with its approved intent, and a draft of its spec.
+fn draft_spec() -> Folder {
+    let folder = Folder::spec_approved();
+    let draft = drafted(&folder, "spec.md");
+    folder.with("spec.md", draft)
+}
+
+#[test]
+fn approves_the_spec_that_waits_for_it() {
+    let fixture = fixture(draft_spec());
+    assert_eq!(fixture.stage(), Stage::NeedsSpecApproval);
+    assert_eq!(approve(&fixture).unwrap(), Stage::NeedsBuild);
+    assert!(
+        fixture
+            .read("spec.md")
+            .contains("\nStatus: approved by argani on 2026-12-05\n")
+    );
+}
+
+#[test]
+fn approves_the_intent_that_waits_for_it() {
+    let folder = Folder::intent_approved();
+    let draft = drafted(&folder, "intent.md");
+    let folder = folder.with("intent.md", draft);
+    let fixture = fixture(folder);
+    assert_eq!(fixture.stage(), Stage::NeedsIntentApproval);
+    assert_eq!(approve(&fixture).unwrap(), Stage::NeedsSpec);
+}
+
+// req: FR-ART-017 AC 2
+#[test]
+fn refuses_a_spec_whose_verification_misses_a_criterion() {
+    let verification =
+        String::from_utf8(draft_spec().0.files["verification.md"].clone().unwrap()).unwrap();
+    let cut = verification.split("## AC-2").next().unwrap();
+    let folder = draft_spec().with(
+        "verification.md",
+        format!("{cut}=== END OF VERIFICATION ===\n"),
+    );
+    let fixture = fixture(folder);
+    let before = fixture.tree();
+    let found = keys(refusal(approve(&fixture)));
+    assert!(found.contains(&"verification-entry-missing"), "{found:?}");
+    assert_eq!(fixture.tree(), before);
+}
+
+// req: FR-ART-017 AC 3
+#[test]
+fn refuses_a_command_that_is_not_there_and_leaves_the_stage() {
+    let verification =
+        String::from_utf8(draft_spec().0.files["verification.md"].clone().unwrap()).unwrap();
+    let changed = verification.replace("npm test", "tidakada-xyz");
+    assert_ne!(changed, verification);
+    let fixture = fixture(draft_spec().with("verification.md", changed));
+    let before = fixture.tree();
+    let found = keys(refusal(approve(&fixture)));
+    assert_eq!(found, ["ac-command-not-found"]);
+    assert_eq!(fixture.tree(), before);
+    assert_eq!(fixture.stage(), Stage::NeedsSpecApproval);
+}
+
+// req: FR-ART-017 AC 1
+#[test]
+fn refuses_an_intent_with_a_question() {
+    let folder = Folder::intent_approved();
+    let asked = drafted(&folder, "intent.md").replace(
+        "## Questions for human\nNone",
+        "## Questions for human\nQuestion: Which one?\nContext: Two fit.",
+    );
+    assert!(asked.contains("Which one?"));
+    let fixture = fixture(folder.with("intent.md", asked));
+    let before = fixture.tree();
+    refusal(approve(&fixture));
+    assert_eq!(fixture.tree(), before);
+    assert!(fixture.read("intent.md").contains(DRAFT));
+}
+
+#[test]
+fn approves_nothing_that_does_not_wait_for_it() {
+    let built = fixture(Folder::built(&[]));
+    assert_eq!(
+        refusal(approve(&built)),
+        Refusal::NotAllowed {
+            task: built.task.code.clone(),
+            column: Column::Review,
+        }
+    );
+    // Approved already.
+    let approved = fixture(Folder::intent_approved());
+    assert!(matches!(
+        refusal(approve(&approved)),
+        Refusal::NotAllowed { .. } | Refusal::Violations(_)
+    ));
+}

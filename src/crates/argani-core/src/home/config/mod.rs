@@ -55,6 +55,23 @@ impl Project {
         self.settings.get(key)
     }
 
+    /// The `acLimit` of the project, when it sets one.
+    pub(crate) fn criteria_limit(&self) -> Option<u32> {
+        self.setting("acLimit")?
+            .as_u64()
+            .and_then(|limit| u32::try_from(limit).ok())
+    }
+
+    /// The names of the `humanActionReasons` that the project adds.
+    pub(crate) fn human_reasons(&self) -> Vec<&str> {
+        self.setting("humanActionReasons")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|reason| reason["name"].as_str())
+            .collect()
+    }
+
     /// The `timeLimits` value for the risk of a task, in minutes.
     pub fn time_limit_minutes(&self, risk: Risk) -> u64 {
         let index = risk as usize;

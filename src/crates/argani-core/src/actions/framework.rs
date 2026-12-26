@@ -10,6 +10,7 @@ use argani_messages::{Key, key};
 use argani_platform::file;
 use argani_platform::lock::{ActionLocks, Holder, Lock, LockGuard};
 
+use crate::checker::Violation;
 use crate::home::error::at;
 use crate::home::{
     self, ArganiHome, Column, Event, FoundTask, History, Project, TaskCode, TaskSnapshot,
@@ -44,6 +45,8 @@ pub enum Refusal {
     ActionRunning {
         task: TaskCode,
     },
+    /// The document to approve breaks these rules.
+    Violations(Vec<Violation>),
 }
 
 impl Refusal {
@@ -54,6 +57,8 @@ impl Refusal {
             Self::ReworkNoReview { .. } => key::REWORK_NO_REVIEW,
             Self::NoteMissing => key::USAGE,
             Self::ActionRunning { .. } => key::ACTION_RUNNING,
+            // Each violation has its own entry; this one says that there are some.
+            Self::Violations(_) => key::ARTIFACT_INVALID,
         }
     }
 }

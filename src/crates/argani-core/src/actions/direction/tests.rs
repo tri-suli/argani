@@ -8,6 +8,7 @@ use crate::actions::{Error, Refusal};
 use crate::home::Event;
 use crate::home::testing::holder;
 use crate::snapshot::{self, Marker, Status};
+use crate::stage::TaskProblem;
 use crate::stage::tests::{Folder, decision, handover};
 
 const RETURN: &str = "# Spec return: a\n\nReturn: 1\n\n## Problems\n\
@@ -467,4 +468,23 @@ fn keeps_a_finished_task_closed_when_its_stage_is_an_error() {
         }
         assert_eq!(fixture.tree(), before);
     }
+}
+
+#[test]
+fn resumes_a_stopped_revision_that_another_problem_hides() {
+    let folder = Folder::intent_approved()
+        .with("revisions/1/spec.md", "old\n")
+        .without("request.md");
+    let fixture = fixture(folder);
+    fixture
+        .actions()
+        .revise(&fixture.task, Target::Intent, "note", Via::Cli)
+        .unwrap();
+    assert!(
+        fixture
+            .read("revisions/1/revise-note.md")
+            .contains("Target: spec\n")
+    );
+    assert!(fixture.has("intent.md"));
+    assert!(!fixture.has("revisions/2"));
 }

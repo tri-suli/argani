@@ -3,7 +3,7 @@
 
 use crate::checker::{reading, round_file};
 use crate::home::{FoundTask, Timestamp};
-use crate::stage::{self, Column, Stage, TaskProblem};
+use crate::stage::{self, Column, Stage};
 
 use super::framework::{Actions, Current, Plan, Refusal, Result, Write, fenced, text};
 
@@ -187,25 +187,27 @@ impl Actions<'_> {
                 number.parse::<u32>().ok()
             });
             let newest = numbers.max().unwrap_or(0);
-            let (number, target) =
-                if let Stage::Error(TaskProblem::RevisionStopped { number }) = current.stage {
-                    let had_intent = files.contains_key(&format!("revisions/{number}/intent.md"));
-                    let target = if had_intent {
-                        Target::Intent
-                    } else {
-                        Target::Spec
-                    };
-                    (number, target)
+            // Read from the files: another problem of the task can hide the stage of a stop.
+            let stopped =
+                newest > 0 && !files.contains_key(&format!("revisions/{newest}/revise-note.md"));
+            let (number, target) = if stopped {
+                let had_intent = files.contains_key(&format!("revisions/{newest}/intent.md"));
+                let target = if had_intent {
+                    Target::Intent
                 } else {
-                    if !files.contains_key(&format!("{}.md", target.name())) {
-                        return Err(Refusal::NotAllowed {
-                            task: task.code.clone(),
-                            column: current.stage.column(),
-                        }
-                        .into());
-                    }
-                    (newest + 1, target)
+                    Target::Spec
                 };
+                (newest, target)
+            } else {
+                if !files.contains_key(&format!("{}.md", target.name())) {
+                    return Err(Refusal::NotAllowed {
+                        task: task.code.clone(),
+                        column: current.stage.column(),
+                    }
+                    .into());
+                }
+                (newest + 1, target)
+            };
             Ok(Plan {
                 writes: self.revision(task, current, number, target, note, via),
                 ..Plan::default()

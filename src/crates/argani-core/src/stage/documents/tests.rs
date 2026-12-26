@@ -186,3 +186,42 @@ fn no_question_of_the_spec_is_asked_while_the_spec_check_is_made() {
         .with("spec.md", spec_with("draft", "", QUESTION));
     assert_eq!(folder.stage(), spec_check_of(1, &[]));
 }
+
+// req: FR-ART-003 AC 1
+#[test]
+fn an_intent_cut_off_before_its_closing_line_is_neither_read_nor_approved() {
+    for status in ["draft", APPROVED] {
+        let cut = intent(status).replace("=== END OF INTENT ===", "");
+        assert_ne!(cut, intent(status));
+        let folder = Folder::new().with("intent.md", cut);
+        assert_eq!(folder.stage(), Stage::NeedsIntake, "{status}");
+    }
+}
+
+// req: FR-ART-005 AC 1
+#[test]
+fn an_intent_that_names_a_manual_check_does_not_reach_the_spec() {
+    let manual = intent("draft").replace(
+        "Halaman kontak memakai tata letak situs",
+        "Total dibulatkan — verify: manual: Manusia membuka halaman",
+    );
+    let folder = Folder::new().with("intent.md", manual);
+    assert_eq!(folder.stage(), Stage::NeedsIntake);
+}
+
+// req: FR-ART-027 AC 1, FR-ART-027 AC 2
+#[test]
+fn a_broken_verification_keeps_the_build_from_starting() {
+    let lawful = Folder::intent_approved()
+        .with("spec.md", spec("draft"))
+        .with("verification.md", verification());
+    assert_eq!(lawful.stage(), Stage::NeedsSpecApproval);
+    let entry = verification();
+    let (first, _) = entry.split_once("## AC-2").unwrap_or_default();
+    let missing = format!("{first}=== END OF VERIFICATION ===\n");
+    let manual = entry.replace("Method: command", "Method: Manual");
+    for broken in [missing, manual] {
+        let folder = lawful.clone().with("verification.md", broken);
+        assert_eq!(folder.stage(), Stage::NeedsSpec);
+    }
+}

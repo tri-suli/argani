@@ -227,7 +227,7 @@ fn accepts_the_lawful_intent_and_wants_its_risk() {
     );
 }
 
-// req: FR-ART-005 AC 2
+// req: FR-ART-005 AC 2, FR-ART-005 AC 1
 #[test]
 fn names_the_criterion_that_holds_its_verification() {
     let content = text("intent/valid-contact-page.md").replace(
@@ -238,6 +238,14 @@ fn names_the_criterion_that_holds_its_verification() {
     assert_eq!(keys(&found), ["ac-verify-in-intent"]);
     assert_eq!(found[0].ac, Some(1));
     assert!(found[0].message(Language::En).starts_with("AC-1 "));
+
+    let manual = text("intent/valid-contact-page.md").replace(
+        "Halaman kontak memakai tata letak situs",
+        "Total dibulatkan — verify: manual: Manusia membuka halaman",
+    );
+    let found = at_stage(&Artifact::Intent, &manual, &Context::EMPTY);
+    assert_eq!(keys(&found), ["ac-verify-in-intent"]);
+    assert!(found[0].message(Language::En).starts_with("AC-2 "));
 }
 
 // req: FR-ART-006 AC 1, FR-ART-006 AC 2
@@ -314,7 +322,7 @@ fn allows_three_questions_and_refuses_four() {
     );
 }
 
-// req: FR-ART-030 AC 3
+// req: FR-ART-030 AC 3, FR-ART-001 AC 2
 #[test]
 fn judges_the_status_and_the_return_line_of_an_approvable_file() {
     let intent = text("intent/valid-contact-page.md");
@@ -344,6 +352,8 @@ fn judges_the_status_and_the_return_line_of_an_approvable_file() {
         let content = intent.replace("Status: draft", &format!("Status: {status}"));
         assert_eq!(found(&content, &[], false), ["status-invalid"], "{status}");
     }
+    let self_approved = intent.replace("Status: draft", "Status: approved by argani on 2026-12-03");
+    assert_eq!(found(&self_approved, &[], true), ["status-not-draft"]);
     let returned =
         |line: &str| intent.replace("Date: 2026-12-03\n", &format!("Date: 2026-12-03\n{line}"));
     let files = [

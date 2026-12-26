@@ -179,6 +179,30 @@ fn takes_only_whole_evidence_lines() {
     }
 }
 
+// req: FR-ART-013 AC 2
+#[test]
+fn does_not_compare_a_quote_again_once_the_file_has_changed() {
+    let changed = CHECKED.replace("\ntwo\n", "\nTwo\n");
+    let content = document([COMMAND, &changed, THIRD, HUMAN]);
+    assert_eq!(
+        with(2, &changed),
+        [("evidence-quote-mismatch", Some(2))],
+        "refused while it is written"
+    );
+    let context = Context {
+        verification: VERIFICATION,
+        evidence: &[SCREENSHOT],
+        answers: &[ANSWER],
+        ..Context::EMPTY
+    };
+    let mut report = Report::new("review/round-1/acceptance.md".to_owned());
+
+    let read = Document::read(&content);
+    check(1, &read, &context, Moment::Stage, &mut report);
+
+    assert_eq!(keys(&report.found), []);
+}
+
 // req: FR-ART-013
 #[test]
 fn compares_only_the_quotes_being_recorded() {
@@ -386,6 +410,7 @@ fn lets_a_failed_check_explain_missing_evidence() {
     }
 }
 
+// req: FR-ART-013 AC 8
 #[test]
 fn wants_items_under_request_deviations() {
     let whole = document([COMMAND, CHECKED, THIRD, HUMAN]) + "## Request deviations\n";

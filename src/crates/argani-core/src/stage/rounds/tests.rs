@@ -78,6 +78,22 @@ fn rule_8_keeps_the_spec_check_ahead_of_the_spec_rules() {
     assert_eq!(uncopied.stage(), Stage::NeedsSpecApproval);
 }
 
+// The commands of the verification are read, never looked up.
+// req: FR-ART-008 AC 4
+#[test]
+fn derives_the_same_stage_without_the_programs_of_the_verification() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap_or_default())
+        .args([
+            "--exact",
+            "stage::rounds::tests::rule_11_builds_until_the_result_is_ready",
+        ])
+        .env("PATH", "")
+        .output()
+        .unwrap_or_else(|error| panic!("{error}"));
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(report.contains("1 passed"), "{output:?}");
+}
+
 // req: FR-ART-018 AC 1
 #[test]
 fn rule_11_builds_until_the_result_is_ready() {
@@ -241,3 +257,43 @@ fn the_human_answer_of_a_round_is_not_used_in_the_next() {
 }
 
 // Rule 16 is covered by `the_third_round_is_only_opened_by_the_human_or_by_drift`.
+
+/// Round 1 with the checklists `names`, a passing `code` review, and a clean acceptance.
+fn listing(names: &[&str]) -> Folder {
+    let list: String = names.iter().map(|name| format!("- {name}\n")).collect();
+    Folder::clean().with(
+        "review/round-1/checklists.md",
+        format!("# Checklists: round 1\n{list}"),
+    )
+}
+
+// req: FR-ART-011 AC 2
+#[test]
+fn one_review_with_changes_sends_a_complete_round_to_the_spec_check() {
+    let folder =
+        listing(&["code", "security"]).with("review/round-1/review-security.md", review("CHANGES"));
+    assert_eq!(folder.stage(), spec_check_of(1, &[]));
+}
+
+// req: FR-ART-011 AC 4
+#[test]
+fn a_round_waits_for_the_review_of_every_checklist() {
+    let waiting = listing(&["code", "compliance", "query"])
+        .with("review/round-1/review-compliance.md", review("PASS"));
+    assert_eq!(waiting.stage(), Stage::NeedsReview { round: 1 });
+    let complete = waiting.with("review/round-1/review-query.md", review("PASS"));
+    assert_eq!(complete.stage(), Stage::NeedsDecision { round: 1 });
+}
+
+// req: FR-ART-013 AC 8
+#[test]
+fn a_request_deviation_leaves_the_round_clean() {
+    let noted = acceptance(1, "PASS").replace(
+        "=== END OF ACCEPTANCE ===",
+        "## Request deviations\n- phone number left out\n=== END OF ACCEPTANCE ===",
+    );
+    assert_ne!(noted, acceptance(1, "PASS"));
+    let folder = Folder::clean().with("review/round-1/acceptance.md", noted);
+    assert_eq!(folder.stage(), Folder::clean().stage());
+    assert_eq!(folder.stage(), Stage::NeedsDecision { round: 1 });
+}

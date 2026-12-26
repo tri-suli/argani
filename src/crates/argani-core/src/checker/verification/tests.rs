@@ -66,7 +66,7 @@ fn reads_the_method_of_every_lawful_entry() {
     );
 }
 
-// req: FR-ART-027
+// req: FR-ART-027, FR-ART-027 AC 1
 #[test]
 fn reports_missing_double_and_unknown_entries() {
     let command = "Method: command\nRun: npm test";
@@ -126,7 +126,7 @@ fn refuses_fields_of_another_method_and_a_second_method() {
     assert_eq!(single(above), [("ac-method-invalid", Some(1))]);
 }
 
-// req: FR-ART-027
+// req: FR-ART-027, FR-ART-027 AC 2
 #[test]
 fn refuses_manual_and_empty_run_or_check() {
     for method in ["manual", "Manual", "MANUAL"] {

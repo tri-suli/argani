@@ -29,25 +29,37 @@ const PRIVATE_KEY_MARKER: &str = "[redacted:private-key]";
 /// marker. Bytes that are not UTF-8 are replaced only after that, so that a value that is not
 /// UTF-8 is found too.
 pub fn redact(text: &[u8], environment: &[(OsString, OsString)]) -> String {
-    let mut found: Vec<(Range<usize>, String)> = private_keys(text)
+    let secrets = secrets(environment);
+    // A lower rank names the marker of ranges that overlap: a key first, then the longest value.
+    let mut found: Vec<(Range<usize>, usize)> = private_keys(text)
         .into_iter()
-        .map(|range| (range, PRIVATE_KEY_MARKER.to_owned()))
+        .map(|range| (range, 0))
         .collect();
-    for (name, value) in secrets(environment) {
+    for (rank, (_, value)) in (1..).zip(&secrets) {
         for start in 0..text.len() {
             if text[start..].starts_with(value) {
-                cover(&mut found, start..start + value.len(), || {
-                    format!("[redacted:{name}]")
-                });
+                found.push((start..start + value.len(), rank));
             }
         }
     }
-    found.sort_by_key(|(range, _)| range.start);
+    found.sort_by_key(|(range, rank)| (range.start, *rank));
+    // Ranges that overlap become one, so that no part of either value stays.
+    found.dedup_by(|next, kept| {
+        let overlaps = next.0.start < kept.0.end;
+        if overlaps {
+            kept.0.end = kept.0.end.max(next.0.end);
+            kept.1 = kept.1.min(next.1);
+        }
+        overlaps
+    });
     let mut out = Vec::with_capacity(text.len());
     let mut copied = 0;
-    for (range, marker) in found {
+    for (range, rank) in found {
         out.extend_from_slice(&text[copied..range.start]);
-        out.extend_from_slice(marker.as_bytes());
+        match rank.checked_sub(1).and_then(|index| secrets.get(index)) {
+            Some((name, _)) => out.extend_from_slice(format!("[redacted:{name}]").as_bytes()),
+            None => out.extend_from_slice(PRIVATE_KEY_MARKER.as_bytes()),
+        }
         copied = range.end;
     }
     out.extend_from_slice(&text[copied..]);
@@ -81,28 +93,6 @@ fn secrets(environment: &[(OsString, OsString)]) -> Vec<(String, &[u8])> {
         .collect();
     secrets.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
     secrets
-}
-
-/// Adds `range` to what is redacted. A range inside one that is there adds nothing; one that
-/// overlaps others becomes one range with them and keeps the marker of the first of them, so that
-/// no part of either value stays.
-fn cover(
-    found: &mut Vec<(Range<usize>, String)>,
-    range: Range<usize>,
-    marker: impl FnOnce() -> String,
-) {
-    let overlaps = |other: &Range<usize>| other.start < range.end && range.start < other.end;
-    let Some(first) = found.iter().position(|(other, _)| overlaps(other)) else {
-        found.push((range, marker()));
-        return;
-    };
-    let mut union = range.clone();
-    for (other, _) in found.iter().filter(|(other, _)| overlaps(other)) {
-        union = union.start.min(other.start)..union.end.max(other.end);
-    }
-    let kept = found[first].1.clone();
-    found.retain(|(other, _)| !overlaps(other));
-    found.push((union, kept));
 }
 
 /// Every block from the line that begins a private key to the line that ends it. A block without

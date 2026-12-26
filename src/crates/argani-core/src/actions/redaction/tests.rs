@@ -192,3 +192,13 @@ fn redacts_keys_that_follow_another_block_on_the_same_line() {
         KEY-----A-----END PRIVATE KEY-----\nafter";
     assert_eq!(redact(one_line, &[]), "[redacted:private-key]\nafter");
 }
+
+#[test]
+fn takes_time_in_proportion_to_the_text_and_not_to_the_square_of_its_secrets() {
+    let variables = environment(&[("TOKEN", "abc123secretvalue")]);
+    let text = "abc123secretvalue\n".repeat(200_000);
+    let started = std::time::Instant::now();
+    let redacted = redact(text.as_bytes(), &variables);
+    assert_eq!(redacted, "[redacted:TOKEN]\n".repeat(200_000));
+    assert!(started.elapsed() < Duration::from_secs(20));
+}

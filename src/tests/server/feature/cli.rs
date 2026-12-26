@@ -784,6 +784,16 @@ fn stops_every_subcommand_on_a_home_that_cannot_be_used() {
         let shown = text(&output.stdout);
         let next = ["\nNext step: ", "\nLangkah berikut: "];
         assert!(next.iter().any(|label| shown.contains(label)), "{shown}");
+        // These two look no further than whether the home is a folder.
+        let exit = if content.is_some() { 4 } else { 3 };
+        for arguments in [&["office", "stop"][..], &["bin", "uninstall"]] {
+            let output = fixture.call(arguments, b"");
+            assert_eq!(code(&output), exit, "{arguments:?}");
+        }
+        if content.is_none() {
+            let (exit, value) = fixture.json(&["office", "--from-skill"], "stop");
+            assert_eq!((exit, key(&value)), (3, expected));
+        }
         assert_eq!(fixture.files(), before);
     }
 }

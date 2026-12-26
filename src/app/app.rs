@@ -122,14 +122,13 @@ fn answer(parsed: Result<Arguments, clap::Error>, matched: Matched) -> Answer {
     subcommand(command, &mut call).unwrap_or_else(|refusal| refusal)
 }
 
-/// `bin uninstall` and `office` also run on a home that cannot be used; `office` checks it
-/// itself unless it stops the office (FR-BRD-001).
+/// `office` checks the home itself, because stopping it asks for less (FR-BRD-001).
 fn check_home(command: &Subcommands, call: &Call) -> Result<(), Answer> {
     match command {
         Subcommands::Bin {
             action: Bin::Uninstall,
-        }
-        | Subcommands::Office { .. } => Ok(()),
+        } => call.check_home_folder(),
+        Subcommands::Office { .. } => Ok(()),
         _ => call.check_home(),
     }
 }
@@ -360,6 +359,7 @@ fn office(
     };
     Ok(if stop {
         call.name = "office stop".to_owned();
+        call.check_home_folder()?;
         commands::office::stop::run(call)
     } else {
         call.check_home()?;

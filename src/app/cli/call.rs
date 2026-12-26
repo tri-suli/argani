@@ -126,6 +126,20 @@ impl Call {
             .map_err(|error| self.failed(&error))
     }
 
+    /// `office stop` and `bin uninstall` also run on a home whose data cannot be used
+    /// (FR-BRD-001, FR-BRD-024), but not on one that is no folder.
+    pub fn check_home_folder(&self) -> Result<(), Answer> {
+        match self.home.check() {
+            Ok(_)
+            | Err(
+                home::Error::HomeFileInvalid { .. }
+                | home::Error::HomeSchemaNewer { .. }
+                | home::Error::HomeLegacyData { .. },
+            ) => Ok(()),
+            Err(error) => Err(self.failed(&error)),
+        }
+    }
+
     /// The text of the human, which only a skill sends; empty without `--from-skill`, when
     /// standard input is not read.
     pub fn text(&self, from_skill: bool) -> Result<String, Answer> {

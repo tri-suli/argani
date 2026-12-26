@@ -829,3 +829,21 @@ fn lets_a_step_go_on_with_a_claim_without_a_cli_session_and_writes_none() {
         assert_eq!(resumed.claim.agent_session, None);
     }
 }
+
+#[test]
+fn never_moves_the_last_activity_back_to_an_older_activity_file() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let session = claim.start(at(0), &request("a")).unwrap().claim.session;
+    claim
+        .start_run(at(0), &session, step("builder"), None, Vec::new())
+        .unwrap();
+    let recorded = fixture.home.record_activity("web", 1, Some("a"), at(10));
+    assert!(recorded.unwrap());
+
+    assert!(claim.renew(at(20), &session).unwrap());
+
+    assert_eq!(fixture.claim().last_activity(), at(20).into());
+    assert!(fixture.claim().is_held(at(50)));
+}

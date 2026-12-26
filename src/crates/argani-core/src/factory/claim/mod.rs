@@ -358,6 +358,7 @@ impl TaskClaim<'_> {
             Some(mut claim) if claim.is_held(now) && same(&claim) => {
                 self.abandon(&mut claim, &history, now, |_| true)?;
                 self.record_again(now, &claim.session, &history)?;
+                claim.last_activity_at = now.into();
                 claim.stop_waiting();
                 claim.project_dir.clone_from(&request.project_dir);
                 self.save(&claim).map(|()| claim)

@@ -99,10 +99,11 @@ fn keeps_the_point_of_the_hook_check_until_a_step_moves_it() {
     assert!(claim.renew(at(2), &session).unwrap());
     claim.start(at(3), &request("a")).unwrap();
     assert_eq!(fixture.claim().hook_checked(), at(0).into());
+    assert_eq!(fixture.claim().last_activity(), at(3).into());
 
     assert!(claim.set_hook_checked(at(4), &session).unwrap());
     assert_eq!(fixture.claim().hook_checked(), at(4).into());
-    assert_eq!(fixture.claim().last_activity(), at(2).into());
+    assert_eq!(fixture.claim().last_activity(), at(3).into());
 
     // The same session getting its lapsed claim back keeps it, a stranger starts over.
     let again = claim.start(at(60), &request("a")).unwrap().claim;
@@ -846,4 +847,19 @@ fn never_moves_the_last_activity_back_to_an_older_activity_file() {
 
     assert_eq!(fixture.claim().last_activity(), at(20).into());
     assert!(fixture.claim().is_held(at(50)));
+}
+
+// Every action of the binary is activity (FR-FAC-003).
+#[test]
+fn counts_a_start_that_reuses_the_claim_as_activity() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    claim.start(at(0), &request("a")).unwrap();
+
+    claim.start(at(29), &request("a")).unwrap();
+
+    assert_eq!(fixture.claim().last_activity(), at(29).into());
+    let other = claim.start(at(31), &request("b"));
+    assert!(matches!(other, Err(Error::TaskBusy { .. })), "{other:?}");
 }

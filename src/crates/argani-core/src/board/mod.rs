@@ -255,6 +255,19 @@ fn project_board(
     }
 }
 
+/// A warning for each name of `relatedProjects` that no project has (FR-BRD-028).
+fn add_unregistered(board: &mut ProjectBoard, files: &[ProjectFile]) {
+    // A list with a name twice is invalid and not read, so each name comes once.
+    let unknown = board
+        .related_projects
+        .iter()
+        .filter(|name| files.iter().all(|file| file.folder != **name));
+    let key = key::RELATED_PROJECT_UNREADABLE.name();
+    let warnings = unknown.map(|name| Warning::new(key, json!({"project": name})));
+    let warnings: Vec<Warning> = warnings.collect();
+    board.warnings.extend(warnings);
+}
+
 /// Writes `board` to `board.json` of its Argani home as a whole (FR-BRD-018).
 pub fn export(home: &ArganiHome, board: &Value) -> Result<()> {
     home.ensure()?;
@@ -297,6 +310,7 @@ pub fn compute(home: &ArganiHome, now: SystemTime, language: Language) -> Result
                     Some(_) => {}
                 }
             }
+            add_unregistered(&mut board, &files);
             board
         })
         .collect();

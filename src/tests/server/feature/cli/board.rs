@@ -311,3 +311,15 @@ fn keeps_the_tokens_of_a_run_without_the_event_log() {
 
     assert_eq!(tokens(&fixture), before);
 }
+
+#[test]
+fn warns_in_the_data_of_a_related_project_that_is_not_registered() {
+    let fixture = Fixture::new();
+    configure(&fixture, json!({"relatedProjects": ["ghost"]}));
+
+    let (exit, value) = fixture.json(&["board"], "");
+
+    assert_eq!((exit, &value["messages"]), (0, &json!([])), "{value}");
+    let expected = json!([{"key": "related-project-unreadable", "detail": {"project": "ghost"}}]);
+    assert_eq!(web(&value)["warnings"], expected, "{value}");
+}

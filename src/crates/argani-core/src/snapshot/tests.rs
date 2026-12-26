@@ -1129,16 +1129,20 @@ fn braces_in_an_ignore_file_are_literal_as_in_git() {
 
 #[test]
 fn an_ignore_file_that_cannot_be_read_stops_the_snapshot() {
-    let fixture = Fixture::new();
-    fixture.write(".gitignore", "secret.env\n");
-    fixture.write("secret.env", "x\n");
-    fixture.mode(".gitignore", 0o000);
+    for folder in ["", "sub/"] {
+        let fixture = Fixture::new();
+        let ignore = format!("{folder}.gitignore");
+        fixture.write(&ignore, "secret.env\n");
+        fixture.write(&format!("{folder}secret.env"), "x\n");
+        fixture.mode(&ignore, 0o000);
 
-    // Left out of the copy itself, so only its rules are missing.
-    let error = fixture.create_with(&[".gitignore"]).unwrap_err();
+        // Left out of the copy itself, so only its rules are missing.
+        let error = fixture.create_with(&[".gitignore"]).unwrap_err();
 
-    assert_eq!(error.key().name(), "io-error");
-    assert!(!fixture.copy().join("files/secret.env").exists());
+        assert_eq!(error.key().name(), "io-error", "{folder}");
+        let copy = fixture.copy().join(format!("files/{folder}secret.env"));
+        assert!(!copy.exists());
+    }
 }
 
 #[test]
@@ -1164,6 +1168,15 @@ fn a_file_of_a_newer_version_is_reported_and_never_overwritten() {
             .write(&project_folder)
             .is_err()
     );
+    let ready = marker(&fixture, Status::Ready);
+    for result in [
+        locked(&fixture, |lock| {
+            publish(&fixture.copy(), &project_folder, &ready, lock)
+        }),
+        locked(&fixture, |lock| remove(&project_folder, lock)),
+    ] {
+        assert_eq!(result.unwrap_err().key().name(), "home-schema-newer");
+    }
     assert_eq!(
         fs::read_to_string(project_folder.join("snapshot.json")).unwrap(),
         newer
@@ -1178,6 +1191,7 @@ fn what_changes_after_it_is_listed_is_not_followed_and_what_is_gone_is_left_out(
     fixture.write("gone.txt", "x\n");
     fixture.write("kept.txt", "x\n");
     fixture.write("piped.txt", "x\n");
+    fixture.link("was-link", "kept.txt");
     fs::create_dir(fixture.outside("elsewhere")).unwrap();
     fs::write(fixture.outside("elsewhere/file.txt"), "UNIQUE-MARKER\n").unwrap();
     let found = walk(&fixture.project(), &[], true, &mut || Ok(())).unwrap();
@@ -1186,10 +1200,16 @@ fn what_changes_after_it_is_listed_is_not_followed_and_what_is_gone_is_left_out(
     fixture.remove("gone.txt");
     fixture.remove("piped.txt");
     fixture.pipe("piped.txt");
+    fixture.remove("was-link");
+    fixture.write("was-link", "longer than the name of the target\n");
 
     copy(&fixture.project(), found, true, &fixture.copy()).unwrap();
 
-    assert_eq!(fixture.recorded(), ["kept.txt"]);
+    assert_eq!(fixture.recorded(), ["kept.txt", "was-link"]);
+    assert_eq!(
+        fs::read_to_string(fixture.copy().join("files/was-link")).unwrap(),
+        "longer than the name of the target\n"
+    );
     assert!(!fixture.copy().join("files/folder").exists());
 }
 

@@ -82,8 +82,8 @@ fn ignore_text(root: &Path, folder: &Path) -> io::Result<Option<String>> {
         return Ok(None);
     };
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+    let read = file.read_to_end(&mut bytes);
+    read.map(|_| Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 pub(super) fn has_ignore_file(root: &Path) -> Result<bool> {

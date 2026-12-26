@@ -10,7 +10,7 @@ use argani_platform::file::{Entry, open_within, path_bytes};
 use ignore::WalkBuilder;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
-use super::{Error, Result, at};
+use super::{Result, at};
 
 /// Apply only to a project without an ignore file of its own.
 const DEFAULT_PATTERNS: [&str; 9] = [
@@ -141,6 +141,15 @@ pub(super) struct Found {
     pub metadata: Metadata,
 }
 
+/// The file or folder that the walk could not list.
+pub(super) fn path_of(error: &ignore::Error) -> Option<&Path> {
+    match error {
+        ignore::Error::WithPath { path, .. } => Some(path),
+        ignore::Error::WithDepth { err, .. } => path_of(err),
+        _ => None,
+    }
+}
+
 /// Every file and symbolic link that is not ignored, ordered by the bytes of its path. An
 /// ignored folder is not entered, so nothing below it can come back.
 pub(super) fn walk(
@@ -167,15 +176,25 @@ pub(super) fn walk(
             let is_folder = entry.file_type().is_some_and(|kind| kind.is_dir());
             entry.depth() == 0 || !rules.ignores(entry.path(), is_folder)
         });
-    let failed = |error: ignore::Error| Error::Io {
-        file: root.display().to_string(),
-        source: io::Error::other(error),
-    };
     let mut found = Vec::new();
     for entry in builder.build() {
         check()?;
-        let entry = entry.map_err(failed)?;
-        let metadata = entry.metadata().map_err(failed)?;
+        let listed = entry.and_then(|entry| entry.metadata().map(|metadata| (entry, metadata)));
+        let (entry, metadata) = match listed {
+            Ok(listed) => listed,
+            // Gone since its folder was listed.
+            Err(error)
+                if error
+                    .io_error()
+                    .is_some_and(|cause| cause.kind() == io::ErrorKind::NotFound) =>
+            {
+                continue;
+            }
+            Err(error) => {
+                let file = path_of(&error).unwrap_or(root).to_owned();
+                return Err(at(&file)(io::Error::other(error)));
+            }
+        };
         // Folders, pipes, and sockets are not recorded.
         if !metadata.is_file() && !metadata.is_symlink() {
             continue;

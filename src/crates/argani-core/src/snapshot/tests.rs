@@ -14,7 +14,7 @@ use serde_json::Value;
 use super::compare::{compare, load};
 use super::create::{check_size, copy};
 use super::patch::{self, Time, quoted};
-use super::rules::walk;
+use super::rules::{path_of, walk};
 use super::*;
 
 /// A project and the folder of its snapshot, both temporary.
@@ -1297,4 +1297,42 @@ fn exactly_the_largest_total_is_allowed_and_one_byte_more_is_not() {
             ..
         })
     ));
+}
+
+#[test]
+fn what_vanishes_while_the_project_is_listed_is_left_out() {
+    // After the folder itself is listed, and after its first file.
+    for gone_at in [2, 3] {
+        let fixture = Fixture::new();
+        for name in ["sub/a", "sub/b", "sub/c"] {
+            fixture.write(name, "x\n");
+        }
+        let mut calls = 0;
+        let found = walk(&fixture.project(), &[], true, &mut || {
+            calls += 1;
+            if calls == gone_at {
+                fs::remove_dir_all(fixture.project().join("sub")).unwrap();
+            }
+            Ok(())
+        });
+
+        assert!(found.unwrap().is_empty(), "{gone_at}");
+    }
+}
+
+#[test]
+fn a_folder_that_cannot_be_listed_is_named_in_the_error() {
+    let fixture = Fixture::new();
+    fixture.write("sub/a", "x\n");
+    fixture.mode("sub", 0o000);
+    let error = fixture.create_with(&[]).unwrap_err();
+    fixture.mode("sub", 0o700);
+
+    let Error::Io { file, .. } = error else {
+        panic!("{error:?}");
+    };
+    assert!(file.ends_with("/sub"), "{file}");
+    // An error that names no file is told of the project.
+    let nameless = ignore::Error::Io(io::ErrorKind::Other.into());
+    assert_eq!(path_of(&nameless), None);
 }

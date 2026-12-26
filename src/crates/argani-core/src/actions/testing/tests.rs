@@ -36,6 +36,7 @@ pub(in crate::actions) fn in_child(action: impl FnOnce(&Actions<'_>, &FoundTask)
         locks: &locks,
         holder: &holder(),
         now: now(),
+        pending: Default::default(),
     };
     action(&actions, &found(&home));
 }

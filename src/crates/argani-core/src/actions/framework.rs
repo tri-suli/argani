@@ -16,9 +16,11 @@ use crate::home::error::at;
 use crate::home::{
     self, ArganiHome, Column, Event, FoundTask, History, Project, TaskCode, TaskSnapshot,
 };
+use crate::ledger;
 use crate::snapshot::{self, Marker};
 use crate::stage::{self, Stage, TaskProblem};
 
+use super::journal::Pending;
 use super::waiting::AnswerProblem;
 
 /// What a write action works with. `holder` describes it to who waits for its locks.
@@ -27,6 +29,8 @@ pub struct Actions<'run> {
     pub locks: &'run ActionLocks,
     pub holder: &'run Holder,
     pub now: SystemTime,
+    /// Left for the caller: warnings, and work for after its output.
+    pub pending: Pending,
 }
 
 /// Why an action is not done. Nothing was written.
@@ -211,7 +215,7 @@ impl Actions<'_> {
         } else {
             None
         };
-        // Ledger: `ledger::ensure_writable` belongs here, before the first write.
+        ledger::ensure_writable(self.home)?;
         for write in plan.writes {
             self.apply(task, &task_lock, write)?;
         }
@@ -226,7 +230,17 @@ impl Actions<'_> {
             }
         }
         let stage = self.record_stage(task, &task_lock)?;
-        // Index: `index::refresh` belongs here, under the task lock; its error is a warning.
+        // A folder that is gone is looked for only under the project lock.
+        if let (Some(project_lock), Some(project)) = (&project_lock, &current.project) {
+            let recorded = ledger::read(self.home)?;
+            self.warn(ledger::record_missing(
+                self.home,
+                project,
+                &recorded,
+                project_lock,
+            ));
+        }
+        self.record_journal(task, &stage, &task_lock)?;
         drop(project_lock);
         drop(task_lock);
         if plan.closes_task {

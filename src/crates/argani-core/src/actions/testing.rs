@@ -82,6 +82,7 @@ impl Fixture {
             locks: &self.locks,
             holder: &self.holder,
             now: now(),
+            pending: Default::default(),
         }
     }
 

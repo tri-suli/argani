@@ -25,8 +25,8 @@ pub(crate) use config::minutes as limit_duration;
 pub use config::{
     MAXIMUM_SIZE, PROJECT_SCHEMA_VERSION, Project, Risk, Unreadable, parse as parse_project,
 };
-pub(crate) use error::at;
 pub use error::{Error, RegistryProblem, Result};
+pub(crate) use error::{at, utf8};
 pub use filesystem::UnreliableFilesystem;
 pub(crate) use history::HISTORY_FILE;
 pub use history::{

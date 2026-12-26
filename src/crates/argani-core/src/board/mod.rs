@@ -35,7 +35,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::home::{
-    ArganiHome, Project, ProjectFile, Result, SCHEMA_VERSION, Timestamp, Unreadable, at,
+    ArganiHome, Project, ProjectFile, Result, SCHEMA_VERSION, Timestamp, Unreadable, at, utf8,
 };
 use crate::stage::{Column, cause_action};
 
@@ -266,6 +266,8 @@ pub fn export(home: &ArganiHome, board: &Value) -> Result<()> {
 /// board (NFR-BRD-005).
 pub fn compute(home: &ArganiHome, now: SystemTime, language: Language) -> Result<Board> {
     home.check()?;
+    // The board holds paths of the home as text.
+    utf8(home.root())?;
     let files = home.projects()?;
     // The projects of each prefix, in any letter case.
     let mut prefixes: BTreeMap<String, Vec<&str>> = BTreeMap::new();

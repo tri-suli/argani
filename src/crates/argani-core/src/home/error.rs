@@ -179,7 +179,7 @@ impl Error {
 }
 
 /// The JSON files hold paths as text.
-pub(super) fn utf8(path: &Path) -> Result<String> {
+pub(crate) fn utf8(path: &Path) -> Result<String> {
     path.to_str()
         .map(str::to_owned)
         .ok_or_else(|| at(path)(io::ErrorKind::InvalidData.into()))

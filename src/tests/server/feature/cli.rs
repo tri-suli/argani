@@ -1,8 +1,10 @@
 //! `argani <group> <action>` as skills, Agents, and people call it, on a throwaway Argani home.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -1075,4 +1077,24 @@ fn takes_no_input_from_outside_the_folder_or_from_what_is_no_file() {
     let (exit, value) = call(&folder.join("missing.json"));
     assert_eq!((exit, key(&value)), (3, "io-error"), "{value}");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
+fn reports_a_home_whose_path_is_not_utf_8_on_the_board() {
+    let fixture = Fixture::new();
+    fs::write(fixture.task().join("history.jsonl"), "not json\n").unwrap();
+    let home = fixture.root.join(OsStr::from_bytes(b"home\xff"));
+    fs::rename(fixture.home(), &home).unwrap();
+
+    for arguments in [["board", "--all"], ["board", "--write"]] {
+        let output = fixture
+            .command(&arguments)
+            .env("ARGANI_HOME", &home)
+            .output()
+            .unwrap();
+
+        let (exit, value) = line(&output);
+        assert_eq!((exit, key(&value)), (3, "io-error"), "{value}");
+    }
+    assert!(!home.join("board.json").exists());
 }

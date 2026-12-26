@@ -61,45 +61,6 @@ fn date_of_day(day: u64) -> (u64, u64, u64) {
     (year, month, day_of_month)
 }
 
-/// The UTC form of RFC 3339: `YYYY-MM-DDTHH:MM:SS[.fraction]Z`, from 1970 on. `None` for any
-/// other form and for a day that the month does not have.
-pub fn parse_rfc3339(text: &str) -> Option<SystemTime> {
-    let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
-    let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
-    let numbers = |text: &str, separator| -> Option<Vec<u64>> {
-        text.split(separator)
-            .map(|part| part.parse().ok())
-            .collect()
-    };
-    let [year, month, day] = numbers(date, '-')?[..] else {
-        return None;
-    };
-    let [hour, minute, second] = numbers(time, ':')?[..] else {
-        return None;
-    };
-    if !(1970..=9999).contains(&year)
-        || !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || hour > 23
-        || minute > 59
-        || second > 59
-        || fraction.len() > 9
-    {
-        return None;
-    }
-    let nanoseconds = format!("{fraction:0<9}").parse().ok()?;
-    // Howard Hinnant, `days_from_civil`: years start in March.
-    let year = year - u64::from(month <= 2);
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let of_era = year % 400 * 365 + year % 400 / 4 - year % 400 / 100 + of_year;
-    let days = year / 400 * 146_097 + of_era - 719_468;
-    if date_of_day(days).2 != day {
-        return None;
-    }
-    let seconds = days * SECONDS_PER_DAY + hour * 3600 + minute * 60 + second;
-    Some(UNIX_EPOCH + Duration::new(seconds, nanoseconds))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,33 +72,5 @@ mod tests {
         assert_eq!(at(0), "1970-01-01T00:00:00.000Z");
         assert_eq!(at(951_827_696_007), "2000-02-29T12:34:56.007Z");
         assert_eq!(at(1_798_761_599_999), "2026-12-31T23:59:59.999Z");
-    }
-
-    #[test]
-    fn reads_back_what_the_clock_writes() {
-        for text in [
-            "1970-01-01T00:00:00.000Z",
-            "2000-02-29T12:34:56.007Z",
-            "2026-12-31T23:59:59.999Z",
-            "2027-03-01T00:00:00.000Z",
-        ] {
-            assert_eq!(parse_rfc3339(text).map(rfc3339).as_deref(), Some(text));
-        }
-        for text in [
-            "2026-12-12T09:30:00+07:00",
-            "2026-13-12T09:30:00Z",
-            "2026-02-29T09:30:00Z",
-            "2026-04-31T09:30:00Z",
-            "1969-12-31T23:59:59Z",
-            "2026-12-12T24:00:00Z",
-            "2026-12-12T09:30:00.0000000000Z",
-            "2026-12-12T09:30Z",
-            "2026-12T09:30:00Z",
-            "2026-12-12 09:30:00Z",
-            "2026-12-12T09:30:00.xZ",
-            "",
-        ] {
-            assert_eq!(parse_rfc3339(text), None, "{text}");
-        }
     }
 }

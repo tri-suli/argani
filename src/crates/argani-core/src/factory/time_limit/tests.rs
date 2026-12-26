@@ -211,7 +211,7 @@ fn takes_the_last_change_of_the_limit_and_else_the_one_of_the_risk() {
     let changes = "# Time limit: x\n\n## 2026-12-03T10:30:00Z\nFrom: 30m\nTo: 45m\nReason: a\n\n\
                    ## 2026-12-03T11:30:00Z\nFrom: 45m\nTo: 2h\nReason: b\nTo: 9h\n";
     assert_eq!(limit(Some(changes), Some(Risk::Low)), Some(120));
-    let broken = "## 2026-12-03T10:30:00Z\nTo: 45m\n\n## later\nTo: soon\n";
+    let broken = "## 2026-12-03T10:30:00Z\nTo: 45m\n\n## later\nTo: soon\n\n## last\nTo: 1.5h\n";
     assert_eq!(limit(Some(broken), None), Some(45));
     assert_eq!(limit(Some("# Time limit: x\n"), Some(Risk::Low)), Some(10));
 }
@@ -255,4 +255,15 @@ fn reports_a_history_that_cannot_take_the_mark() {
         assert!(record(&fixture.task.folder).is_err());
     }
     fs::set_permissions(&history, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[test]
+fn counts_no_time_twice_when_the_clock_went_back_inside_a_pause() {
+    let entries = [
+        started(0),
+        stage(20, Column::NeedsHuman),
+        stage(10, Column::Build),
+    ];
+
+    assert_eq!(used(&entries, None, 30), 30);
 }

@@ -2,9 +2,18 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use argani_platform::clock;
+use jiff::civil::Date;
 use serde::de::{Deserialize, Deserializer, Error};
 use serde::ser::{Serialize, Serializer};
+
+/// Exactly `YYYY-MM-DD` of a real date after year 0.
+pub(crate) fn is_date(value: &str) -> bool {
+    value.len() == 10
+        && !value.starts_with("0000")
+        && value
+            .parse::<Date>()
+            .is_ok_and(|date| date.to_string() == value)
+}
 
 /// A time with the precision that the files keep: milliseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,7 +46,8 @@ impl From<SystemTime> for Timestamp {
 
 impl std::fmt::Display for Timestamp {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&clock::rfc3339(self.0))
+        let time = jiff::Timestamp::try_from(self.0).unwrap_or_default();
+        write!(formatter, "{time:.3}")
     }
 }
 
@@ -50,8 +60,9 @@ impl Serialize for Timestamp {
 impl<'de> Deserialize<'de> for Timestamp {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
-        clock::parse_rfc3339(&text)
-            .map(Self)
-            .ok_or_else(|| D::Error::custom("not a UTC time"))
+        text.parse::<jiff::Timestamp>()
+            .and_then(SystemTime::try_from)
+            .map(Self::from)
+            .map_err(D::Error::custom)
     }
 }

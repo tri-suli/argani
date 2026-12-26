@@ -1,5 +1,6 @@
 //! The rule of every key (PRD-05 section 10.3 and PRD-04 section 10.6).
 
+use jiff::SignedDuration;
 use std::path::{Component, Path};
 
 use argani_messages::key;
@@ -516,13 +517,15 @@ fn agent_models(checker: &mut Checker, check_models: bool, value: &Value) {
 
 /// Minutes of `<n>m` or `<n>h`, with `n` a positive integer.
 pub(crate) fn minutes(text: &str) -> Option<u64> {
-    let (number, factor) = text
-        .strip_suffix('m')
-        .map(|number| (number, 1))
-        .or_else(|| text.strip_suffix('h').map(|number| (number, 60)))?;
-    let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
-    let number: u64 = digits.then(|| number.parse().ok()).flatten()?;
-    number.checked_mul(factor).filter(|total| *total > 0)
+    let number = text.strip_suffix(['m', 'h'])?;
+    // jiff reads more forms than the configuration allows.
+    if !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let duration: SignedDuration = text.parse().ok()?;
+    u64::try_from(duration.as_mins())
+        .ok()
+        .filter(|total| *total > 0)
 }
 
 fn time_limits(checker: &mut Checker, value: &Value) {

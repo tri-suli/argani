@@ -10,12 +10,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use argani_platform::{clock, file};
+use argani_platform::file;
+use argani_platform::lock::LockGuard;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::home::error::at;
-use crate::home::{ArganiHome, HomeState, Result, Timestamp, jsonl};
+use crate::home::{ArganiHome, HomeState, Result, Timestamp, is_date, jsonl};
 
 pub const EVENT_SCHEMA_VERSION: u64 = 1;
 /// The longest line, with its line break.
@@ -170,10 +171,11 @@ impl ArganiHome {
 
     /// Removes the oldest files until none is older than 90 days and the folder holds at most
     /// 200 MB; the files of today and yesterday stay. `summarize` gets each date and file before
-    /// it is removed, and its error keeps the file. Returns the removed dates. The caller holds
-    /// the registry lock.
+    /// it is removed, and its error keeps the file. Returns the removed dates. The guard is the
+    /// registry lock.
     pub fn clean_event_log(
         &self,
+        _registry_lock: &LockGuard<'_>,
         now: SystemTime,
         summarize: &mut dyn FnMut(&str, &Path) -> Result<()>,
     ) -> Result<Vec<String>> {
@@ -196,7 +198,7 @@ impl ArganiHome {
         Ok(removed)
     }
 
-    /// The dates and sizes of the files named after a date.
+    /// The dates and sizes of the regular files named after a date.
     fn dated_files(&self) -> Result<Vec<(String, u64)>> {
         let folder = self.events_folder();
         let entries = match fs::read_dir(&folder) {
@@ -207,12 +209,12 @@ impl ArganiHome {
         let dated = entries.map(|entry| {
             entry.and_then(|entry| {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                let date = name
-                    .strip_suffix(EXTENSION)
-                    .filter(|date| clock::parse_rfc3339(&format!("{date}T00:00:00Z")).is_some());
-                entry
-                    .metadata()
-                    .map(|metadata| date.map(|date| (date.to_owned(), metadata.len())))
+                let date = name.strip_suffix(EXTENSION).filter(|date| is_date(date));
+                // Not followed: a folder or a link with such a name is not a file of the log.
+                entry.metadata().map(|metadata| {
+                    date.filter(|_| metadata.is_file())
+                        .map(|date| (date.to_owned(), metadata.len()))
+                })
             })
         });
         dated

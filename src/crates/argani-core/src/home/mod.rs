@@ -41,4 +41,5 @@ pub use task_data::{
     CheckedOrigin, DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData,
 };
 pub use time::Timestamp;
+pub(crate) use time::is_date;
 pub use violation::Violation;

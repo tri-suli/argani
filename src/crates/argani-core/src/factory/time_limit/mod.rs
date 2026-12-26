@@ -58,7 +58,8 @@ pub fn time_used(entries: &[Entry], last_activity: Option<Timestamp>, now: Syste
                 .duration_since(reached.time())
                 .unwrap_or_default();
         }
-        reached = reached.max(to);
+        // A clock that went back inside a pause must not move `reached` back.
+        reached = reached.max(from).max(to);
     }
     worked
 }

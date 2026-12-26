@@ -1,5 +1,6 @@
 //! The rules that artifacts share: title, head lines, sections, closing line, and placeholders.
 
+pub(super) use crate::home::is_date;
 use argani_messages::key;
 
 use super::document::Document;
@@ -93,25 +94,6 @@ fn title(kind: &str, document: &Document, report: &mut Report) {
             .add(key::TITLE_INVALID)
             .value("kind", kind)
             .line(first.map(|line| line.number));
-    }
-}
-
-/// A calendar date written `YYYY-MM-DD`.
-pub(super) fn is_date(value: &str) -> bool {
-    let number = |range| {
-        value
-            .get(range)
-            .filter(|digits: &&str| digits.bytes().all(|byte| byte.is_ascii_digit()))
-            .and_then(|digits| digits.parse::<i16>().ok())
-    };
-    let separated =
-        value.len() == 10 && value.get(4..5) == Some("-") && value.get(7..8) == Some("-");
-    match (number(0..4), number(5..7), number(8..10)) {
-        (Some(year @ 1..), Some(month), Some(day)) if separated => i8::try_from(month)
-            .ok()
-            .zip(i8::try_from(day).ok())
-            .is_some_and(|(month, day)| jiff::civil::Date::new(year, month, day).is_ok()),
-        _ => false,
     }
 }
 

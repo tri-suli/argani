@@ -3,10 +3,11 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use argani_platform::lock::{ActionLocks, Lock, LockGuard};
 use serde_json::{Map, Value, json};
 
 use super::*;
-use crate::home::testing::{home, run_together, tree, wait_for_start};
+use crate::home::testing::{holder, home, locks, run_together, tree, wait_for_start};
 use crate::home::{ArganiHome, Error};
 
 const DAY: u64 = 86_400;
@@ -24,6 +25,10 @@ fn ready() -> (tempfile::TempDir, ArganiHome) {
     let (folder, home) = home();
     home.ensure().unwrap();
     (folder, home)
+}
+
+fn registry_lock(locks: &ActionLocks) -> LockGuard<'_> {
+    locks.acquire(&Lock::Registry, &holder()).unwrap()
 }
 
 fn envelope(event: &str) -> Envelope<'_> {
@@ -65,7 +70,8 @@ fn writes_the_envelope_and_the_fields_to_the_file_of_the_utc_date() {
         project: None,
         task: None,
     };
-    assert!(home.write_event(now(), &bare, Map::new()).unwrap());
+    let own = json!({"session": "x", "project": "y", "task": "z"});
+    assert!(home.write_event(now(), &bare, fields(own)).unwrap());
 
     let lines: Vec<Value> = lines(&home)
         .iter()
@@ -251,7 +257,7 @@ fn reports_an_event_folder_that_cannot_be_used() {
             .is_err()
     );
     assert!(matches!(
-        home.clean_event_log(now(), &mut |_, _| Ok(())),
+        home.clean_event_log(&registry_lock(&locks(&home)), now(), &mut |_, _| Ok(())),
         Err(Error::Io { .. })
     ));
 }
@@ -276,7 +282,7 @@ fn dates(home: &ArganiHome) -> Vec<String> {
 }
 
 fn cleaned(home: &ArganiHome) -> Vec<String> {
-    home.clean_event_log(now(), &mut |date, path| {
+    home.clean_event_log(&registry_lock(&locks(home)), now(), &mut |date, path| {
         assert!(path.ends_with(format!("{date}.jsonl")) && path.exists());
         Ok(())
     })
@@ -312,10 +318,22 @@ fn removes_files_older_than_ninety_days_and_leaves_other_names_alone() {
     let expired = log(&home, 91, 1);
     log(&home, 90, 1);
     fs::write(home.root().join("events/notes.jsonl"), "").unwrap();
-    fs::write(home.root().join("events/2026-13-01.jsonl"), "").unwrap();
+    let events = home.root().join("events");
+    for name in [
+        "2026-13-01.jsonl",
+        "2020-1-1.jsonl",
+        "+2020-01-01.jsonl",
+        "02020-01-02.jsonl",
+        "2020-01-05.jsonl.bak",
+    ] {
+        fs::write(events.join(name), "").unwrap();
+    }
+    // Named like a log, but not a file of the log.
+    fs::create_dir(events.join("2020-01-03.jsonl")).unwrap();
+    std::os::unix::fs::symlink("notes.jsonl", events.join("2020-01-04.jsonl")).unwrap();
 
     assert_eq!(cleaned(&home), [expired]);
-    assert_eq!(dates(&home).len(), 3);
+    assert_eq!(dates(&home).len(), 9);
     fs::remove_dir_all(home.root().join("events")).unwrap();
     assert!(cleaned(&home).is_empty());
 }
@@ -325,7 +343,7 @@ fn keeps_a_file_whose_summary_cannot_be_written_or_that_cannot_be_removed() {
     let (_folder, home) = ready();
     let expired = log(&home, 91, 1);
 
-    let refused = home.clean_event_log(now(), &mut |_, path| {
+    let refused = home.clean_event_log(&registry_lock(&locks(&home)), now(), &mut |_, path| {
         Err(Error::LedgerUnwritable {
             file: path.to_owned(),
             source: std::io::ErrorKind::PermissionDenied.into(),
@@ -337,7 +355,7 @@ fn keeps_a_file_whose_summary_cannot_be_written_or_that_cannot_be_removed() {
 
     let events = home.root().join("events");
     fs::set_permissions(&events, fs::Permissions::from_mode(0o500)).unwrap();
-    let kept = home.clean_event_log(now(), &mut |_, _| Ok(()));
+    let kept = home.clean_event_log(&registry_lock(&locks(&home)), now(), &mut |_, _| Ok(()));
     fs::set_permissions(&events, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(matches!(kept, Err(Error::Io { .. })));
 }

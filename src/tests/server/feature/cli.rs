@@ -1118,3 +1118,18 @@ fn warns_on_standard_error_when_the_event_log_cannot_be_written() {
     assert!(stderr.contains("argani task sync"), "{stderr}");
     assert!(stderr.contains(&events.display().to_string()), "{stderr}");
 }
+
+#[test]
+fn creates_a_private_home_to_write_the_first_board() {
+    let fixture = Fixture::without_home();
+
+    let (exit, value) = fixture.json(&["board", "--write"], "");
+
+    assert_eq!(exit, 0, "{value}");
+    let home = fixture.home();
+    let mode = fs::metadata(&home).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    for entry in ["home.json", "projects", "events", "board.json"] {
+        assert!(home.join(entry).exists(), "{entry}");
+    }
+}

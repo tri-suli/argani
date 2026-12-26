@@ -8,7 +8,7 @@ use crate::actions::{Error, Refusal};
 use crate::home::Event;
 use crate::home::testing::holder;
 use crate::snapshot::{self, Marker, Status};
-use crate::stage::tests::{Folder, decision, handover};
+use crate::stage::tests::{Folder, decision, handover, returned};
 use crate::stage::{Column, TaskProblem};
 
 const RETURN: &str = "# Spec return: a\n\nReturn: 1\n\n## Problems\n\
@@ -307,11 +307,18 @@ fn moves_the_returns_of_the_gates_of_the_target() {
 // req: FR-ART-021 AC 7
 #[test]
 fn refuses_a_target_without_document_and_uses_an_empty_revision_folder() {
-    let answered = visit("Answer: text\nAnswered: now\nVia: cli\n");
+    // The third return of the intent, already answered by the human (N-6).
+    let answered = visit_of("returns-used-up")
+        .replace("Stage: needs-build", "Stage: needs-intent-fix")
+        .replace("Source: argani", "Source: returns/intent-3.md")
+        + "Answer: text\n~~~text\nyes\n~~~\nAnswered: 2026-12-03T11:00:00Z\nVia: cli\n";
     let folder = Folder::intent_approved()
-        .with("returns/intent-3.md", RETURN)
+        .with("returns/intent-1.md", returned("intent", 1))
+        .with("returns/intent-2.md", returned("intent", 2))
+        .with("returns/intent-3.md", returned("intent", 3))
         .with("needs-human.md", answered);
     let fixture = fixture(folder);
+    assert_eq!(fixture.stage().name(), "needs-intent-fix");
     let (before, stage) = (fixture.tree(), fixture.stage());
     assert_eq!(
         refusal(

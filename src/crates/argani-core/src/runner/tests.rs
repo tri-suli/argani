@@ -331,7 +331,7 @@ fn names_the_process_type(source: &str) -> bool {
             line.replace("Method::Command", "")
                 .replace("Self::Command", "")
                 .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .any(|word| word == "Command")
+                .any(|word| word == "Command" || word == "shell_command")
         })
 }
 
@@ -340,6 +340,9 @@ fn names_the_process_type(source: &str) -> bool {
 fn no_other_product_code_starts_a_program() -> io::Result<()> {
     assert!(names_the_process_type(
         "use std::process::Command as Shell;"
+    ));
+    assert!(names_the_process_type(
+        "fn f() { process::shell_command(\"git status\").status(); }"
     ));
     assert!(names_the_process_type(
         "#[cfg(test)]\nmod a {\n    use x;\n}\nfn f() { process::Command::new(a); }"

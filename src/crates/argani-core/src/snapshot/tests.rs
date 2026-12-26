@@ -98,7 +98,6 @@ impl Fixture {
         serde_json::from_slice(&fs::read(self.copy().join("manifest.json")).unwrap()).unwrap()
     }
 
-    /// The paths in the manifest, in its order.
     fn pipe(&self, name: &str) {
         let status = Command::new("mkfifo")
             .arg(self.project().join(name))
@@ -107,6 +106,7 @@ impl Fixture {
         assert!(status.success());
     }
 
+    /// The paths in the manifest, in its order.
     fn recorded(&self) -> Vec<String> {
         self.manifest()["entries"]
             .as_array()
@@ -1213,7 +1213,6 @@ fn what_changes_after_it_is_listed_is_not_followed_and_what_is_gone_is_left_out(
     assert!(!fixture.copy().join("files/folder").exists());
 }
 
-// req: FR-TEC-006 AC 17
 #[test]
 fn the_time_limit_also_stops_the_listing_and_the_check_of_the_copies() {
     let fixture = Fixture::new();

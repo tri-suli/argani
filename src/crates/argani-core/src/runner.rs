@@ -19,9 +19,13 @@ const TIME_LIMIT_EXIT_CODE: i32 = 124;
 const GRACE: Duration = Duration::from_secs(5);
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 const POLL: Duration = Duration::from_millis(10);
-/// Only so that output without an end cannot fill the disk. It is far above what any user of the
-/// output keeps.
-const MOST_OUTPUT: u64 = 1_000_000_000;
+/// How long a copier waits when a pipe is empty.
+const COPY_POLL: Duration = Duration::from_millis(1);
+/// Only so that output without an end cannot fill the disk or, when it is read, the memory. It is
+/// far above what any user of the output keeps.
+// shortcut: a handover step is stopped by it too, although only its user may stop one (FR-ARC-013);
+// drop the rest of the output instead when handover steps are run.
+const MOST_OUTPUT: u64 = 100_000_000;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Program<'a> {
@@ -74,7 +78,7 @@ pub struct RawOutput(PathBuf);
 impl RawOutput {
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "redaction, not written yet, is its only reader")
+        expect(dead_code, reason = "redaction, not written yet, reads it")
     )]
     pub(crate) fn read(&self) -> io::Result<Vec<u8>> {
         fs::read(&self.0)
@@ -92,7 +96,8 @@ pub struct Outcome {
 /// Runs a program in a process group of its own until it ends, its limit passes, or
 /// `should_stop`, asked every second, says so. The whole group is stopped in the last two cases.
 /// A process that a program leaves behind after it ended by itself is not stopped, and what it
-/// writes later is not kept.
+/// writes later is not kept: writing to the output it inherited fails, which ends most programs. A
+/// server that has to live on needs its own output file.
 pub fn run(invocation: &Invocation, should_stop: &mut dyn FnMut() -> bool) -> io::Result<Outcome> {
     run_within(invocation, should_stop, MOST_OUTPUT)
 }
@@ -231,7 +236,7 @@ fn copy(
             }
             // Nothing is in the pipe now. After the end of the program the bytes still to read
             // are there, and none left reads as the end of the file.
-            Err(_) => thread::sleep(POLL),
+            Err(_) => thread::sleep(COPY_POLL),
         }
     }
 }

@@ -8,7 +8,6 @@ pub use crate::system::{
     exit_code, group_is_alive, kill_group, pending_bytes, shell_command, terminate_group,
 };
 
-/// Starts `command` as the leader of a new process group.
 /// A pipe for the output of a program. Reading it never waits.
 pub fn output_pipe() -> io::Result<(PipeReader, PipeWriter)> {
     let (reader, writer) = io::pipe()?;
@@ -16,6 +15,7 @@ pub fn output_pipe() -> io::Result<(PipeReader, PipeWriter)> {
     Ok((reader, writer))
 }
 
+/// Starts `command` as the leader of a new process group.
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
     crate::system::own_process_group(command);
     let child = command.spawn()?;

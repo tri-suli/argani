@@ -160,6 +160,8 @@ fn refuses_a_path_given_to_the_check_without_reading_it() {
         .arg(&launcher)
         .args(["check", "/tmp/x/spec.md", "--json"])
         .env_clear()
+        // An instrumented binary would otherwise write its profile into the working directory.
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|path| ("LLVM_PROFILE_FILE", path)))
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &fixture.root)
         .env("ARGANI_HOME", fixture.home());

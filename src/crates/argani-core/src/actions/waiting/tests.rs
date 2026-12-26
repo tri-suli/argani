@@ -679,3 +679,20 @@ fn lets_only_done_finish_a_done_answer_that_stopped_before_its_entry() {
         assert_eq!(task.tree(), before, "{reply:?}");
     }
 }
+
+#[test]
+fn reads_the_choices_of_a_question_outside_its_code_blocks() {
+    let questions = "Question: a?\n~~~\nChoice: multiple\n3. z\n~~~\nContext: b.\n\
+                     Choice: single\n1. x\n2. y\n~~~\n3. z\n~~~";
+    let task = waiting(Folder::new().with("intent.md", intent_with("draft", "", questions)));
+    for chosen in [vec![3], vec![1, 2]] {
+        let reply = Reply::Questions(vec![(1, QuestionReply::Choices(chosen))]);
+        let refused = refusal(task.actions().answer(&task.task, &answer(reply)));
+        assert!(
+            matches!(refused, Refusal::AnswerInvalid { .. }),
+            "{refused:?}"
+        );
+    }
+    let reply = Reply::Questions(vec![(1, QuestionReply::Choices(vec![2]))]);
+    task.actions().answer(&task.task, &answer(reply)).unwrap();
+}

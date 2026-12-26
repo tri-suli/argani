@@ -236,6 +236,18 @@ pub(crate) fn questions(content: &str) -> Vec<String> {
     questions::texts(&Document::read(content))
 }
 
+/// The `Choice:` of a question block and the number of its options; code blocks do not count.
+pub(crate) fn choice(block: &str) -> (Option<String>, usize) {
+    let document = Document::read(block);
+    let lines = document.lines.iter().filter(|line| !line.code);
+    let kind = lines
+        .clone()
+        .find_map(|line| field(&line.text, "Choice"))
+        .map(str::to_owned);
+    let options = lines.filter(|line| questions::numbered(&line.text).is_some());
+    (kind, options.count())
+}
+
 /// The `Cause:` of `spec-check.md`.
 #[cfg_attr(not(test), expect(dead_code, reason = "read by the factory step"))]
 pub(crate) fn cause(content: &str) -> Option<Cause> {

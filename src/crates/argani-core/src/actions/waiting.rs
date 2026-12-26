@@ -88,14 +88,7 @@ fn question_answer(
     block: &str,
     reply: &QuestionReply,
 ) -> std::result::Result<String, Refusal> {
-    let choice = block.lines().find_map(|line| line.strip_prefix("Choice: "));
-    let options = block
-        .lines()
-        .filter(|line| {
-            line.split_once(". ")
-                .is_some_and(|(option, _)| option.parse::<u32>().is_ok())
-        })
-        .count();
+    let (choice, options) = reading::choice(block);
     match reply {
         QuestionReply::Choices(chosen) => {
             let mut unique = chosen.clone();
@@ -105,7 +98,7 @@ fn question_answer(
                 && chosen
                     .iter()
                     .all(|n| (1..=options).contains(&(*n as usize)))
-                && match choice {
+                && match choice.as_deref() {
                     Some("single") => chosen.len() == 1,
                     Some(_) => !chosen.is_empty(),
                     None => false,

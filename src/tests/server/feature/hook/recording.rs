@@ -399,3 +399,28 @@ fn stops_without_waiting_for_the_lock_of_the_task() {
     assert_eq!(fs::read(fixture.claim_file()).unwrap(), claim);
     assert_eq!(fs::read_to_string(history).unwrap(), "{}\n");
 }
+
+// req: FR-HOK-012 AC 3
+#[test]
+fn counts_the_whole_of_a_transcript_of_a_hundred_megabytes() {
+    let fixture = Fixture::new();
+    let report = |id: &str| {
+        json!({"type": "assistant", "message": {"id": id, "usage": {"input_tokens": 1}}})
+            .to_string()
+    };
+    let result = json!({"type": "user", "message": {"content":
+        [{"type": "tool_result", "content": "a line\n".repeat(150_000)}]}})
+    .to_string();
+    let path = fixture.root.join("large.jsonl");
+    let mut file = fs::File::create(&path).unwrap();
+    writeln!(file, "{}", report("m1")).unwrap();
+    while file.metadata().unwrap().len() < 100 * 1024 * 1024 {
+        writeln!(file, "{result}").unwrap();
+    }
+    writeln!(file, "{}", report("m2")).unwrap();
+
+    let input = agent_input(&fixture, BUILDER, Some(&path.display().to_string()));
+    fixture.hook("agent-stop", &input);
+
+    assert_eq!(fixture.named("agent-stop")[0]["tokens"]["total"], 2);
+}

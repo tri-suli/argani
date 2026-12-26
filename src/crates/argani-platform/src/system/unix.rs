@@ -9,8 +9,11 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 
-use rustix::fs::OFlags;
+use rustix::fs::{Mode, OFlags, openat, readlinkat};
+use rustix::io::Errno;
 use rustix::process::{Pid, Signal};
+
+use crate::file::Entry;
 
 /// A builder for folders that only their owner can open.
 pub fn private_directory() -> DirBuilder {
@@ -105,4 +108,45 @@ pub fn open_without_following(path: &Path) -> io::Result<File> {
         .read(true)
         .custom_flags(flags as i32)
         .open(path)
+}
+
+/// Opens `relative` below `root` one part at a time and follows no link on the way, so that a
+/// folder swapped for a link cannot lead out of `root`. `None` when nothing is there, also when
+/// a folder on the way is not a real folder any more.
+pub fn open_within(root: &Path, relative: &Path) -> io::Result<Option<Entry>> {
+    let folder = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let mut at = rustix::fs::open(root, folder, Mode::empty())?;
+    let mut parts = relative.iter().peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_some() {
+            at = match openat(&at, part, folder | OFlags::NOFOLLOW, Mode::empty()) {
+                Ok(next) => next,
+                Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => return Ok(None),
+                Err(error) => return Err(error.into()),
+            };
+            continue;
+        }
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        return match openat(&at, part, flags, Mode::empty()) {
+            Ok(open) => {
+                let open = File::from(open);
+                let found = open.metadata()?;
+                Ok(Some(if found.is_file() {
+                    Entry::File(open, found)
+                } else {
+                    Entry::Other
+                }))
+            }
+            // A link.
+            Err(Errno::LOOP | Errno::MLINK) => {
+                let target = readlinkat(&at, part, Vec::new())?;
+                Ok(Some(Entry::Link(path_from_bytes(target.into_bytes()))))
+            }
+            Err(Errno::NOENT) => Ok(None),
+            // A socket.
+            Err(Errno::NXIO | Errno::OPNOTSUPP) => Ok(Some(Entry::Other)),
+            Err(error) => Err(error.into()),
+        };
+    }
+    Ok(Some(Entry::Other))
 }

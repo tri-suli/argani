@@ -6,6 +6,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 
+use crate::file::Entry;
+
 pub fn private_directory() -> DirBuilder {
     DirBuilder::new()
 }
@@ -54,4 +56,8 @@ pub fn is_executable(_metadata: &Metadata) -> bool {
 
 pub fn open_without_following(path: &Path) -> io::Result<File> {
     File::open(path)
+}
+
+pub fn open_within(_root: &Path, _relative: &Path) -> io::Result<Option<Entry>> {
+    Err(io::ErrorKind::Unsupported.into())
 }

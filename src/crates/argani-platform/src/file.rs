@@ -1,15 +1,27 @@
 //! Writes that survive a killed process. Every file Argani writes goes through here.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub use crate::system::{
-    is_executable, is_network_file_system, open_without_following, path_bytes, path_from_bytes,
+    is_executable, is_network_file_system, open_within, open_without_following, path_bytes,
+    path_from_bytes,
 };
 use crate::system::{private_directory, private_file, sync_to_disk};
 use crate::{Operation, clock, completed};
+
+/// What a path below a root is when no link on the way is followed.
+#[derive(Debug)]
+pub enum Entry {
+    /// A regular file, open for reading, with the metadata of what is open.
+    File(File, Metadata),
+    /// A symbolic link and its target.
+    Link(PathBuf),
+    /// A folder, a pipe, or a socket.
+    Other,
+}
 
 const TEMPORARY_PREFIX: &str = ".tmp-";
 /// How long an unfinished line must stop growing to count as cut off. A busy machine can pause a
@@ -426,6 +438,45 @@ mod tests {
             "{\"a\":1}\n{\"cut\n{\"b\":2}\n{\"c\":3}\n"
         );
         assert!(append_line(&file, "a\nb", false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn opens_nothing_through_a_link_on_the_way() -> io::Result<()> {
+        use std::os::unix::fs::symlink;
+
+        let folder = tempfile::tempdir()?;
+        let root = folder.path().join("root");
+        fs::create_dir_all(root.join("sub/deep"))?;
+        fs::write(root.join("sub/deep/file"), "inside")?;
+        symlink(root.join("sub"), root.join("linked"))?;
+        symlink("nowhere", root.join("sub/link"))?;
+        let at = |path: &str| open_within(&root, Path::new(path));
+
+        assert!(matches!(at("sub/deep/file")?, Some(Entry::File(_, found)) if found.len() == 6));
+        assert!(matches!(at("sub/link")?, Some(Entry::Link(to)) if to == Path::new("nowhere")));
+        assert!(matches!(at("sub/deep")?, Some(Entry::Other)));
+        assert!(matches!(at("")?, Some(Entry::Other)));
+        for gone in [
+            "linked/deep/file",
+            "missing",
+            "missing/file",
+            "sub/deep/file/below",
+        ] {
+            assert!(at(gone)?.is_none(), "{gone}");
+        }
+        let _socket = std::os::unix::net::UnixListener::bind(root.join("socket"))?;
+        assert!(matches!(at("socket")?, Some(Entry::Other)));
+        fs::set_permissions(
+            root.join("sub/deep/file"),
+            fs::Permissions::from_mode(0o000),
+        )?;
+        assert!(at("sub/deep/file").is_err());
+        fs::set_permissions(root.join("sub"), fs::Permissions::from_mode(0o000))?;
+        let refused = at("sub/deep/file").is_err() && at("sub/link").is_err();
+        fs::set_permissions(root.join("sub"), fs::Permissions::from_mode(0o700))?;
+        assert!(refused);
+        assert!(open_within(&root.join("missing"), Path::new("a")).is_err());
         Ok(())
     }
 }

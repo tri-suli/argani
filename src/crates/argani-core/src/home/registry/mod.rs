@@ -103,6 +103,28 @@ impl ArganiHome {
         })
     }
 
+    /// The project called `name`, refused when another project has the same prefix.
+    pub(super) fn consistent_project(&self, name: &str) -> Result<Project> {
+        let project = self.project(name)?;
+        self.project_with_prefix(&project.prefix)?;
+        Ok(project)
+    }
+
+    /// The one project whose prefix is `prefix` in any letter case.
+    pub(super) fn project_with_prefix(&self, prefix: &str) -> Result<Option<Project>> {
+        let mut found: Vec<Project> = self
+            .projects()?
+            .into_iter()
+            .filter_map(|entry| entry.project.ok())
+            .filter(|project| project.prefix.eq_ignore_ascii_case(prefix))
+            .collect();
+        if found.len() > 1 {
+            let names = found.into_iter().map(|project| project.name).collect();
+            return Err(self.inconsistent(RegistryProblem::ProjectsSharePrefix(names)));
+        }
+        Ok(found.pop())
+    }
+
     pub(super) fn inconsistent(&self, problem: RegistryProblem) -> Error {
         Error::RegistryInconsistent {
             home: self.root().to_owned(),

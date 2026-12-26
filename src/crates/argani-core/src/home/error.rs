@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use argani_messages::{Key, key};
 use argani_platform::lock::LockError;
 
+use super::task::TaskCode;
 use super::violation::Violation;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -46,6 +47,25 @@ pub enum Error {
         directory: PathBuf,
         unreadable: Vec<PathBuf>,
     },
+    TaskNotFound {
+        task: String,
+    },
+    TaskExists {
+        task: TaskCode,
+        slug: String,
+    },
+    SlugNotDerivable,
+    FixesOriginInvalid {
+        task: TaskCode,
+    },
+    TaskDataInvalid {
+        task: TaskCode,
+        file: PathBuf,
+    },
+    TaskLinkExists {
+        origin: String,
+    },
+    TaskLinkNotFound,
     LedgerUnwritable {
         file: PathBuf,
         source: io::Error,
@@ -64,6 +84,8 @@ pub enum RegistryProblem {
     ProjectsSharePrefix(Vec<String>),
     /// A project folder with tasks but without `project.json`.
     ProjectWithoutFile(String),
+    /// Task folders with the same number or slug.
+    TaskFoldersClash(Vec<String>),
 }
 
 impl From<LockError> for Error {
@@ -84,6 +106,13 @@ impl Error {
             Error::ConfigInvalid { .. } => Some(key::PROJECT_CONFIG_INVALID),
             Error::RegistryInconsistent { .. } => Some(key::REGISTRY_INCONSISTENT),
             Error::ProjectNotRegistered { .. } => Some(key::PROJECT_NOT_REGISTERED),
+            Error::TaskNotFound { .. } => Some(key::TASK_NOT_FOUND),
+            Error::TaskExists { .. } => Some(key::TASK_EXISTS),
+            Error::SlugNotDerivable => Some(key::SLUG_NOT_DERIVABLE),
+            Error::FixesOriginInvalid { .. } => Some(key::FIXES_ORIGIN_INVALID),
+            Error::TaskDataInvalid { .. } => Some(key::TASK_DATA_INVALID),
+            Error::TaskLinkExists { .. } => Some(key::TASK_LINK_EXISTS),
+            Error::TaskLinkNotFound => Some(key::TASK_LINK_NOT_FOUND),
             Error::LedgerUnwritable { .. } => Some(key::LEDGER_UNWRITABLE),
             // The lock layer and the caller report these.
             Error::Lock(_) | Error::Io { .. } => None,

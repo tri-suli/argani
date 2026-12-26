@@ -6,6 +6,9 @@ mod location;
 mod names;
 mod number;
 mod registry;
+mod slug;
+mod task;
+mod task_data;
 #[cfg(test)]
 mod testing;
 mod violation;
@@ -16,4 +19,7 @@ pub use config::{
 pub use error::{Error, RegistryProblem, Result};
 pub use location::{ArganiHome, HomeState, SCHEMA_VERSION};
 pub use registry::{ProjectFile, Resolution};
+pub use slug::title;
+pub use task::{FoundTask, NewLink, NewTask, PreparedTask, ProjectTasks, TaskCode, TaskFolder};
+pub use task_data::{DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData};
 pub use violation::Violation;

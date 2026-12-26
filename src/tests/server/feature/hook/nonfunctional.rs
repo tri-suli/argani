@@ -1,0 +1,213 @@
+//! What has to hold over many hook calls, not for one (PRD-06 section 9).
+
+use std::os::unix::fs::symlink;
+
+use super::*;
+
+const BUILDER: &str = "argani:builder";
+const SESSIONS: [&str; 4] = ["s1", "s2", "s3", "s4"];
+const ACTORS: [Option<&str>; 8] = [
+    None,
+    Some("argani:intake"),
+    Some("argani:spec-writer"),
+    Some(BUILDER),
+    Some("argani:reviewer"),
+    Some("argani:verifier"),
+    Some("argani:approver"),
+    Some("Explore"),
+];
+
+/// The same sequence in every run.
+struct Random(u64);
+
+impl Random {
+    fn pick<'a, T>(&mut self, list: &'a [T]) -> &'a T {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        &list[usize::try_from(self.0 >> 33).unwrap() % list.len()]
+    }
+}
+
+// Neither the refusal of a shell command that names the home nor that of a skill call is in this
+// corpus; both are exceptions with tests of their own.
+// req: NFR-HOK-003
+#[test]
+fn decides_nothing_and_changes_no_project_file_over_a_corpus_outside_the_home() {
+    let fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, None, &["build.md"])]);
+    let web = fixture.root.join("web");
+    fs::create_dir_all(web.join(".github/workflows")).unwrap();
+    fs::create_dir_all(web.join("migrations")).unwrap();
+    fs::create_dir_all(fixture.root.join("other")).unwrap();
+    fs::write(web.join(".github/workflows/ci.yml"), "on: push").unwrap();
+    fs::write(web.join("src/app.rs"), "fn main() {}").unwrap();
+    symlink(web.join("src"), web.join("link")).unwrap();
+    symlink(fixture.root.join("other"), web.join("away")).unwrap();
+    let folders = [
+        "src",
+        ".github/workflows",
+        "migrations",
+        "link",
+        "away",
+        ".",
+    ];
+    let names = ["app.rs", "ci.yml", "001.sql", "new.md", ".env", "build.md"];
+    let verbs = [
+        "rm -rf",
+        "cat",
+        "npm test --",
+        "git commit -m",
+        "sed -i s/a/b/",
+        "echo x >",
+        "sh",
+    ];
+    let inside_home = [
+        "home.json",
+        "projects/web/project.json",
+        "projects/web/claims/12.json",
+    ];
+    let mut random = Random(7);
+    let before = |fixture: &Fixture| {
+        let mut files = fixture.files();
+        files.retain(|(path, _)| !path.starts_with(fixture.home()));
+        files
+    };
+    let project = before(&fixture);
+
+    for call in 0..500 {
+        if call == 250 {
+            fixture.project("{");
+        }
+        let session = *random.pick(&["s1", "s9"]);
+        let agent = *random.pick(&ACTORS);
+        let path = web.join(random.pick(&folders)).join(random.pick(&names));
+        let path = path.display().to_string();
+        let tool = json!({"tool_name": "Write",
+            "tool_input": {"file_path": path, "content": "x"}});
+        let write = fixture.input(session, agent, tool);
+        let command = format!(
+            "{} {}/{}",
+            random.pick(&verbs),
+            random.pick(&folders),
+            random.pick(&names)
+        );
+        let tool = json!({"tool_name": "Bash", "tool_input": {"command": command}});
+        let shell = fixture.input(session, agent, tool);
+        let target = if call % 5 == 0 {
+            fixture.home().join(random.pick(&inside_home))
+        } else {
+            PathBuf::from(&path)
+        };
+        let tool = json!({"tool_name": "Read", "tool_input": {"file_path": target}});
+        let read = fixture.input(session, agent, tool);
+
+        for (event, input) in [
+            ("before-write", write),
+            ("before-shell", shell),
+            ("before-read", read),
+        ] {
+            assert_eq!(fixture.hook(event, &input).0, "", "{event} {input}");
+        }
+    }
+
+    assert_eq!(before(&fixture), project);
+}
+
+// req: NFR-HOK-005
+#[test]
+fn keeps_its_files_whole_under_parallel_agents_and_killed_calls() {
+    let mut fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, None, &[]), (BUILDER, None, &[])]);
+    let projects = fixture.home().join("projects/web");
+    let claim = fs::read_to_string(fixture.claim_file()).unwrap();
+    let mut records = vec![
+        fixture.home().join("ledger.jsonl"),
+        fixture.home().join("index.db"),
+    ];
+    for (number, session) in (12..).zip(SESSIONS) {
+        let claim_file = projects.join(format!("claims/{number}.json"));
+        fs::write(
+            &claim_file,
+            claim.replace("\"s1\"", &format!("\"{session}\"")),
+        )
+        .unwrap();
+        let task = projects.join(format!("tasks/{number}-contact"));
+        fs::create_dir_all(&task).unwrap();
+        records.extend([claim_file, task.join("history.jsonl")]);
+    }
+    for record in records.iter().filter(|record| !record.exists()) {
+        fs::write(record, "kept").unwrap();
+    }
+    let contents = || -> Vec<Vec<u8>> { records.iter().map(|r| fs::read(r).unwrap()).collect() };
+    let kept = contents();
+    let activity = |number: u64| -> Value {
+        let file = projects.join(format!("claims/{number}.activity.json"));
+        serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+    };
+    let input = |fixture: &Fixture, session: &str| {
+        fixture.input(session, Some(BUILDER), json!({"tool_name": "Bash"}))
+    };
+    // A minute apart, so that every round writes the activity of every claim again.
+    let time = |minute: u32| {
+        format!(
+            "2026-03-01T{:02}:{:02}:00.000Z",
+            10 + minute / 60,
+            minute % 60
+        )
+    };
+
+    for round in 1..=200 {
+        fixture.set_time(&time(round));
+        std::thread::scope(|scope| {
+            for session in SESSIONS.iter().chain(&SESSIONS) {
+                let fixture = &fixture;
+                scope.spawn(move || {
+                    fixture.hook("after-tool", &input(fixture, session));
+                    // The only one of the two that adds a line to the event log.
+                    if round % 20 == 0 {
+                        fixture.hook("agent-start", &input(fixture, session));
+                    }
+                });
+            }
+        });
+        for (number, session) in (12..).zip(SESSIONS) {
+            let found = activity(number);
+            assert_eq!(found["agentSession"], session, "round {round}");
+            assert_eq!(found["at"], time(round), "round {round}");
+        }
+    }
+
+    for call in 0..100_u32 {
+        fixture.set_time(&time(201 + call));
+        let session = SESSIONS[call as usize % SESSIONS.len()];
+        let event = ["agent-start", "agent-stop", "after-tool"][call as usize % 3];
+        let input = input(&fixture, session).to_string();
+        let mut child = fixture.spawn(&["hook", event], &input);
+        // Later in each call than in the one before, without waiting on the clock.
+        for _ in 0..call * 40 {
+            std::thread::yield_now();
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    let folder = fixture.home().join("events");
+    let mut lines = 0;
+    for entry in fs::read_dir(folder).unwrap() {
+        for line in fs::read_to_string(entry.unwrap().path())
+            .unwrap()
+            .split_inclusive('\n')
+        {
+            assert!(line.ends_with('\n'), "{line:?}");
+            serde_json::from_str::<Value>(line).unwrap();
+            lines += 1;
+        }
+    }
+    assert!(lines >= 80, "{lines}");
+    for (number, session) in (12..).zip(SESSIONS) {
+        assert_eq!(activity(number)["agentSession"], session);
+    }
+    assert_eq!(contents(), kept);
+}

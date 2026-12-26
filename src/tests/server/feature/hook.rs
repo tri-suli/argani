@@ -4,7 +4,7 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 
 use argani_messages::{Key, Language, cause_action, key, refusal};
 use serde_json::{Value, json};
@@ -111,6 +111,11 @@ impl Fixture {
     }
 
     fn call(&self, arguments: &[&str], input: &str) -> Output {
+        self.spawn(arguments, input).wait_with_output().unwrap()
+    }
+
+    /// A call that has its input and is still running.
+    fn spawn(&self, arguments: &[&str], input: &str) -> Child {
         let mut child = Command::new(&self.binary)
             .args(arguments)
             .env_clear()
@@ -126,7 +131,7 @@ impl Fixture {
             .unwrap();
         // A call that fails on its arguments does not read the input.
         let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
-        child.wait_with_output().unwrap()
+        child
     }
 
     /// A hook call, which always succeeds; returns standard output and standard error.
@@ -1016,5 +1021,7 @@ fn judges_an_input_with_half_a_character_in_a_text() {
     }
 }
 
+#[path = "hook/nonfunctional.rs"]
+mod nonfunctional;
 #[path = "hook/recording.rs"]
 mod recording;

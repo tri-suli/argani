@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::ArganiHome;
 use super::error::{Result, at};
-use super::task::HISTORY_FILE;
+use super::history::HISTORY_FILE;
 use super::task_data::TASK_FILE;
 
 /// The files of the board in a task folder. No stage and no check depends on them (FR-BRD-022).

@@ -7,6 +7,8 @@ mod tests;
 use std::collections::HashMap;
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
 use super::ArganiHome;
 use super::error::{Error, Result};
 use super::slug::{slug, title};
@@ -14,15 +16,47 @@ use super::task::{FoundTask, NewLink, NewTask, ProjectTasks, TaskCode, TaskFolde
 use super::task_data::{SplitReason, TaskData};
 
 /// What a part waits for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// In the history: the part number, or `"origin"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "AfterText", into = "AfterText")]
 pub enum SplitAfter {
     Origin,
     /// The part with this number.
     Part(u32),
 }
 
+const ORIGIN: &str = "origin";
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum AfterText {
+    Part(u32),
+    Origin(String),
+}
+
+impl TryFrom<AfterText> for SplitAfter {
+    type Error = &'static str;
+
+    fn try_from(text: AfterText) -> std::result::Result<Self, Self::Error> {
+        match text {
+            AfterText::Part(index) => Ok(Self::Part(index)),
+            AfterText::Origin(word) if word == ORIGIN => Ok(Self::Origin),
+            AfterText::Origin(_) => Err("neither a part number nor origin"),
+        }
+    }
+}
+
+impl From<SplitAfter> for AfterText {
+    fn from(after: SplitAfter) -> Self {
+        match after {
+            SplitAfter::Part(index) => Self::Part(index),
+            SplitAfter::Origin => Self::Origin(ORIGIN.to_owned()),
+        }
+    }
+}
+
 /// One part of the report of the `intake` agent.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SplitPart {
     /// Number of the part, from 2.
     pub index: u32,

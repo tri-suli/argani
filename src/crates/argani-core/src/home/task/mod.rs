@@ -17,7 +17,6 @@ use super::registry::folder_names;
 use super::slug::title;
 
 pub(super) const REQUEST_FILE: &str = "request.md";
-pub(super) const HISTORY_FILE: &str = "history.jsonl";
 
 /// `<PREFIX>-<number>`, for example `WEB-12`.
 #[derive(Clone, Debug, PartialEq, Eq)]

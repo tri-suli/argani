@@ -2,16 +2,17 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use argani_platform::clock;
 use argani_platform::file;
 use argani_platform::lock::{ActionLocks, Holder, Lock, LockGuard};
-use serde_json::json;
 
-use super::{FoundTask, HISTORY_FILE, REQUEST_FILE, TaskCode, request_title};
+use super::{FoundTask, REQUEST_FILE, TaskCode, request_title};
 use crate::home::ArganiHome;
 use crate::home::config::Project;
 use crate::home::error::{Error, Result, at, utf8};
+use crate::home::history::{Column, Event, History};
 use crate::home::number::{record_number, task_numbers};
 use crate::home::slug::slug;
 use crate::home::task_data::{
@@ -146,7 +147,8 @@ impl<'run> ProjectTasks<'run> {
                 slug,
             });
         }
-        let data = task_data(new)?;
+        let now = clock::now();
+        let data = task_data(new, now)?;
         let (recorded, skipped_lines) = task_numbers(home)?;
         let last = recorded
             .iter()
@@ -176,16 +178,13 @@ impl<'run> ProjectTasks<'run> {
                 file::create_directory(&staging).map(|()| staging)
             })
             .map_err(at(&tasks))?;
-        let first = json!({
-            "ts": data.created_at,
-            "kind": "stage",
-            "stage": "needs-intake",
-            "column": "Intake",
-            "reason": null,
-        });
-        let history = staging.join(HISTORY_FILE);
+        let first = Event::Stage {
+            stage: "needs-intake".to_owned(),
+            column: Column::Intake,
+            reason: None,
+        };
         file::write_atomic(&staging.join(REQUEST_FILE), new.request.as_bytes(), true)
-            .and_then(|()| file::append_line(&history, &first.to_string(), true))
+            .and_then(|()| History::append_unlocked(&staging, now, first))
             .and_then(|()| data.save(&staging))
             .map_err(at(&staging))
             .map(|()| PreparedTask {
@@ -219,14 +218,14 @@ impl PreparedTask<'_> {
     }
 }
 
-fn task_data(new: &NewTask) -> Result<TaskData> {
+fn task_data(new: &NewTask, now: SystemTime) -> Result<TaskData> {
     let working_directory = new
         .working_directory
         .canonicalize()
         .map_err(at(new.working_directory))?;
     let mut data = TaskData {
         schema_version: TASK_SCHEMA_VERSION,
-        created_at: clock::rfc3339(clock::now()),
+        created_at: clock::rfc3339(now),
         working_directory: utf8(&working_directory)?,
         project_root: utf8(new.project_root)?,
         continues: None,

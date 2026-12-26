@@ -3,6 +3,8 @@
 mod config;
 mod error;
 mod filesystem;
+mod history;
+mod jsonl;
 mod location;
 mod names;
 mod number;
@@ -16,6 +18,7 @@ mod task_data;
 mod testing;
 #[cfg(test)]
 mod tests;
+mod time;
 mod violation;
 
 pub use config::{
@@ -23,6 +26,10 @@ pub use config::{
 };
 pub use error::{Error, RegistryProblem, Result};
 pub use filesystem::UnreliableFilesystem;
+pub use history::{
+    AgentRun, ClaimAction, Column, Entry, Event, History, LinkAction, Outcome, PreviousClaim,
+    RunRecord, RunResult, Step, Tokens,
+};
 pub use location::{ArganiHome, HomeState, SCHEMA_VERSION};
 pub use registry::{ProjectFile, Resolution};
 pub use slug::title;
@@ -32,4 +39,5 @@ pub use task::{FoundTask, NewLink, NewTask, PreparedTask, ProjectTasks, TaskCode
 pub use task_data::{
     CheckedOrigin, DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData,
 };
+pub use time::Timestamp;
 pub use violation::Violation;

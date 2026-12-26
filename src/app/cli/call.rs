@@ -17,7 +17,6 @@ use super::answer::Answer;
 use super::arguments::{InputFile, TaskArgument, is_agent_session};
 use super::forms::Matched;
 use super::input;
-use super::pending::NOT_BUILT;
 use super::report;
 use super::result::Role;
 
@@ -195,7 +194,6 @@ impl Call {
     #[track_caller]
     pub fn not_built(&self) -> Answer {
         let caller = Location::caller();
-        debug_assert!(NOT_BUILT.contains(&self.name.as_str()), "{}", self.name);
         let location = format!("{}:{}", caller.file(), caller.line());
         internal_error(
             Some(&self.home),

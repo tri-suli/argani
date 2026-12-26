@@ -110,7 +110,7 @@ fn opens_one_entry_for_a_condition_and_then_writes_nothing() {
                          menjawab atau menjawab selain 200\n";
             assert!(content.contains(steps), "{content}");
         }
-        assert!(content.contains("\nAsked: 2026-12-05T10:00:00.000Z\n"));
+        assert!(content.contains("\nAsked: 2026-12-05T10:00:00Z\n"));
         let before = task.tree();
         task.actions().sync(&task.task, None).unwrap();
         assert_eq!(task.tree(), before, "{reason}");
@@ -130,7 +130,7 @@ fn copies_the_questions_of_an_artifact_into_the_entry_in_the_project_language() 
     task.actions().answer(&task.task, &answer(reply)).unwrap();
     let content = task.read("needs-human.md");
     assert!(
-        content.ends_with("2. y\nAnswer: 2\nAnswered: 2026-12-05T10:00:00.000Z\nVia: cli\n"),
+        content.ends_with("2. y\nAnswer: 2\nAnswered: 2026-12-05T10:00:00Z\nVia: cli\n"),
         "{content}"
     );
 
@@ -176,7 +176,7 @@ fn records_the_handover_of_a_done_answer_before_the_entry() {
     assert!(
         handover.contains(
             "Round: 1\nMethod: human\nVia: cli\n\nLink: https://example.test/mr/12\n~~~text\n\
-             Merged by hand.\n~~~\nCompleted: 2026-12-05T10:00:00.000Z\n"
+             Merged by hand.\n~~~\nCompleted: 2026-12-05T10:00:00Z\n"
         ),
         "{handover}"
     );
@@ -277,7 +277,7 @@ fn cancels_through_an_answer_before_the_entry() {
     assert!(task.read("cancel.md").contains("Via: cli\n"));
     assert!(
         task.read("needs-human.md")
-            .ends_with("Answer: CANCEL\nAnswered: 2026-12-05T10:00:00.000Z\nVia: cli\n")
+            .ends_with("Answer: CANCEL\nAnswered: 2026-12-05T10:00:00Z\nVia: cli\n")
     );
     let refused = refusal(task.actions().answer(&task.task, &answer(Reply::Cancel)));
     assert!(matches!(

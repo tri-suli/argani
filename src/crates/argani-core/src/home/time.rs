@@ -30,6 +30,12 @@ impl Timestamp {
         SystemTime::try_from(time).ok().map(Self::from)
     }
 
+    /// The time as artifacts write it, without the milliseconds (PRD-03 10.3).
+    pub fn to_seconds(self) -> String {
+        let time = jiff::Timestamp::try_from(self.0).unwrap_or_default();
+        format!("{time:.0}")
+    }
+
     /// The UTC date, `YYYY-MM-DD`.
     pub fn date(self) -> String {
         let mut text = self.to_string();

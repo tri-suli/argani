@@ -126,8 +126,9 @@ pub(super) fn cancellation(
     via: Via,
 ) -> Write {
     let mut content = format!(
-        "# Cancelled: {}\n\nCancelled: {timestamp}\nVia: {}\n",
+        "# Cancelled: {}\n\nCancelled: {}\nVia: {}\n",
         task.title,
+        timestamp.to_seconds(),
         via.name()
     );
     if let Some(Ok(reason)) = reason.map(one_line) {
@@ -319,7 +320,7 @@ impl Actions<'_> {
                 "# Revision {number}: {}\n\nTarget: {}\nDate: {}\nVia: {}\n{}",
                 task.title,
                 target.name(),
-                Timestamp::from(self.now),
+                Timestamp::from(self.now).to_seconds(),
                 via.name(),
                 fenced(note)
             )

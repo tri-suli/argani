@@ -66,7 +66,7 @@ fn cancels_a_task_in_build_and_leaves_its_artifacts() {
     assert_eq!(stage, Stage::Cancelled);
     assert_eq!(
         fixture.read("cancel.md"),
-        "# Cancelled: Add a contact page\n\nCancelled: 2026-12-05T10:00:00.000Z\n\
+        "# Cancelled: Add a contact page\n\nCancelled: 2026-12-05T10:00:00Z\n\
          Via: cli\nReason: wrong direction\n"
     );
     let mut after = fixture.artifacts();
@@ -247,7 +247,7 @@ fn archives_the_spec_and_keeps_the_intent() {
     assert_eq!(fixture.read("revisions/1/spec.md"), spec);
     assert_eq!(
         fixture.read("revisions/1/revise-note.md"),
-        "# Revision 1: Add a contact page\n\nTarget: spec\nDate: 2026-12-05T10:00:00.000Z\n\
+        "# Revision 1: Add a contact page\n\nTarget: spec\nDate: 2026-12-05T10:00:00Z\n\
          Via: cli\n~~~text\nUse one column\n~~~\n"
     );
     assert!(fixture.has("intent.md"));
@@ -547,4 +547,16 @@ fn keeps_what_a_stopped_revision_moved_and_stores_what_came_later_beside_it() {
         assert!(content.ends_with("Superseded: revision 1\n"), "{content}");
     }
     assert!(!task.has("spec.md") && !task.has("review"));
+}
+
+#[test]
+fn keeps_a_note_with_fences_in_one_block() {
+    let task = fixture(Folder::spec_approved());
+    task.actions()
+        .revise(&task.task, Target::Spec, "a\n~~~\nb", Via::Cli)
+        .unwrap();
+    assert!(
+        task.read("revisions/1/revise-note.md")
+            .ends_with("~~~~text\na\n~~~\nb\n~~~~\n")
+    );
 }

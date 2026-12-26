@@ -297,7 +297,7 @@ fn effects(
             {
                 content += &fenced(note);
             }
-            content += &format!("Completed: {timestamp}\n");
+            content += &format!("Completed: {}\n", timestamp.to_seconds());
             vec![file("handover.md".to_owned(), content)]
         }
         _ => Vec::new(),
@@ -371,7 +371,11 @@ impl Actions<'_> {
                 Reply::Cancel => (Vec::new(), "Answer: CANCEL\n"),
                 _ => (answer_lines(&visit, &answer.reply)?, ""),
             };
-            let end = format!("{end}Answered: {timestamp}\nVia: {}\n", answer.via.name());
+            let end = format!(
+                "{end}Answered: {}\nVia: {}\n",
+                timestamp.to_seconds(),
+                answer.via.name()
+            );
             let mut writes = effects(self, task, current, &visit, answer);
             writes.push(Write::File {
                 name: NEEDS_HUMAN.to_owned(),

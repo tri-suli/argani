@@ -544,16 +544,22 @@ fn falls_back_to_english() {
 fn names_the_task_of_a_refused_shell_command() {
     let fixture = Fixture::new();
     fixture.claim("s1", &[]);
-    let command = "cat ~/.argani/projects/web/tasks/12-contact/spec.md";
+    for user_home in ["~", "$HOME", "${HOME}"] {
+        let command = format!("cat {user_home}/.argani/projects/web/tasks/12-contact/spec.md");
 
-    let reason = denial(fixture.decision("before-shell", &fixture.shell(None, command)));
+        let reason = denial(fixture.decision("before-shell", &fixture.shell(None, &command)));
 
-    assert!(reason.starts_with("Tulisan ke ~/.argani/"), "{reason}");
-    let events = fixture.named("write-denied");
-    assert_eq!(events[0]["tool"], "shell");
-    assert_eq!(events[0]["rule"], "shell-touches-home");
-    assert_eq!(events[0]["task"], "WEB-12");
-    assert_eq!(events[0]["callerAgent"], Value::Null);
+        assert!(
+            reason.starts_with(&format!("Tulisan ke {user_home}/.argani/")),
+            "{reason}"
+        );
+        let events = fixture.named("write-denied");
+        let event = events.last().expect("a refusal was recorded");
+        assert_eq!(event["tool"], "shell");
+        assert_eq!(event["rule"], "shell-touches-home");
+        assert_eq!(event["task"], "WEB-12");
+        assert_eq!(event["callerAgent"], Value::Null);
+    }
 }
 
 // req: FR-HOK-017 AC 2

@@ -21,10 +21,10 @@ fn task_of(context: &Context, cwd: &Path, path: &str) -> Option<TaskPath> {
     let path = path
         .replacen("${ARGANI_HOME}", &root, 1)
         .replacen("$ARGANI_HOME", &root, 1);
-    let path = match path.strip_prefix('~') {
-        Some(rest) => format!("{user}{rest}"),
-        None => path,
-    };
+    let path = ["~", "${HOME}", "$HOME"]
+        .iter()
+        .find_map(|user_home| path.strip_prefix(user_home))
+        .map_or_else(|| path.clone(), |rest| format!("{user}{rest}"));
     match locate(home, cwd, &path) {
         Target::Home { task, .. } => task,
         _ => None,

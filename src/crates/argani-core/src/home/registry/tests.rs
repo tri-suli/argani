@@ -1,8 +1,10 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
+use std::time::Duration;
 
 use argani_messages::{Language, key};
+use argani_platform::lock::{Lock, LockError};
 use serde_json::{Map, Value, json};
 
 use super::resolve::matches_pattern;
@@ -176,6 +178,22 @@ fn refuses_a_prefix_that_another_project_uses_in_any_letter_case() -> Result<()>
 // req: FR-BRD-025 AC 1
 #[test]
 fn lets_only_one_of_two_concurrent_registrations_take_a_prefix() {
+    // A registration waits for the registry lock: without the lock this always fails.
+    {
+        let (folder, home) = home();
+        home.ensure().unwrap();
+        let held = locks(&home);
+        let _registry = held.acquire(&Lock::Registry, &holder()).unwrap();
+        let impatient = locks(&home).with_wait_limit(Duration::ZERO);
+        let web = directory(folder.path(), "web");
+        let waited = home.register_project(&impatient, &holder(), "web", "WEB", &web, Map::new());
+        assert!(matches!(
+            waited,
+            Err(Error::Lock(LockError::Timeout { .. }))
+        ));
+        assert!(!home.project_file("web").exists());
+    }
+
     for _ in 0..10 {
         let (folder, home) = home();
         home.ensure().unwrap();
@@ -489,4 +507,41 @@ fn lists_related_projects_that_are_not_registered() -> Result<()> {
 
     assert_eq!(home.unregistered_related(&web)?, ["shop"]);
     Ok(())
+}
+
+#[test]
+fn reads_a_pattern_by_characters_and_takes_a_backslash_literally() {
+    assert!(matches_pattern(
+        "/wt/caf?",
+        Path::new("/wt/caf\u{e9}"),
+        false
+    ));
+    assert!(matches_pattern("/wt/a\\b", Path::new("/wt/a\\b"), false));
+    assert!(!matches_pattern("/wt/a\\b", Path::new("/wt/ab"), false));
+    for (pattern, path, expected) in [
+        ("/wt/*\u{e9}*x", "/wt/a\u{e9}bx", true),
+        ("/wt/*\u{e9}*x", "/wt/aebx", false),
+        ("/wt/?", "/wt/ab", false),
+        ("/wt/*", "/wt/a/b", false),
+        ("/*", "/wt", true),
+        ("/wt/_*", "/wt/_a", true),
+        ("/wt/[a]*", "/wt/ab", false),
+        ("/wt/{a,b}*", "/wt/{a,b}c", true),
+    ] {
+        let found = matches_pattern(pattern, Path::new(path), false);
+        assert_eq!(found, expected, "{pattern} {path}");
+    }
+}
+
+#[test]
+fn claims_nothing_by_a_relative_path_written_by_hand() {
+    let (folder, home) = home();
+    let web = directory(folder.path(), "web");
+    register(&home, "web", "WEB", &web, json!({})).unwrap();
+    let file = home.project_file("web");
+    let text = fs::read_to_string(&file).unwrap();
+    let edited = text.replace(web.to_str().unwrap(), "src");
+    fs::write(file, edited).unwrap();
+
+    assert!(home.resolve(&web).is_err());
 }

@@ -159,13 +159,14 @@ fn skips_a_part_whose_description_an_earlier_part_has() -> Result<()> {
     let earlier = home.find_task("WEB-15", None)?;
     fs::write(earlier.folder.join("cancel.md"), "# Cancelled").unwrap();
 
-    let parts = [
-        part(3, "Export\ndata", &[]),
-        part(4, "new", &[SplitAfter::Part(3)]),
+    let report = [
+        part(2, "Export\ndata", &[]),
+        part(3, "new", &[SplitAfter::Part(2)]),
     ];
-    let created = split(&home, &directory, &parts)?;
+    let numbered = home.number_parts("web", &origin(), &report)?;
+    let created = split(&home, &directory, &numbered)?;
 
-    assert_eq!(created, ["WEB-16 4 [\"WEB-15\"]"]);
+    assert_eq!(created, ["WEB-16 3 [\"WEB-15\"]"]);
     Ok(())
 }
 
@@ -286,5 +287,34 @@ fn counts_the_damaged_ledger_lines_of_the_creations() -> Result<()> {
     let created = tasks.create_parts(&origin(), &parts, &directory, &directory, &|_| false)?;
 
     assert_eq!((created.tasks.len(), created.skipped_lines), (2, 1));
+    Ok(())
+}
+
+#[test]
+fn names_a_task_to_wait_for_only_once() -> Result<()> {
+    let (_folder, home, directory) = web();
+    // Part 2 has the slug of the origin itself, so the origin stands for it.
+    let parts = [
+        part(2, "Origin!", &[]),
+        part(3, "next", &[SplitAfter::Origin, SplitAfter::Part(2)]),
+    ];
+
+    let created = split(&home, &directory, &parts)?;
+
+    assert_eq!(created, ["WEB-15 3 [\"WEB-14\"]"]);
+    Ok(())
+}
+
+#[test]
+fn numbers_no_part_after_the_last_number() -> Result<()> {
+    let (_folder, home, directory) = web();
+    split(&home, &directory, &[part(u32::MAX, "a", &[])])?;
+
+    let numbered = home.number_parts("web", &origin(), &[part(2, "b", &[])]);
+
+    assert!(matches!(
+        numbered,
+        Err(Error::SplitReportInvalid { index: 2, .. })
+    ));
     Ok(())
 }

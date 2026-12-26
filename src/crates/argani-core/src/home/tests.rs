@@ -627,6 +627,7 @@ fn names_the_whole_key_of_a_handover_violation() {
     assert_eq!(violations[0].key, "handover.0.command");
 }
 
+// req: FR-BRD-007 AC 5
 #[test]
 fn makes_each_file_durable_before_the_next_one() {
     use argani_platform::Operation::*;
@@ -671,8 +672,18 @@ fn makes_each_file_durable_before_the_next_one() {
         project_root: &directory,
         link: NewLink::None,
     };
-    let (prepared, steps) = record(|| tasks.prepare(&new).map(drop));
-    prepared.unwrap();
+    let (prepared, steps) = record(|| tasks.prepare(&new));
+    // Making the folder visible writes nothing more into it.
+    let (published, renamed) = record(|| prepared.unwrap().publish());
+    let published = published.unwrap();
+    assert_eq!(
+        names(renamed, &[]),
+        [
+            (Rename, "02-b".to_owned()),
+            (SyncDirectory, "tasks".to_owned())
+        ]
+    );
+    assert!(published.folder.join("history.jsonl").is_file());
     drop(tasks);
     let expected = [
         &appended("ledger.jsonl")[..],
@@ -730,4 +741,58 @@ fn numbers_no_part_of_a_report_that_is_not_one() {
         numbered,
         Err(Error::SplitReportInvalid { index: 3, .. })
     ));
+}
+
+#[test]
+fn resolves_the_symlinks_of_registered_paths_and_patterns() {
+    let (folder, home) = home();
+    let base = folder.path().canonicalize().unwrap();
+    let real = directory(&base, "real");
+    let web = directory(&base, "web");
+    std::os::unix::fs::symlink(&real, base.join("wt")).unwrap();
+    let patterns = json!({"workingPaths": [base.join("wt/web-*")]});
+    register(&home, "web", "WEB", &web, patterns).unwrap();
+    fs::create_dir(real.join("web-1")).unwrap();
+
+    let resolved = home.resolve(&base.join("wt/web-1")).unwrap();
+
+    assert_eq!(resolved.root, real.join("web-1"));
+}
+
+#[test]
+fn keeps_a_directory_that_became_a_symlink_with_its_project() {
+    let (folder, home) = home();
+    let base = folder.path().canonicalize().unwrap();
+    let web = directory(&base, "old/web");
+    register(&home, "web", "WEB", &web, json!({})).unwrap();
+    let parent = web.parent().unwrap();
+    let moved = parent.with_file_name("moved");
+    fs::rename(parent, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, parent).unwrap();
+
+    assert_eq!(home.resolve(&web).unwrap().project, "web");
+    let again = register(&home, "api", "API", &web, json!({}));
+    assert!(
+        matches!(again, Err(Error::RegistryInconsistent { .. })),
+        "{again:?}"
+    );
+}
+
+#[test]
+fn refuses_a_directory_that_holds_the_argani_home_under_another_unicode_form() {
+    let folder = tempfile::tempdir().unwrap();
+    let holder_of_home = folder.path().canonicalize().unwrap().join("cafe\u{301}");
+    fs::create_dir(&holder_of_home).unwrap();
+    let root = holder_of_home.join(".argani");
+    let home = ArganiHome::locate(Some(root.as_os_str()), None).unwrap();
+    home.ensure().unwrap();
+
+    let refused = register(&home, "web", "WEB", &holder_of_home, json!({}));
+
+    assert!(
+        matches!(refused, Err(Error::ConfigInvalid { .. })),
+        "{refused:?}"
+    );
+    let inside = home.resolve(&home.root().join("projects"));
+    assert!(matches!(inside, Err(Error::ProjectNotRegistered { .. })));
 }

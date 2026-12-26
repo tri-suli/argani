@@ -17,6 +17,7 @@ use super::config::{self, Project, Unreadable};
 use super::error::{Error, RegistryProblem, Result, at};
 use super::violation::Violation;
 pub use resolve::Resolution;
+pub(in crate::home) use resolve::is_within;
 
 const PROJECT_FILE: &str = "project.json";
 

@@ -11,7 +11,7 @@ use argani_platform::file;
 use argani_platform::lock::{ActionLocks, Holder, Lock, LockGuard};
 use serde_json::{Map, Value, json};
 
-use super::resolve::{comparable, comparable_text};
+use super::resolve::{comparable, comparable_text, real_path};
 use super::unreadable;
 use crate::home::ArganiHome;
 use crate::home::config::{self, PROJECT_SCHEMA_VERSION, Project};
@@ -185,7 +185,9 @@ impl ArganiHome {
             .filter(|entry| {
                 entry.project.as_ref().is_ok_and(|project| {
                     let mut paths = project.paths.iter();
-                    paths.any(|path| comparable(path, PATHS_IGNORE_CASE).as_ref() == Some(&wanted))
+                    paths.any(|path| {
+                        comparable(&real_path(path), PATHS_IGNORE_CASE).as_ref() == Some(&wanted)
+                    })
                 })
             })
             .map(|entry| entry.folder)

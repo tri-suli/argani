@@ -11,6 +11,7 @@ use crate::home::names::{
     PREFIX_PATTERN, PROJECT_NAME_PATTERN, is_lowercase_name, is_prefix, is_project_name,
     is_reserved_name,
 };
+use crate::home::registry::is_within;
 use crate::home::violation::Violation;
 
 const IDENTITY_KEYS: [&str; 4] = ["schemaVersion", "name", "prefix", "paths"];
@@ -227,7 +228,7 @@ fn registered_paths(checker: &mut Checker, home: &Path, value: &Value) {
         let path = Path::new(text);
         let problem = if !is_absolute(path) {
             key::PROJECT_CONFIG_INVALID_PROBLEM_NOT_ABSOLUTE
-        } else if path.starts_with(home) || home.starts_with(path) {
+        } else if is_within(path, home) || is_within(home, path) {
             key::PROJECT_CONFIG_INVALID_PROBLEM_OVERLAPS_HOME
         } else {
             continue;

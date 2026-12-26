@@ -1,6 +1,6 @@
 //! Which project a directory belongs to (FR-BRD-003).
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use argani_platform::PATHS_IGNORE_CASE;
 use globset::GlobBuilder;
@@ -34,12 +34,12 @@ impl ArganiHome {
             return Err(not_registered(directory));
         };
         let home = self.real_root();
-        if real.starts_with(&home) {
+        if is_within(&real, &home) {
             return Err(not_registered(&real));
         }
         for ancestor in real.ancestors() {
             // A snapshot of such a root would read the Argani home (FR-BRD-002).
-            let holds_home = home.starts_with(ancestor);
+            let holds_home = is_within(&home, ancestor);
             let mut names: Vec<String> = projects
                 .iter()
                 .filter(|entry| claims(entry, ancestor, !holds_home))
@@ -63,17 +63,16 @@ impl ArganiHome {
 }
 
 /// `working_paths` says whether a pattern may make `directory` a project root.
+/// `working_paths` says whether a pattern may make `directory`, a real path, a project root.
 fn claims(entry: &ProjectFile, directory: &Path, working_paths: bool) -> bool {
     let Ok(project) = &entry.project else {
         return false;
     };
-    let Some(registered) = comparable(directory, PATHS_IGNORE_CASE) else {
-        return false;
+    let wanted = comparable(directory, PATHS_IGNORE_CASE);
+    let registered = |path: &PathBuf| {
+        comparable(&real_path(path), PATHS_IGNORE_CASE).is_some_and(|path| Some(path) == wanted)
     };
-    project
-        .paths
-        .iter()
-        .any(|path| comparable(path, PATHS_IGNORE_CASE).as_ref() == Some(&registered))
+    project.paths.iter().any(registered)
         || working_paths
             && project
                 .setting("workingPaths")
@@ -82,6 +81,29 @@ fn claims(entry: &ProjectFile, directory: &Path, working_paths: bool) -> bool {
                 .flatten()
                 .filter_map(Value::as_str)
                 .any(|pattern| matches_pattern(pattern, directory, PATHS_IGNORE_CASE))
+}
+
+/// The path with the symlinks of its existing part resolved; the rest stays as written, and
+/// so does a relative path (FR-BRD-003).
+// shortcut: a part that the disk holds in another Unicode form counts as missing; search the
+// folder for it when such a symlink is reported.
+pub(in crate::home) fn real_path(path: &Path) -> PathBuf {
+    let (real, rest) = path
+        .ancestors()
+        .filter(|_| path.is_absolute())
+        .find_map(|found| found.canonicalize().ok().zip(path.strip_prefix(found).ok()))
+        .unwrap_or((PathBuf::new(), path));
+    real.join(rest)
+}
+
+/// Whether `inner` is `outer` or lies inside it, as paths are compared. Text that is not UTF-8
+/// is read lossily, which can only find more overlap.
+pub(in crate::home) fn is_within(inner: &Path, outer: &Path) -> bool {
+    let form = |path: &Path| {
+        let real = real_path(path);
+        PathBuf::from(comparable_text(&real.to_string_lossy(), PATHS_IGNORE_CASE))
+    };
+    form(inner).starts_with(form(outer))
 }
 
 /// A path as it is compared; nothing for a path that is not UTF-8, which no registered path
@@ -101,19 +123,40 @@ pub(super) fn comparable_text(text: &str, ignore_case: bool) -> String {
     }
 }
 
-/// `*` and `?` stay within one segment; every other character stands for itself.
+/// `*` and `?` stay within one segment; every other character stands for itself. The part
+/// before the first segment with a wildcard is resolved like any path.
 pub(super) fn matches_pattern(pattern: &str, directory: &Path, ignore_case: bool) -> bool {
-    let glob: String = comparable_text(pattern, ignore_case)
-        .chars()
-        .map(|c| match c {
-            '*' | '?' => c.to_string(),
-            _ => globset::escape(&c.to_string()),
-        })
-        .collect();
+    let parts = Path::new(pattern).components();
+    let wild = |part: &Component| part.as_os_str().to_string_lossy().contains(['*', '?']);
+    let literal: PathBuf = parts.clone().take_while(|part| !wild(part)).collect();
+    let rest: PathBuf = parts.skip_while(|part| !wild(part)).collect();
+    let literal = comparable_text(&real_path(&literal).to_string_lossy(), ignore_case);
+    let mut glob = fixed_width(&literal, false);
+    if !rest.as_os_str().is_empty() {
+        let rest = comparable_text(&rest.to_string_lossy(), ignore_case);
+        glob = format!(
+            "{}/{}",
+            glob.trim_end_matches('/'),
+            fixed_width(&rest, true)
+        );
+    }
     comparable(directory, ignore_case).is_some_and(|path| {
         GlobBuilder::new(&glob)
             .literal_separator(true)
             .build()
-            .is_ok_and(|glob| glob.compile_matcher().is_match(path))
+            .is_ok_and(|glob| glob.compile_matcher().is_match(fixed_width(&path, false)))
     })
+}
+
+/// Every character as `_` and six hexadecimal digits, because `?` of `globset` is one byte and
+/// must be one character here. Separators, and wildcards when they count, stay.
+fn fixed_width(text: &str, wildcards: bool) -> String {
+    text.chars()
+        .map(|c| match c {
+            '/' => "/".to_owned(),
+            '*' if wildcards => "*".to_owned(),
+            '?' if wildcards => format!("_{}", "?".repeat(6)),
+            _ => format!("_{:06x}", u32::from(c)),
+        })
+        .collect()
 }

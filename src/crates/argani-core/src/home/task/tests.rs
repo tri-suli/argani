@@ -126,7 +126,6 @@ fn creates_the_next_task_with_its_files() -> Result<()> {
     Ok(())
 }
 
-// req: FR-BRD-007 AC 5
 #[test]
 fn shows_the_folder_only_after_its_history_has_the_first_stage() -> Result<()> {
     let (_folder, home, directory) = web();

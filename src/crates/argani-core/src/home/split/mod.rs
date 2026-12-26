@@ -204,10 +204,15 @@ impl ProjectTasks<'_> {
                 codes.insert(part.index, code.clone());
                 continue;
             }
-            let after = part.after.iter().filter_map(|after| match after {
-                SplitAfter::Origin => Some(origin.clone()),
-                SplitAfter::Part(number) => codes.get(number).cloned(),
-            });
+            // Parts that were passed over can stand for one task.
+            let mut after: Vec<TaskCode> = Vec::new();
+            for wanted in &part.after {
+                let code = match wanted {
+                    SplitAfter::Origin => Some(origin),
+                    SplitAfter::Part(number) => codes.get(number),
+                };
+                after.extend(code.filter(|code| !after.contains(code)).cloned());
+            }
             let new = NewTask {
                 request: &part.description,
                 working_directory,
@@ -216,7 +221,7 @@ impl ProjectTasks<'_> {
                     from: origin,
                     index: part.index,
                     reason: part.reason,
-                    after: after.collect(),
+                    after,
                 },
             };
             match self.prepare(&new) {

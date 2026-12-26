@@ -480,6 +480,8 @@ fn writes_task_folders_only_from_the_known_places() {
             "actions/framework.rs",
             // Work folders under `tmp/`.
             "actions/long.rs",
+            // `board.json` in the home.
+            "board/mod.rs",
             "events/hooks.rs",
             "events/mod.rs",
             "factory/claim/activity.rs",
@@ -491,6 +493,8 @@ fn writes_task_folders_only_from_the_known_places() {
             // A task folder that nobody sees yet.
             "home/task/create.rs",
             "home/task_data.rs",
+            // The folder of the input files, outside the home.
+            "input.rs",
             "ledger/mod.rs",
             // The output of a command, in a work folder.
             "runner.rs",

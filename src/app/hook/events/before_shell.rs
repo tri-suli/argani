@@ -29,21 +29,19 @@ pub fn handle(context: &Context, raw: &str) -> Option<String> {
             .home
             .map_or(Ok(false), |home| is_bound(home, &event.actor))
     };
-    let refused = contained(
-        || failed_shell(&installation, &event),
+    let judged = contained(
+        || Err(failed_shell(&installation, &event)),
         || {
             panic_point("hook-after-normalize");
-            refuse_shell(&installation, &event, &bound)
+            Ok(refuse_shell(&installation, &event, &bound))
         },
     );
-    let decision = refused.unwrap_or_else(|| {
-        // A failure here never gives the permission.
-        if contained(|| false, || allows_shell(&installation, &event)) {
-            Decision::Allow
-        } else {
-            Decision::None
-        }
-    });
+    let decision = match judged {
+        Ok(Some(refused)) | Err(Some(refused)) => refused,
+        // A failure, here or before, never gives the permission.
+        Ok(None) if contained(|| false, || allows_shell(&installation, &event)) => Decision::Allow,
+        Ok(None) | Err(None) => Decision::None,
+    };
     let line = reply(context, &input, "shell", decision);
     context.record_activity(input.session());
     line

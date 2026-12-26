@@ -912,6 +912,10 @@ fn never_permits_after_a_panic() {
     assert_eq!(fixture.named("write-denied")[0]["rule"], "guard-error");
     assert_eq!(shell("cat a"), None);
     assert_eq!(shell(skill), None);
+    // A call that gets the permission without the panic.
+    let launcher = fixture.root.join("package/native/argani");
+    let call = format!("sh \"{}\" check WEB-12", launcher.display());
+    assert_eq!(shell(&call), None);
 
     let fixture = panicking("core");
     let launcher = fixture.root.join("package/native/argani");

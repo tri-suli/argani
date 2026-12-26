@@ -153,7 +153,16 @@ pub fn label(language: Language, key: Key, values: &[(&str, &str)]) -> Option<St
 /// The form shown to a person: the state and the cause, then the next step (PRD-02 7.2.2).
 /// `state` is one of the `state-*` labels.
 pub fn shown(language: Language, state: Key, key: Key, values: &[(&str, &str)]) -> Option<String> {
-    let (cause, action) = cause_action(language, key, values)?;
+    // A value may come from outside: none of its control characters reaches the terminal.
+    let printable: Vec<(&str, String)> = values
+        .iter()
+        .map(|(name, value)| (*name, value.replace(char::is_control, " ")))
+        .collect();
+    let values: Vec<(&str, &str)> = printable
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect();
+    let (cause, action) = cause_action(language, key, &values)?;
     let state = label(language, state, &[])?;
     let next = label(language, key::NEXT_STEP_LABEL, &[])?;
     Some(format!("{state}: {cause}\n{next} {action}"))

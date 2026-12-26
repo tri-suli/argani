@@ -21,6 +21,12 @@ const SKILL_HEREDOC: &str = "<<'ARGANI_TEXT'";
 /// What makes the shell do more than run the launcher with its arguments.
 const SHELL_CHARACTERS: [char; 11] = [';', '&', '|', '<', '>', '$', '(', ')', '\\', '#', '`'];
 
+/// Where a path in a command ends: what separates words, commands, or a path from what is
+/// told about it. Characters of a pattern or a variable stay, so that the task is still found.
+const PATH_ENDS: [char; 17] = [
+    ' ', '\t', '\n', '\r', '\'', '"', '`', ';', '|', '&', '<', '>', '(', ')', ':', ',', '=',
+];
+
 /// What the shell guard needs to know besides the command.
 pub struct ShellEvent<'a> {
     pub command: &'a str,
@@ -160,9 +166,7 @@ fn mention<'a>(text: &'a str, spellings: &[String], ignore_case: bool) -> Option
         .min()?;
     let rest = &text[start..];
     // A spelling may itself hold quotes, so the word ends after it at the earliest.
-    let end = rest[spelled..].find([
-        ' ', '\t', '\n', '\'', '"', ';', '|', '&', '<', '>', '(', ')', '`',
-    ]);
+    let end = rest[spelled..].find(PATH_ENDS);
     Some(&rest[..end.map_or(rest.len(), |end| spelled + end)])
 }
 

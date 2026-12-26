@@ -730,3 +730,19 @@ fn knows_the_home_variable_that_is_quoted_on_its_own() {
         assert_eq!(fixture.judge(HOLDER, command), "none", "{command}");
     }
 }
+
+#[test]
+fn ends_the_path_of_a_refusal_where_the_word_stops_being_a_path() {
+    let fixture = Fixture::new();
+    let file = "~/.argani/projects/web/tasks/12-x/spec.md";
+
+    for rest in [
+        ":12", ",b", "=x", " b", "\tb", "\r", "'", "\"", ";", "|", "&", "<", ">", "(", ")", "`",
+    ] {
+        let command = format!("cat {file}{rest}");
+        let Decision::Deny(denial) = fixture.decide(HOLDER, &command) else {
+            panic!("{command:?}");
+        };
+        assert_eq!(denial.path, file, "{command:?}");
+    }
+}

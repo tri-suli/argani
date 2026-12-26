@@ -57,3 +57,14 @@ fn a_human_round_is_reviewed_after_its_rework_so_its_findings_need_a_later_one()
         )
     );
 }
+
+#[test]
+fn a_rework_heading_without_a_passing_spec_check_handles_nothing() {
+    let folder = Folder::built(&[])
+        .reviewed(1, "CHANGES", "PASS")
+        .noted(2)
+        .with("build.md", build(&[2]))
+        .noted(3);
+    let expected = [finding(1), Finding::HumanNote { round: 2 }];
+    assert_eq!(folder.stage(), spec_check_of(3, &expected));
+}

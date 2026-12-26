@@ -299,6 +299,36 @@ fn describes_each_entry_that_a_condition_asks_for() {
 }
 
 #[test]
+fn an_entry_of_another_source_covers_neither_a_question_nor_a_third_return() {
+    let other = visit(1, "agent-question", None, "spec.md", &asked(QUESTION, true));
+    let intent = Folder::new()
+        .with("intent.md", intent_with("draft", "", QUESTION))
+        .visits(&[other]);
+    assert_eq!(intent.stage().reason(), Some("agent-question"));
+
+    let other = visit(1, "returns-used-up", None, "returns/spec-3.md", ANSWERED);
+    let third = (1..=3)
+        .fold(Folder::intent_approved(), |folder, number| {
+            folder.with(
+                &format!("returns/intent-{number}.md"),
+                returned("intent", number),
+            )
+        })
+        .visits(&[other]);
+    assert_eq!(third.stage().reason(), Some("returns-used-up"));
+}
+
+#[test]
+fn the_answered_entry_of_a_drift_round_names_the_change_outside_the_task() {
+    let entry = visit(1, "change-outside-task", Some(2), "argani", ANSWERED);
+    let folder = Folder::clean()
+        .reviewed(2, "PASS", "FAIL")
+        .drifted(2)
+        .visits(&[entry]);
+    assert_ne!(folder.stage(), round_problems(2, true));
+}
+
+#[test]
 fn the_code_of_a_question_is_part_of_it() {
     let shown = |code: &str| format!("{QUESTION}\n```\n{code}\n```");
     let entry = visit(

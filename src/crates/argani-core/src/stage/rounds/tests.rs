@@ -186,4 +186,45 @@ fn a_failed_criterion_of_a_drift_round_is_not_reworked_on_its_own() {
     assert_eq!(drift.stage(), round_problems(2, true));
 }
 
+#[test]
+fn a_spec_check_that_does_not_pass_is_still_to_be_made() {
+    let checked = Folder::built(&[1])
+        .reviewed(1, "CHANGES", "PASS")
+        .checked(1);
+    for folder in [
+        checked.clone().with("review/round-1/spec-check.md", "x"),
+        checked.clone().without("review/round-1/spec-before.md"),
+        checked.without("review/round-1/verification-before.md"),
+    ] {
+        assert_eq!(folder.stage(), spec_check_of(1, &[]));
+    }
+}
+
+// req: FR-ART-028 AC 6
+#[test]
+fn the_human_answer_of_a_round_is_not_used_in_the_next() {
+    let answer = format!("Answer: AC-2 PASS\n~~~text\nfine\n~~~\n{ANSWERED}");
+    let accepted = |folder: Folder, round| {
+        folder
+            .with(
+                &format!("review/round-{round}/acceptance.md"),
+                human_acceptance(round, Some((1, "PASS", "fine\n"))),
+            )
+            .without(&format!(
+                "review/round-{round}/evidence/ac-2-halaman-kontak.png"
+            ))
+    };
+    let folder = Folder::second_round("PASS", "PASS")
+        .with("verification.md", human_verification())
+        .visits(&[visit(
+            1,
+            "human-action-needed",
+            Some(1),
+            "verification.md",
+            &answer,
+        )]);
+    let folder = accepted(accepted(folder, 1), 2);
+    assert_eq!(folder.stage(), Stage::NeedsReview { round: 2 });
+}
+
 // Rule 16 is covered by `the_third_round_is_only_opened_by_the_human_or_by_drift`.

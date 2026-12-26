@@ -167,3 +167,17 @@ fn the_configuration_adds_reasons_and_limits_only_to_drafts() {
     let low = derive(Some(&draft.0), Some(&project_with(r#","acLimit":1"#)));
     assert_eq!(low, Stage::NeedsIntake);
 }
+
+#[test]
+fn rule_6a_does_not_hold_once_the_spec_exists() {
+    let folder = Folder::spec_approved().with("returns/intent-1.md", returned("intent", 1));
+    assert_eq!(folder.stage(), Stage::NeedsBuild);
+}
+
+#[test]
+fn no_question_of_the_spec_is_asked_while_the_spec_check_is_made() {
+    let folder = Folder::built(&[])
+        .reviewed(1, "CHANGES", "PASS")
+        .with("spec.md", spec_with("draft", "", QUESTION));
+    assert_eq!(folder.stage(), spec_check_of(1, &[]));
+}

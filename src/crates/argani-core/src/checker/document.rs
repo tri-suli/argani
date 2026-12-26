@@ -206,12 +206,12 @@ impl Document {
         self.lines.iter().rev().find(|line| !line.blank())
     }
 
-    /// The code block that starts at the first non-blank line after line `number`.
     /// The content of the first code block.
     pub(super) fn first_block(&self) -> Option<&str> {
         self.blocks.first().map(|block| block.content.as_str())
     }
 
+    /// The code block that starts at the first non-blank line after line `number`.
     pub(super) fn block_after(&self, number: usize) -> Option<&CodeBlock> {
         let next = self
             .lines

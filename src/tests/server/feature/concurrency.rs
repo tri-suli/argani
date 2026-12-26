@@ -109,17 +109,20 @@ impl Worker<'_> {
 
     /// The exit code and the answer of one call of the binary. Success and a refusal of the
     /// product are the outcomes; a broken file is not one.
-    fn call(&self, arguments: &[&str], input: &str) -> (i32, Value) {
+    fn call(&mut self, arguments: &[&str], input: &str) -> (i32, Value) {
         let output = output_of(argani(self.root, arguments), input);
         let code = output.status.code();
         assert!(matches!(code, Some(0 | 1)), "{arguments:?}: {output:?}");
-        let answer = serde_json::from_slice(&output.stdout).unwrap();
+        let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+        if answer["messages"][0]["key"] == "lock-timeout" {
+            self.note("lock-timeout", "", Value::Null);
+        }
         (code.unwrap(), answer)
     }
 
     /// A call on a task that no other process works on: the one refusal left is a lock that
     /// was not free within its wait limit (NFR-ARC-002). `true` when the action was done.
-    fn own(&self, arguments: &[&str], input: &str) -> bool {
+    fn own(&mut self, arguments: &[&str], input: &str) -> bool {
         let (code, answer) = self.call(arguments, input);
         let key = &answer["messages"][0]["key"];
         assert!(
@@ -129,7 +132,7 @@ impl Worker<'_> {
         code == 0
     }
 
-    fn command(&self, text: &str) -> bool {
+    fn command(&mut self, text: &str) -> bool {
         self.own(&["task", "command", "--from-skill"], text)
     }
 
@@ -249,12 +252,16 @@ impl Worker<'_> {
                 let limit = if step % 2 == 0 { "45m" } else { "1h" };
                 let input = json!({"limit": limit, "reason": request});
                 let change = ["factory", "time-limit", shared, "--session", &session];
-                self.call(&change, &input.to_string());
+                if self.call(&change, &input.to_string()).0 == 0 {
+                    self.note("limited", shared, Value::Null);
+                }
             }
             // A long action, whose work runs without the task lock.
             5 => {
                 let create = ["task", "create-snapshot", shared, "--session", &session];
-                self.call(&create, "");
+                if self.call(&create, "").0 == 0 {
+                    self.note("copied", shared, Value::Null);
+                }
             }
             _ => {
                 let envelope = Envelope {
@@ -482,9 +489,13 @@ fn run(actions: usize, events: usize) {
         "ran",
         "released",
         "event",
+        "limited",
+        "copied",
     ] {
         assert!(of(kind).next().is_some(), "{kind}");
     }
+
+    println!("lock-timeout: {}", of("lock-timeout").count());
 
     // The event log holds every line of the actions, whole.
     let mut written = 0;

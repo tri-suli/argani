@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::super::testing::{Fixture, fixture, fixture_with, refusal};
 use super::*;
 use crate::actions::Error;
+use crate::home;
 use crate::stage::tests::Folder;
 
 /// A task with a project folder of one file, without a diff command.
@@ -70,6 +71,11 @@ fn reservation(task: &Fixture, code: &str) {
         other: serde_json::Map::new(),
     };
     marker.write(&project_folder(task)).unwrap();
+}
+
+fn create_as(task: &Fixture, session: &str) -> Result<SnapshotOutcome> {
+    let session = SessionId::parse(session).unwrap();
+    task.actions().create_snapshot(&task.task, Some(&session))
 }
 
 fn create(task: &Fixture) -> Result<SnapshotOutcome> {
@@ -234,4 +240,51 @@ fn releases_only_its_own_reservation() {
     assert_eq!(marker(&task), Some(other.clone()));
     actions.release(&task.task, &other).unwrap();
     assert_eq!(marker(&task), None);
+}
+
+#[test]
+fn creates_and_keeps_a_snapshot_only_for_the_session_that_holds_the_task() {
+    let task = task();
+    task.claim(&"b".repeat(32));
+    let other = "a".repeat(32);
+    let busy = |result| matches!(result, Err(Error::Home(home::Error::TaskBusy { .. })));
+    assert!(busy(create_as(&task, &other)));
+    assert_eq!(create_as(&task, &"b".repeat(32)).unwrap(), created());
+    assert!(busy(create_as(&task, &other)));
+}
+
+#[test]
+fn replaces_an_entry_that_is_damaged_or_names_no_task() {
+    for entry in ["damaged", "no task"] {
+        let task = task();
+        if entry == "damaged" {
+            fs::write(project_folder(&task).join("snapshot.json"), entry).unwrap();
+        } else {
+            reservation(&task, entry);
+        }
+        assert_eq!(create(&task).unwrap(), created(), "{entry}");
+        assert_eq!(marker(&task).unwrap().task, "WEB-1");
+    }
+}
+
+#[test]
+fn reads_the_builds_of_the_history() {
+    let task = task();
+    let run = json!({
+        "ts": "2026-12-05T10:00:00.000Z", "schemaVersion": 1, "kind": "run", "run": 1,
+        "role": "builder", "agent": "argani:builder", "mode": null, "paths": null,
+        "scope": null, "criteria": null, "stage": "needs-build", "round": null,
+        "revision": 0, "model": null, "startedAt": "2026-12-05T10:00:00.000Z",
+        "session": "a".repeat(32), "endedAt": null, "durationMs": null, "tokens": null,
+        "outcome": "ended", "invocationFailed": false,
+    });
+    task.put("history.jsonl", &format!("{run}\n"));
+    let result = create(&task);
+    assert!(
+        matches!(
+            result,
+            Err(Error::Snapshot(snapshot::Error::Invalid { .. }))
+        ),
+        "{result:?}"
+    );
 }

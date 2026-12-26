@@ -92,6 +92,22 @@ fn names_each_refusal_with_its_catalog_entry() {
             },
             "answer-invalid",
         ),
+        (
+            Refusal::AcceptanceResultUnrecorded {
+                task: task.clone(),
+                criterion: "AC-1".to_owned(),
+                seconds: 60,
+            },
+            "acceptance-result-unrecorded",
+        ),
+        (
+            Refusal::NoDiffTaskActive {
+                task: task.clone(),
+                active: task.clone(),
+                title: "Other".to_owned(),
+            },
+            "no-diff-task-active",
+        ),
         (Refusal::ActionRunning { task }, "action-running"),
         (Refusal::Violations(Vec::new()), "artifact-invalid"),
     ];

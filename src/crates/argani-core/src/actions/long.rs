@@ -98,9 +98,13 @@ impl<'a> Running<'a> {
         let current = actions.current(self.task)?;
         if self.stopped || self.fingerprint(&current) != self.before {
             self.refused = true;
-            let discard = self.discard(&current);
-            let (_, refusal) = actions.write_under(self.task, &task_lock, &current, discard)?;
-            return Err(refusal.map_or_else(|| self.not_allowed(&current), Into::into));
+            let (writes, refusal) = self.discard(&current);
+            let plan = Plan {
+                writes,
+                ..Plan::default()
+            };
+            actions.write_under(self.task, &task_lock, &current, plan)?;
+            return Err(refusal.into());
         }
         let plan = plan(&current)?;
         actions.write_under(self.task, &task_lock, &current, plan)?;
@@ -162,8 +166,9 @@ impl<'a> Running<'a> {
         (current.stage.clone(), files)
     }
 
-    /// The plan of work on a changed task: nothing but the record of what it has run.
-    fn discard(&mut self, current: &Current) -> Plan {
+    /// What work on a changed task still writes, the record of what it has run, and why it is
+    /// refused.
+    fn discard(&mut self, current: &Current) -> (Vec<Write>, Refusal) {
         let writes = match std::mem::take(&mut self.effects) {
             Effects::None => Vec::new(),
             Effects::Outside { criteria } => vec![Write::Event(Event::Notice {
@@ -181,17 +186,7 @@ impl<'a> Running<'a> {
             let column = current.stage.column();
             Refusal::NotAllowed { task, column }
         };
-        Plan {
-            writes,
-            then_refuse: Some(refusal),
-            ..Plan::default()
-        }
-    }
-
-    fn not_allowed(&self, current: &Current) -> Error {
-        let task = self.task.code.clone();
-        let column = current.stage.column();
-        Refusal::NotAllowed { task, column }.into()
+        (writes, refusal)
     }
 
     /// A process that was suspended may find that another action took its folder for a stale
@@ -288,7 +283,14 @@ impl Actions<'_> {
             Some(result) if running.fingerprint(current) == running.before => {
                 apply(current, result)
             }
-            _ => Ok(running.discard(current)),
+            _ => {
+                let (writes, refusal) = running.discard(current);
+                Ok(Plan {
+                    writes,
+                    then_refuse: Some(refusal),
+                    ..Plan::default()
+                })
+            }
         })
     }
 

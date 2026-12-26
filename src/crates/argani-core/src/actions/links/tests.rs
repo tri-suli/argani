@@ -172,3 +172,19 @@ fn changes_the_kind_of_a_link_of_a_cancelled_or_done_task() {
         assert_eq!(links(&task), 1);
     }
 }
+
+#[test]
+fn keeps_the_link_that_a_task_has_and_reports_damaged_task_data() {
+    let task = linked(Folder::spec_approved());
+    let report = || {
+        let actions = task.actions();
+        actions.record_detected_link(&task.task, None, &origin(), LinkKind::Fix, "same page")
+    };
+    assert!(matches!(report().unwrap(), LinkReport::Recorded));
+    assert!(matches!(report().unwrap(), LinkReport::Kept));
+    task.put("task.json", "damaged");
+    assert!(matches!(
+        failure(report()),
+        home::Error::TaskDataInvalid { .. }
+    ));
+}

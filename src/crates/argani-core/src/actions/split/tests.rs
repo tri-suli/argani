@@ -96,3 +96,32 @@ fn splits_no_closed_task() {
     assert!(matches!(refusal(result), Refusal::TaskClosed { .. }));
     assert_eq!(task.home.task_folders("web").unwrap().len(), 1);
 }
+
+#[test]
+fn refuses_a_session_that_another_one_holds_the_task_against() {
+    let task = origin();
+    task.claim(&"b".repeat(32));
+    let session = SessionId::parse(&"a".repeat(32)).unwrap();
+    let parts = report(vec![part(2, "Export", &[])]);
+    let result = task
+        .actions()
+        .split_task(&task.task, Some(&session), &parts);
+    assert!(
+        matches!(result, Err(Error::Home(home::Error::TaskBusy { .. }))),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn stops_at_a_part_whose_name_a_cancelled_task_has() {
+    let task = origin();
+    let cancelled = task.home.tasks_folder("web").join("02-export");
+    fs::create_dir_all(&cancelled).unwrap();
+    fs::write(cancelled.join("cancel.md"), "x\n").unwrap();
+    let parts = report(vec![part(2, "Export", &[])]);
+    let result = task.actions().split_task(&task.task, None, &parts);
+    assert!(
+        matches!(result, Err(Error::Home(home::Error::TaskExists { .. }))),
+        "{result:?}"
+    );
+}

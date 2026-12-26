@@ -199,3 +199,12 @@ fn brings_the_summary_of_a_stopped_handover_up_to_date_at_the_next_write_on_the_
     assert_eq!(of_first(&task), 1);
     assert_eq!(summaries(&task).last().unwrap().column, "Done");
 }
+
+#[test]
+fn counts_the_ledger_lines_that_the_index_skipped() {
+    let task = fixture(Folder::built(&[]));
+    fs::write(task.home.ledger_file(), "damaged\n").unwrap();
+    let actions = task.actions();
+    actions.sync(&task.task, None).unwrap();
+    assert_eq!(actions.skipped_lines(), 1);
+}

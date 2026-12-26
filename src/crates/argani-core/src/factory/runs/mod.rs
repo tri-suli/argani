@@ -6,6 +6,7 @@ mod tests;
 
 use std::time::SystemTime;
 
+use argani_messages::key;
 use serde_json::{Map, Value};
 
 use super::claim::{RunningAgent, TaskClaim};
@@ -202,23 +203,27 @@ impl TaskClaim<'_> {
         self.save(&claim)
     }
 
-    /// The highest run number that only the event log knows. An `acquire` without a previous
-    /// claim that follows any `claim` entry but a `release` means that a claim file was lost.
+    /// The highest run number that only the event log knows. A claim file was lost when an
+    /// `acquire` without a previous claim follows any `claim` entry but a `release`, or when a
+    /// release noted that it could not read the file.
     fn lost_run_number(&self, now: SystemTime, history: &History) -> u32 {
         let mut last_action = None;
         let mut before: Timestamp = now.into();
         for entry in &history.entries {
-            if let Event::Claim {
-                action, previous, ..
-            } = &entry.event
-            {
-                if *action == ClaimAction::Acquire
-                    && previous.is_none()
-                    && last_action.is_some_and(|last| last != ClaimAction::Release)
-                {
-                    return self.logged_run_number(before.time(), now);
+            let lost = match &entry.event {
+                Event::Claim {
+                    action, previous, ..
+                } => {
+                    let after = last_action.replace(*action);
+                    *action == ClaimAction::Acquire
+                        && previous.is_none()
+                        && after.is_some_and(|last| last != ClaimAction::Release)
                 }
-                last_action = Some(*action);
+                Event::Notice { key, .. } => key == key::TASK_DATA_INVALID.name(),
+                _ => false,
+            };
+            if lost {
+                return self.logged_run_number(before.time(), now);
             }
             before = entry.ts;
         }

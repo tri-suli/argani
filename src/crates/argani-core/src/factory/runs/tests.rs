@@ -547,3 +547,34 @@ fn goes_on_without_the_event_log_and_reports_an_unusable_history() {
     assert!(claim.report_run(at(5), &session, third, false).is_err());
     mode(&claims, 0o700);
 }
+
+#[test]
+fn does_not_reuse_run_numbers_after_the_release_of_an_unreadable_claim() {
+    for damage in [Some("{"), None] {
+        let fixture = fixture();
+        let lock = task_lock(&fixture.locks);
+        let claim = fixture.home.task_claim(&fixture.task, &lock);
+        let session = claimed(&claim);
+        fixture.agent_stop(2, 4, Value::Null);
+        let file = fixture.home.claim_file("web", 1);
+        match damage {
+            Some(content) => fixture.write_claim_file(content),
+            None => fs::remove_file(file).unwrap(),
+        }
+
+        claim.release(at(3), &session).unwrap();
+
+        assert!(matches!(
+            &fixture.events()[1..],
+            [
+                Event::Notice { key, criteria: None },
+                Event::Claim {
+                    action: crate::home::ClaimAction::Release,
+                    ..
+                }
+            ] if key == key::TASK_DATA_INVALID.name()
+        ));
+        let next = claimed(&claim);
+        assert_eq!(run(&claim, 5, &next, "builder"), 5, "{damage:?}");
+    }
+}

@@ -10,6 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use argani_messages::key;
 use argani_platform::file;
 use argani_platform::lock::LockGuard;
 use serde::{Deserialize, Serialize};
@@ -621,6 +622,13 @@ impl TaskClaim<'_> {
                 if !last_claim_entry(&history).is_some_and(holds) {
                     return Ok(());
                 }
+                // The claim of the holder cannot be read, so its run numbers may be known to
+                // the event log only.
+                let notice = Event::Notice {
+                    key: key::TASK_DATA_INVALID.name().to_owned(),
+                    criteria: None,
+                };
+                self.append(now, notice)?;
                 None
             }
         };

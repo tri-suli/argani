@@ -23,6 +23,7 @@ pub use output::{reply, reply_to_read};
 
 /// The event that only sets up the session: it records nothing, also on failure.
 const SESSION_START: &str = "session-start";
+const STOPPED: &str = "the hook stopped unexpectedly";
 
 /// What every handler works with.
 pub struct Context {
@@ -97,6 +98,16 @@ impl Context {
         }
     }
 
+    /// A guard that stopped. A refusal tells of the failure itself; without one, only a
+    /// `hook-error` does.
+    pub fn guard_stopped(&self, session: Option<&str>, refused: bool) {
+        if refused {
+            diagnose(STOPPED);
+        } else {
+            self.failed(session, None, STOPPED);
+        }
+    }
+
     /// One line on standard error, and a `hook-error` event where one can be written.
     fn report(&self, session: Option<&str>, task: Option<&EventTask>, part: Part, message: &str) {
         if self.reported.borrow().iter().any(|told| told == message) {
@@ -150,12 +161,9 @@ fn diagnose(message: &str) {
     let _ = writeln!(std::io::stderr(), "argani hook: {message}");
 }
 
-/// The result of `run`, or of `fallback` when it panics.
+/// The result of `run`, or of `fallback`, which tells of the failure, when it panics.
 pub fn contained<T>(fallback: impl FnOnce() -> T, run: impl FnOnce() -> T) -> T {
-    panic::catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
-        diagnose("the hook stopped unexpectedly");
-        fallback()
-    })
+    panic::catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| fallback())
 }
 
 pub fn run(event: &'static str, handler: Handler) -> ExitCode {

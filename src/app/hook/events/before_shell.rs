@@ -30,7 +30,11 @@ pub fn handle(context: &Context, raw: &str) -> Option<String> {
             .map_or(Ok(false), |home| is_bound(home, &event.actor))
     };
     let judged = contained(
-        || Err(failed_shell(&installation, &event)),
+        || {
+            let decision = failed_shell(&installation, &event);
+            context.guard_stopped(input.session(), decision.is_some());
+            Err(decision)
+        },
         || {
             panic_point("hook-after-normalize");
             Ok(refuse_shell(&installation, &event, &bound))
@@ -39,8 +43,18 @@ pub fn handle(context: &Context, raw: &str) -> Option<String> {
     let decision = match judged {
         Ok(Some(refused)) | Err(Some(refused)) => refused,
         // A failure, here or before, never gives the permission.
-        Ok(None) if contained(|| false, || allows_shell(&installation, &event)) => Decision::Allow,
-        Ok(None) | Err(None) => Decision::None,
+        Ok(None) => {
+            let stopped = || {
+                context.guard_stopped(input.session(), false);
+                false
+            };
+            if contained(stopped, || allows_shell(&installation, &event)) {
+                Decision::Allow
+            } else {
+                Decision::None
+            }
+        }
+        Err(None) => Decision::None,
     };
     let line = reply(context, &input, "shell", decision);
     context.record_activity(input.session());

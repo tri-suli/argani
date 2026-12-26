@@ -885,22 +885,50 @@ fn panicking(point: &str) -> Fixture {
     fixture
 }
 
-// req: FR-HOK-015 AC 2, FR-ARC-012 AC 3
+/// The `hook-error` events so far, each of which must be one of a guard.
+fn guard_errors(fixture: &Fixture) -> usize {
+    let errors = fixture.named("hook-error");
+    assert!(
+        errors.iter().all(|event| event["part"] == "guard"),
+        "{errors:?}"
+    );
+    errors.len()
+}
+
+// req: FR-HOK-015 AC 2, FR-ARC-012 AC 3, FR-QAS-027 AC 1
 #[test]
 fn turns_a_panic_into_the_decision_for_a_failure() {
     for point in ["hook-after-normalize", "core"] {
         let fixture = panicking(point);
-        let inside = fixture.write(None, &fixture.file("spec.md"), "x");
+        let inside = fixture.write(None, &fixture.file("spec.md"), "secret-marker");
 
-        let reason = denial(fixture.decision("before-write", &inside));
-        assert!(reason.contains("guard Argani mengalami galat"), "{reason}");
-        let outside = fixture.write(None, "src/a", "x");
-        assert_eq!(fixture.decision("before-write", &outside), None, "{point}");
+        let (stdout, stderr) = fixture.hook("before-write", &inside);
+        assert!(stdout.contains("guard Argani mengalami galat"), "{stdout}");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        // The refusal tells of the failure.
+        assert_eq!(guard_errors(&fixture), 0, "{point}");
+
+        let outside = fixture.write(None, "src/secret-marker", "secret-marker");
+        let (stdout, stderr) = fixture.hook("before-write", &outside);
+        assert_eq!(
+            (stdout.as_str(), stderr.lines().count()),
+            ("", 1),
+            "{stderr}"
+        );
+        assert_eq!(guard_errors(&fixture), 1, "{point}");
+        let log = serde_json::to_string(&fixture.named("hook-error")).unwrap();
+        assert!(!log.contains("secret-marker") && !stderr.contains("secret-marker"));
+        assert!(fixture.named("internal-error").is_empty());
     }
     let fixture = panicking("hook-before-normalize");
     let inside = fixture.write(None, &fixture.file("spec.md"), "x");
-    assert_eq!(fixture.decision("before-write", &inside), None);
-    assert_eq!(fixture.named("hook-error").len(), 1);
+    let (stdout, stderr) = fixture.hook("before-write", &inside);
+    assert_eq!(
+        (stdout.as_str(), stderr.lines().count()),
+        ("", 1),
+        "{stderr}"
+    );
+    assert_eq!(guard_errors(&fixture), 1);
 }
 
 // req: FR-HOK-015 AC 5, FR-HOK-017 AC 13, FR-HOK-018 AC 4
@@ -916,22 +944,28 @@ fn never_permits_after_a_panic() {
 
     assert_eq!(shell("cat ~/.argani/a"), Some("deny".to_owned()));
     assert_eq!(fixture.named("write-denied")[0]["rule"], "guard-error");
+    assert_eq!(guard_errors(&fixture), 0);
     assert_eq!(shell("cat a"), None);
+    assert_eq!(guard_errors(&fixture), 1);
     assert_eq!(shell(skill), None);
+    assert_eq!(guard_errors(&fixture), 2);
     // A call that gets the permission without the panic.
     let launcher = fixture.root.join("package/native/argani");
     let call = format!("sh \"{}\" check WEB-12", launcher.display());
     assert_eq!(shell(&call), None);
+    assert_eq!(guard_errors(&fixture), 3);
 
     let fixture = panicking("core");
     let launcher = fixture.root.join("package/native/argani");
-    for argument in ["WEB-12", "~/.argani/a"] {
+    for (number, argument) in ["WEB-12", "~/.argani/a"].into_iter().enumerate() {
         let call = format!("sh \"{}\" check {argument}", launcher.display());
         let input = fixture.shell(None, &call);
         assert_eq!(fixture.decision("before-shell", &input), None, "{argument}");
+        assert_eq!(guard_errors(&fixture), number + 1, "{argument}");
     }
     let read = fixture.read(&fixture.file("spec.md"));
     assert_eq!(fixture.decision("before-read", &read), None);
+    assert_eq!(guard_errors(&fixture), 3);
 }
 
 #[test]

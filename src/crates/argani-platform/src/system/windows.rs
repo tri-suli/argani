@@ -3,6 +3,7 @@
 
 use std::fs::{DirBuilder, File, Metadata, OpenOptions};
 use std::io;
+use std::io::PipeReader;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 
@@ -60,4 +61,12 @@ pub fn open_without_following(path: &Path) -> io::Result<File> {
 
 pub fn open_within(_root: &Path, _relative: &Path) -> io::Result<Option<Entry>> {
     Err(io::ErrorKind::Unsupported.into())
+}
+
+pub fn set_non_blocking(_reader: &PipeReader) -> io::Result<()> {
+    Ok(())
+}
+
+pub fn pending_bytes(_reader: &PipeReader) -> u64 {
+    0
 }

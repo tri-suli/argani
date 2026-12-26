@@ -3,13 +3,14 @@
 use std::ffi::OsString;
 use std::fs::{DirBuilder, File, Metadata, OpenOptions};
 use std::io;
+use std::io::PipeReader;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 
-use rustix::fs::{Mode, OFlags, openat, readlinkat};
+use rustix::fs::{Mode, OFlags, fcntl_setfl, openat, readlinkat};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal};
 
@@ -149,4 +150,13 @@ pub fn open_within(root: &Path, relative: &Path) -> io::Result<Option<Entry>> {
         };
     }
     Ok(Some(Entry::Other))
+}
+
+pub fn set_non_blocking(reader: &PipeReader) -> io::Result<()> {
+    Ok(fcntl_setfl(reader, OFlags::NONBLOCK)?)
+}
+
+/// The bytes that are in the pipe now.
+pub fn pending_bytes(reader: &PipeReader) -> u64 {
+    rustix::io::ioctl_fionread(reader).unwrap_or(0)
 }

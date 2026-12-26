@@ -31,7 +31,6 @@ impl Folder {
             limit,
             stdout: &stdout,
             stderr: None,
-            output_limit: None,
         };
         run(&invocation, should_stop)
     }
@@ -41,14 +40,18 @@ impl Folder {
     }
 }
 
-/// Ends when no process holds the named pipe for writing any more.
-fn pipe_closed(pipe: &Path) -> mpsc::Receiver<()> {
+fn made_pipe(pipe: &Path) {
     assert!(
         Command::new("mkfifo")
             .arg(pipe)
             .status()
             .is_ok_and(|s| s.success())
     );
+}
+
+/// Ends when no process holds the named pipe for writing any more.
+fn pipe_closed(pipe: &Path) -> mpsc::Receiver<()> {
+    made_pipe(pipe);
     let (sender, receiver) = mpsc::channel();
     let pipe = pipe.to_owned();
     thread::spawn(move || fs::read(pipe).map(|_| sender.send(())));
@@ -72,7 +75,6 @@ fn runs_a_command_of_the_project_in_the_given_folder_with_the_system_shell() -> 
 
     assert_eq!(outcome.ending, Ending::Exited(3));
     assert_eq!(outcome.ending.exit_code(), Some(3));
-    assert!(!outcome.truncated);
     assert_eq!(folder.output()?, "one\ntwo\n");
     assert!(folder.path("made").exists());
     Ok(())
@@ -88,7 +90,6 @@ fn keeps_standard_error_apart_and_gives_no_input() -> io::Result<()> {
         limit: None,
         stdout: &stdout,
         stderr: Some(&stderr),
-        output_limit: None,
     };
 
     run(&invocation, &mut || false)?;
@@ -128,29 +129,6 @@ fn records_the_exit_code_of_the_shell_as_it_is() -> io::Result<()> {
 }
 
 #[test]
-fn keeps_no_more_output_than_the_limit() -> io::Result<()> {
-    let folder = Folder::new()?;
-    let (stdout, stderr) = (folder.path("output"), folder.path("errors"));
-    let mut invocation = Invocation {
-        program: Program::Shell("printf 123456; printf ab >&2"),
-        directory: folder.0.path(),
-        limit: None,
-        stdout: &stdout,
-        stderr: Some(&stderr),
-        output_limit: Some(4),
-    };
-
-    assert!(run(&invocation, &mut || false)?.truncated);
-    assert_eq!(fs::read_to_string(&stdout)?, "1234");
-    assert_eq!(fs::read_to_string(&stderr)?, "ab");
-
-    invocation.program = Program::Shell("printf 12; printf abcdef >&2");
-    assert!(run(&invocation, &mut || false)?.truncated);
-    assert_eq!(fs::read_to_string(&stderr)?, "abcd");
-    Ok(())
-}
-
-#[test]
 fn reports_what_it_cannot_start_or_write() -> io::Result<()> {
     let folder = Folder::new()?;
     let taken = folder.path("");
@@ -161,47 +139,12 @@ fn reports_what_it_cannot_start_or_write() -> io::Result<()> {
         limit: None,
         stdout: &output,
         stderr: None,
-        output_limit: None,
     };
     assert!(run(&invocation, &mut || false).is_err());
 
     invocation.stderr = Some(&taken);
     assert!(run(&invocation, &mut || false).is_err());
     invocation.stdout = &taken;
-    assert!(run(&invocation, &mut || false).is_err());
-    Ok(())
-}
-
-#[test]
-fn reports_an_output_file_that_the_command_removed() -> io::Result<()> {
-    let folder = Folder::new()?;
-    let stdout = folder.path("output");
-    let invocation = Invocation {
-        program: Program::Shell("rm output"),
-        directory: folder.0.path(),
-        limit: None,
-        stdout: &stdout,
-        stderr: None,
-        output_limit: Some(1),
-    };
-
-    assert!(run(&invocation, &mut || false).is_err());
-    Ok(())
-}
-
-#[test]
-fn reports_an_output_file_that_cannot_be_cut() -> io::Result<()> {
-    let folder = Folder::new()?;
-    let stdout = folder.path("output");
-    let invocation = Invocation {
-        program: Program::Shell("echo text; chmod 400 output"),
-        directory: folder.0.path(),
-        limit: None,
-        stdout: &stdout,
-        stderr: None,
-        output_limit: Some(1),
-    };
-
     assert!(run(&invocation, &mut || false).is_err());
     Ok(())
 }
@@ -256,41 +199,180 @@ fn ends_a_group_by_force_when_it_ignores_the_first_signal() -> io::Result<()> {
     Ok(())
 }
 
+#[test]
+fn keeps_every_line_when_the_command_opens_its_own_streams_again() -> io::Result<()> {
+    let folder = Folder::new()?;
+
+    folder.run(
+        Program::Shell(
+            "echo one; echo two >&2; echo again >/dev/stderr; echo more >/dev/stdout; echo three",
+        ),
+        None,
+        &mut || false,
+    )?;
+
+    assert_eq!(folder.output()?, "one\ntwo\nagain\nmore\nthree\n");
+    Ok(())
+}
+
+#[test]
+fn ends_a_command_whose_output_has_no_end_and_says_so() -> io::Result<()> {
+    let folder = Folder::new()?;
+    let stdout = folder.path("output");
+    let invocation = Invocation {
+        program: Program::Shell("exec yes"),
+        directory: folder.0.path(),
+        limit: Some(GUARD),
+        stdout: &stdout,
+        stderr: None,
+    };
+
+    let outcome = run_within(&invocation, &mut || false, 100_000)?;
+
+    assert_eq!(outcome.ending, Ending::TooMuchOutput);
+    assert_eq!(outcome.ending.exit_code(), None);
+    assert!(outcome.stdout.read()?.len() <= 100_000);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn reports_output_that_cannot_be_written_and_ends_the_command() -> io::Result<()> {
+    let folder = Folder::new()?;
+    let invocation = Invocation {
+        program: Program::Shell("exec yes"),
+        directory: folder.0.path(),
+        limit: Some(GUARD),
+        stdout: Path::new("/dev/full"),
+        stderr: None,
+    };
+
+    let error = run(&invocation, &mut || false).map(|outcome| outcome.ending);
+
+    assert_eq!(error.map_err(|e| e.kind()), Err(io::ErrorKind::StorageFull));
+    Ok(())
+}
+
+#[test]
+fn does_not_wait_for_a_process_that_the_program_leaves_behind() -> io::Result<()> {
+    let folder = Folder::new()?;
+    let gate = folder.path("gate");
+    made_pipe(&gate);
+
+    // Holds the output open until the gate is written, long after the command ended.
+    let outcome = folder.run(
+        Program::Shell("(read line <gate) & echo done"),
+        Some(GUARD),
+        &mut || false,
+    )?;
+
+    assert_eq!(outcome.ending, Ending::Exited(0));
+    assert_eq!(folder.output()?, "done\n");
+    fs::write(gate, "\n")
+}
+
+#[test]
+fn gives_the_whole_group_time_to_end_after_the_first_signal() -> io::Result<()> {
+    let folder = Folder::new()?;
+    let program = "trap ': >leader-handled; echo bye; exit 0' TERM; \
+        (trap ': >child-handled; exit 0' TERM; sleep 600 & : >ready; wait) & wait";
+
+    let outcome = folder.run(Program::Shell(program), Some(GUARD), &mut || {
+        folder.path("ready").exists()
+    })?;
+
+    assert_eq!(outcome.ending, Ending::Stopped);
+    assert!(folder.path("leader-handled").exists());
+    assert!(folder.path("child-handled").exists());
+    assert_eq!(folder.output()?, "bye\n");
+    Ok(())
+}
+
+/// Product sources that may name the process type of the standard library: the runner and the
+/// functions of the platform that it starts programs with.
+const MAY_START_PROGRAMS: [&str; 5] = [
+    "argani-core/src/runner.rs",
+    "argani-platform/src/process.rs",
+    "argani-platform/src/system/unix.rs",
+    "argani-platform/src/system/windows.rs",
+    "argani-platform/src/test_interface.rs",
+];
+
+/// The source without its test modules.
+fn product_part(source: &str) -> String {
+    let mut lines = source.lines();
+    let mut kept = String::new();
+    while let Some(line) = lines.next() {
+        if line.trim() != "#[cfg(test)]" {
+            kept.push_str(line);
+            kept.push('\n');
+            continue;
+        }
+        let Some(next) = lines.next() else { break };
+        let declares = next.trim_start().trim_start_matches("pub ");
+        if !declares.starts_with("mod ") && !declares.starts_with("pub(crate) mod ") {
+            kept.push_str(next);
+            kept.push('\n');
+        } else if next.ends_with('{') {
+            let close = format!("{}}}", &next[..next.len() - next.trim_start().len()]);
+            lines.by_ref().find(|line| *line == close);
+        }
+    }
+    kept
+}
+
+/// Whether the code names `Command`, other than the acceptance method of that name.
+fn names_the_process_type(source: &str) -> bool {
+    product_part(source)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("//") && *line != "Command,")
+        .any(|line| {
+            line.replace("Method::Command", "")
+                .replace("Self::Command", "")
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|word| word == "Command")
+        })
+}
+
 // req: FR-ARC-013 AC 2
 #[test]
 fn no_other_product_code_starts_a_program() -> io::Result<()> {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut folders = vec![source.join("app"), source.join("crates/argani-core/src")];
-    folders.push(source.join("crates/argani-messages/src"));
-    let mut found = Vec::new();
+    assert!(names_the_process_type(
+        "use std::process::Command as Shell;"
+    ));
+    assert!(names_the_process_type(
+        "#[cfg(test)]\nmod a {\n    use x;\n}\nfn f() { process::Command::new(a); }"
+    ));
+    assert!(!names_the_process_type(
+        "#[cfg(test)]\nmod a {\n    Command::new(x);\n}\n#[cfg(test)]\nmod tests;"
+    ));
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut folders = vec![workspace.join("app"), workspace.join("crates")];
+    let mut offenders = Vec::new();
+    let mut scanned = 0;
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(folder)? {
             let path = entry?.path();
+            let name = path.to_string_lossy().replace('\\', "/");
             if path.is_dir() {
                 folders.push(path);
-                continue;
-            }
-            let text = fs::read_to_string(&path)?;
-            let code = text.split("#[cfg(test)]").next().unwrap_or_default();
-            let starts = [
-                "process::Command",
-                "Command::new",
-                "process::spawn",
-                "shell_command",
-            ]
-            .iter()
-            .any(|name| code.contains(name));
-            let name = path.file_name().unwrap_or_default();
-            // A test module in a file of its own, and the runner itself.
-            if starts
-                && !["runner.rs", "tests.rs", "testing.rs"]
-                    .iter()
-                    .any(|n| name == *n)
+            } else if name.ends_with(".rs")
+                && !name.ends_with("/tests.rs")
+                && !name.contains("/tests/")
             {
-                found.push(path);
+                scanned += 1;
+                if !MAY_START_PROGRAMS
+                    .iter()
+                    .any(|allowed| name.ends_with(allowed))
+                    && names_the_process_type(&fs::read_to_string(&path)?)
+                {
+                    offenders.push(name);
+                }
             }
         }
     }
-    assert_eq!(found, Vec::<PathBuf>::new());
+    assert!(scanned > 20, "{scanned}");
+    assert_eq!(offenders, Vec::<String>::new());
     Ok(())
 }

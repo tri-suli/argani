@@ -336,6 +336,7 @@ fn gives_no_decision_for_an_input_it_cannot_read() {
             Some("s9"),
         ),
         ("{\"tool_input\": ~/.argani/projects/", None),
+        ("{\"tool_input\": {", None),
         ("{\"session_id\":\"s9\",\"cwd\":\"/\"}", Some("s9")),
         ("[]", None),
     ] {
@@ -895,7 +896,7 @@ fn guard_errors(fixture: &Fixture) -> usize {
     errors.len()
 }
 
-// req: FR-HOK-015 AC 2, FR-ARC-012 AC 3, FR-QAS-027 AC 1
+// req: FR-HOK-015 AC 2, FR-ARC-012 AC 3
 #[test]
 fn turns_a_panic_into_the_decision_for_a_failure() {
     for point in ["hook-after-normalize", "core"] {

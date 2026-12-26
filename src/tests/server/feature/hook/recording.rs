@@ -1,5 +1,9 @@
 //! What a hook call records, and what it must leave out of the record.
 
+use std::time::{Duration, Instant};
+
+use argani_platform::lock::{ActionLocks, Holder, Lock};
+
 use super::*;
 
 const BUILDER: &str = "argani:builder";
@@ -68,7 +72,6 @@ fn binds_no_run_to_a_round_it_cannot_read() {
     assert_eq!(runs, [&Value::Null, &Value::Null]);
 }
 
-// req: FR-HOK-016 AC 6
 #[test]
 fn keeps_the_session_of_an_input_that_is_not_utf8() {
     let fixture = Fixture::new();
@@ -90,7 +93,6 @@ fn keeps_the_session_of_an_input_that_is_not_utf8() {
     assert_eq!(fixture.named("hook-error")[0]["session"], "s9");
 }
 
-// req: FR-HOK-001 AC 9
 #[test]
 fn answers_a_version_question_of_the_hook_command() {
     let fixture = Fixture::new();
@@ -160,7 +162,6 @@ fn has_no_input_when_the_first_user_message_has_no_text() {
     }
 }
 
-// req: FR-HOK-012 AC 1
 #[test]
 fn counts_the_last_report_of_a_message() {
     let fixture = Fixture::new();
@@ -350,4 +351,51 @@ fn records_in_a_home_that_is_reached_through_a_link() {
     fixture.hook("agent-stop", &agent_input(&fixture, BUILDER, None));
 
     assert_eq!(fixture.named("agent-stop").len(), 1);
+}
+
+// req: FR-HOK-011 AC 2
+#[test]
+fn records_no_stop_for_a_call_that_only_starts_a_background_agent() {
+    let fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, None, &[])]);
+    let tool = json!({"tool_name": "Agent",
+        "tool_input": {"subagent_type": BUILDER, "prompt": "x", "run_in_background": true},
+        "tool_response": {"status": "async_launched"}});
+
+    fixture.hook("after-tool", &fixture.input("s1", None, tool));
+
+    assert!(fixture.named("agent-stop").is_empty());
+}
+
+// req: FR-HOK-011 AC 3
+#[test]
+fn stops_without_waiting_for_the_lock_of_the_task() {
+    let fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, None, &[])]);
+    let history = fixture.task().join("history.jsonl");
+    fs::write(&history, "{}\n").unwrap();
+    let claim = fs::read(fixture.claim_file()).unwrap();
+    let locks = ActionLocks::new(fixture.home());
+    let lock = Lock::Task {
+        project: "web".to_owned(),
+        number: 12,
+    };
+    let holder = Holder {
+        pid: std::process::id(),
+        action: "test".to_owned(),
+        task: None,
+        session: None,
+        since: START.to_owned(),
+    };
+    let held = locks.acquire(&lock, &holder).unwrap();
+
+    let started = Instant::now();
+    fixture.hook("agent-stop", &agent_input(&fixture, BUILDER, None));
+
+    // Far below the wait limit of 10 s.
+    assert!(started.elapsed() < Duration::from_secs(8));
+    drop(held);
+    assert_eq!(fixture.named("agent-stop").len(), 1);
+    assert_eq!(fs::read(fixture.claim_file()).unwrap(), claim);
+    assert_eq!(fs::read_to_string(history).unwrap(), "{}\n");
 }

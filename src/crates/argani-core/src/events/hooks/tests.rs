@@ -116,3 +116,15 @@ fn records_the_other_claims_when_one_cannot_be_read() {
     let events = logged(&fixture);
     assert_eq!((events.len(), &events[0]["run"]), (1, &json!(1)));
 }
+
+// req: FR-HOK-012 AC 2
+#[test]
+fn records_no_tokens_when_the_reader_gives_none() {
+    let fixture = Fixture::new();
+
+    stop(&fixture, None, None).unwrap();
+
+    let events = logged(&fixture);
+    assert_eq!(events[0]["event"], "agent-stop");
+    assert_eq!(events[0].get("tokens"), Some(&Value::Null));
+}

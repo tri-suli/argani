@@ -746,3 +746,15 @@ fn ends_the_path_of_a_refusal_where_the_word_stops_being_a_path() {
         assert_eq!(denial.path, file, "{command:?}");
     }
 }
+
+// req: FR-HOK-014 AC 3
+#[test]
+fn judges_the_shell_of_a_caller_it_cannot_tell_apart_by_the_claim_of_the_session() {
+    let fixture = Fixture::new();
+    let command = "sed -i 's/a/b/' ~/.argani/projects/web/tasks/12-x/spec.md";
+
+    let holder = fixture.judge((Caller::Unknown, true), command);
+    let other = fixture.judge((Caller::Unknown, false), command);
+
+    assert_eq!((holder, other), ("shell-touches-home", "none"));
+}

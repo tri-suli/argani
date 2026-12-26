@@ -41,7 +41,7 @@ const KNOWN_KEYS: [&str; 22] = [
     "relatedProjects",
 ];
 const REQUIRED_KEYS: [&str; 5] = ["schemaVersion", "name", "prefix", "paths", "verifyCommand"];
-const CATALOG_SCOPES: [&str; 7] = [
+pub(crate) const CATALOG_SCOPES: [&str; 7] = [
     "code",
     "security",
     "compliance",

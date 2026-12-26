@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use super::{Envelope, Source};
 use crate::guard::{Denial, SessionClaim, TaskPath, project_info, readable_session_claims};
-use crate::home::{ArganiHome, HomeState, Timestamp, Tokens};
+use crate::home::{ArganiHome, CATALOG_SCOPES, HomeState, Timestamp, Tokens};
 
 const MOST_PATH_CHARACTERS: usize = 1024;
 const MOST_ERROR_CHARACTERS: usize = 500;
@@ -234,6 +234,33 @@ fn input_value<'a>(input: &'a str, key: &str) -> Option<&'a str> {
         .map(str::trim)
 }
 
+/// The task whose folder the input of an agent names. The folder must be there, so that no
+/// other text of the input reaches the event log as a project.
+fn input_task(home: &ArganiHome, input: &str) -> Option<EventTask> {
+    let folder = Path::new(input_value(input, "Task folder")?);
+    // Any file below the folder tells which task it is.
+    let file = folder.join("request.md").display().to_string();
+    match crate::guard::locate(home, home.root(), &file) {
+        crate::guard::Target::Home {
+            task: Some(task), ..
+        } if task.folder.is_dir() => Some(EventTask::from(&task)),
+        _ => None,
+    }
+}
+
+/// The criteria of a list that holds nothing but `AC-n`.
+fn criteria_of(value: &str) -> Option<Vec<String>> {
+    let criteria: Vec<String> = value
+        .split([',', ' '])
+        .filter(|item| !item.is_empty())
+        .map(|item| {
+            item.strip_prefix("AC-")?.parse::<u32>().ok()?;
+            Some(item.to_owned())
+        })
+        .collect::<Option<_>>()?;
+    (!criteria.is_empty()).then_some(criteria)
+}
+
 /// The binding through the task folder that the input names (section 10.8 step 2).
 fn named_task(
     home: &ArganiHome,
@@ -241,26 +268,19 @@ fn named_task(
     input: &str,
     outcome: &mut io::Result<()>,
 ) -> Option<Binding> {
-    let folder = input_value(input, "Task folder")?;
-    // Any file below the folder tells which task it is.
-    let file = Path::new(folder).join("request.md");
-    let crate::guard::Target::Home {
-        task: Some(task), ..
-    } = crate::guard::locate(home, home.root(), &file.display().to_string())
-    else {
-        return None;
-    };
-    let scope = input_value(input, "Checklist")
+    let task = input_task(home, input)?;
+    let checklist = input_value(input, "Checklist");
+    let scope = checklist
         .and_then(|value| value.split_whitespace().next())
         .map(str::to_owned);
-    let criteria: Option<Vec<String>> = input_value(input, "Acceptance criteria").map(|value| {
-        value
-            .split([',', ' '])
-            .filter(|criterion| !criterion.is_empty())
-            .map(str::to_owned)
-            .collect()
-    });
-    let round = input_value(input, "Round").and_then(|value| value.parse().ok());
+    let listed = input_value(input, "Acceptance criteria");
+    let criteria = listed.and_then(criteria_of);
+    let numbered = input_value(input, "Round");
+    let round = numbered.and_then(|value| value.parse().ok());
+    // A key is used whatever its value, so one that cannot be read matches no run.
+    let unreadable = (checklist.is_some() && scope.is_none())
+        || (listed.is_some() && criteria.is_none())
+        || (numbered.is_some() && round.is_none());
     let claim = match home.read_claim(&task.project, task.number) {
         Ok(crate::factory::ClaimFile::Present(claim)) => Some(claim),
         Ok(_) => None,
@@ -276,7 +296,7 @@ fn named_task(
     };
     let mut matching = claim
         .iter()
-        .filter(|claim| claim.agent_session.as_deref() == event.session)
+        .filter(|claim| !unreadable && claim.agent_session.as_deref() == event.session)
         .flat_map(|claim| &claim.running_agents)
         .map(|running| &running.run)
         .filter(|run| {
@@ -291,8 +311,13 @@ fn named_task(
         (Some(run), None) => Some(run.run),
         _ => None,
     };
+    // Only a scope of the catalog or of the project is recorded.
+    let scope = scope.filter(|scope| {
+        CATALOG_SCOPES.contains(&scope.as_str())
+            || project_info(home, &task.project).scopes.contains(scope)
+    });
     Some(Binding {
-        task: Some(EventTask::from(&task)),
+        task: Some(task),
         scope,
         criteria,
         round,

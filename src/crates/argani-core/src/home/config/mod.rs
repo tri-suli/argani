@@ -9,7 +9,7 @@ mod tests;
 use std::path::{Path, PathBuf};
 
 use argani_messages::key;
-pub(crate) use rules::minutes;
+pub(crate) use rules::{CATALOG_SCOPES, minutes};
 
 use serde_json::{Map, Value};
 

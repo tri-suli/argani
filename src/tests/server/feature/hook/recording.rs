@@ -1,0 +1,69 @@
+//! What a hook call records, and what it must leave out of the record.
+
+use super::*;
+
+const BUILDER: &str = "argani:builder";
+
+fn stop_with(fixture: &Fixture, name: &str, rest: &str) -> (String, String) {
+    let task = format!("Task folder: {}\n{rest}", fixture.task().display());
+    let path = transcript(fixture, name, &task);
+    fixture.hook("agent-stop", &agent_input(fixture, BUILDER, Some(&path)))
+}
+
+// req: FR-HOK-010 AC 3
+#[test]
+fn takes_only_known_values_from_the_input_of_an_agent() {
+    let fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, Some("code"), &[])]);
+
+    stop_with(
+        &fixture,
+        "a",
+        "Checklist: hunter3 x\nAcceptance criteria: my password is hunter2, AC-1\nRound: hunter4",
+    );
+    let elsewhere = fixture.home().join("projects/hunter5/tasks/1-hunter6");
+    let task = format!("Task folder: {}", elsewhere.display());
+    let path = transcript(&fixture, "b", &task);
+    fixture.hook("agent-stop", &agent_input(&fixture, BUILDER, Some(&path)));
+
+    let log = serde_json::to_string(&fixture.events()).unwrap();
+    assert!(
+        !log.contains("hunter") && !log.contains("password"),
+        "{log}"
+    );
+}
+
+#[test]
+fn keeps_the_known_scopes_and_criteria_of_the_input() {
+    let fixture = Fixture::new();
+    fixture.project(
+        "{\"language\":\"indonesian\",\"prefix\":\"WEB\",\"scopes\":[{\"name\":\"api\"}]}",
+    );
+
+    stop_with(
+        &fixture,
+        "a",
+        "Checklist: api x\nAcceptance criteria: AC-1, AC-12",
+    );
+    stop_with(&fixture, "b", "Checklist: ux x");
+
+    let stops = fixture.named("agent-stop");
+    assert_eq!(stops[0]["scope"], "api");
+    assert_eq!(stops[0]["criteria"], json!(["AC-1", "AC-12"]));
+    assert_eq!(stops[1]["scope"], "ux");
+}
+
+// PRD-06 section 10.8 step 2 (a): a key that is there is used, whatever its value.
+#[test]
+fn binds_no_run_to_a_round_it_cannot_read() {
+    let fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, None, &[])]);
+
+    for (name, round) in [("a", "Round: abc"), ("b", "Round: 99999999999")] {
+        stop_with(&fixture, name, round);
+    }
+
+    let stops = fixture.named("agent-stop");
+    let runs: Vec<&Value> = stops.iter().map(|event| &event["run"]).collect();
+    assert_eq!(runs, [&Value::Null, &Value::Null]);
+}

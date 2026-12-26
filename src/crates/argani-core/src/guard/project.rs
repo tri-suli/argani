@@ -12,6 +12,8 @@ pub struct ProjectInfo {
     pub language: Language,
     /// Of the task codes; `None` when it cannot be read.
     pub prefix: Option<String>,
+    /// The names of the scopes that the project adds to the catalog.
+    pub scopes: Vec<String>,
 }
 
 /// English and no prefix when the file does not say.
@@ -27,6 +29,13 @@ pub fn project_info(home: &ArganiHome, project: &str) -> ProjectInfo {
             _ => Language::En,
         },
         prefix: text("prefix").map(str::to_owned),
+        scopes: document
+            .get("scopes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|scope| scope.get("name")?.as_str().map(str::to_owned))
+            .collect(),
     }
 }
 
@@ -51,6 +60,7 @@ mod tests {
         let expected = ProjectInfo {
             language: Language::Id,
             prefix: Some("WEB".to_owned()),
+            scopes: Vec::new(),
         };
         assert_eq!(read(), expected);
     }

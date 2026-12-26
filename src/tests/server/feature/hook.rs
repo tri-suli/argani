@@ -965,3 +965,6 @@ fn judges_an_input_with_half_a_character_in_a_text() {
         assert!(stdout.contains("\"deny\""), "{event}: {stdout}");
     }
 }
+
+#[path = "hook/recording.rs"]
+mod recording;

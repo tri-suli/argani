@@ -1,5 +1,10 @@
 //! `before-shell` (PRD-06 section 10.4.1). The command is untrusted: every reading of it here
 //! prefers a refusal or a missing `allow` over a guess about what the shell does.
+//!
+//! Known limits, which are not refused: a path that the shell builds or that is written relative
+//! to another folder (`cd ~ && cat .argani/f`, `../.argani`, `~/./.argani`,
+//! `${ARGANI_HOME:-x}`), and a segment whose first program is `argani` that redirects output into
+//! the home.
 
 use std::io;
 use std::path::Path;
@@ -109,7 +114,7 @@ fn spellings(home: &ArganiHome, user_home: Option<&Path>, cwd: &Path) -> Vec<Str
         spellings.push(real.display().to_string());
     }
     if user_home.is_some_and(|user| user.join(".argani") == configured) {
-        spellings.push("~/.argani".to_owned());
+        spellings.extend(["~/.argani", "$HOME/.argani", "${HOME}/.argani"].map(str::to_owned));
     }
     spellings
 }
@@ -180,13 +185,31 @@ fn runs_argani(segment: &str) -> bool {
     false
 }
 
+/// The parts of a command that each run their own program. An `&` of a redirection (`>&`,
+/// `<&`, `&>`) does not separate.
+fn segments(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut segments = Vec::new();
+    let mut start = 0;
+    for (at, &byte) in bytes.iter().enumerate() {
+        let before = &bytes[..at];
+        let redirects = byte == b'&'
+            && (bytes.get(at + 1) == Some(&b'>')
+                || matches!(before, [.., b'<' | b'>']) && !matches!(before, [.., b'\\', _]));
+        if matches!(byte, b';' | b'|' | b'\n' | b'&') && !redirects {
+            segments.push(&text[start..at]);
+            start = at + 1;
+        }
+    }
+    segments.push(&text[start..]);
+    segments
+}
+
 /// Whether a part of the command that names the home is run by something else than Argani.
 fn touches_home(text: &str, spellings: &[String]) -> bool {
-    text.split([';', '|', '\n'])
-        .flat_map(|part| part.split("&&"))
-        .any(|segment| {
-            mention(segment, spellings, PATHS_IGNORE_CASE).is_some() && !runs_argani(segment)
-        })
+    segments(text).into_iter().any(|segment| {
+        mention(segment, spellings, PATHS_IGNORE_CASE).is_some() && !runs_argani(segment)
+    })
 }
 
 /// Whether quotes of `text` are all closed, given that it has no backslash.

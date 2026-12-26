@@ -204,18 +204,19 @@ fn refuses_the_ways_around_the_home_rule() {
     }
 }
 
-/// Limits that the PRD accepts (NT-4): the guard reads text, it does not run a shell.
+/// Known limits: the guard reads text, it does not run a shell.
 #[test]
 fn does_not_see_a_path_that_the_shell_builds() {
     let fixture = Fixture::new();
 
     for command in [
         "cd ~ && cat .argani/home.json",
-        "cat $HOME/.argani/home.json",
+        "cat ../.argani/home.json",
+        "cat ~/./.argani/home.json",
+        "cat ${ARGANI_HOME:-x}/home.json",
         "cat ~/.arg''ani/home.json",
         "D=.argani; cat ~/$D/home.json",
         "argani board > ~/.argani/home.json",
-        "argani board & rm ~/.argani/home.json",
         "argani check $(rm ~/.argani/home.json)",
     ] {
         assert_eq!(fixture.judge(HOLDER, command), "none", "{command}");
@@ -648,4 +649,38 @@ fn wants_the_skill_option_on_the_opening_line_itself() {
         "sh \"/p/native/argani\" factory start <<'ARGANI_TEXT'\n--from-skill\nARGANI_TEXT";
 
     assert_eq!(fixture.judge(HOLDER, command), "from-skill-form");
+}
+
+#[test]
+fn knows_the_home_variable_and_a_single_ampersand() {
+    let fixture = Fixture::new();
+
+    for command in [
+        "cat $HOME/.argani/home.json",
+        "cat \"${HOME}/.argani/home.json\"",
+        "argani x & rm -rf ~/.argani/projects",
+        "argani x& rm ~/.argani/a",
+        "argani x \"a & ~/.argani/a\"",
+        "argani x \\& ~/.argani/a",
+        "argani x \\>& ~/.argani/a",
+        "argani x && rm ~/.argani/a",
+        "argani x |& tee ~/.argani/a",
+    ] {
+        assert_eq!(
+            fixture.judge(HOLDER, command),
+            "shell-touches-home",
+            "{command}"
+        );
+    }
+    for command in [
+        "npm test > log 2>&1 &",
+        "ls $HOME/.argani-backup ${HOME}/.argani.bak",
+        "argani check ~/.argani/a 2>&1",
+        "argani check >&2 ~/.argani/a",
+        "argani check &>log ~/.argani/a",
+        "argani check &>>log ~/.argani/a",
+        "argani check <&0 ~/.argani/a",
+    ] {
+        assert_eq!(fixture.judge(HOLDER, command), "none", "{command}");
+    }
 }

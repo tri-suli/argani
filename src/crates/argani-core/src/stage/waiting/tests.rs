@@ -297,3 +297,29 @@ fn describes_each_entry_that_a_condition_asks_for() {
         assert_eq!(condition.pending_stage(), stage);
     }
 }
+
+#[test]
+fn the_code_of_a_question_is_part_of_it() {
+    let shown = |code: &str| format!("{QUESTION}\n```\n{code}\n```");
+    let entry = visit(
+        1,
+        "agent-question",
+        None,
+        "intent.md",
+        &asked(&shown("old"), true),
+    );
+    let folder = |code| {
+        Folder::new()
+            .with("intent.md", intent_with("draft", "", &shown(code)))
+            .visits(std::slice::from_ref(&entry))
+    };
+    assert_eq!(folder("old").stage(), Stage::NeedsIntake);
+    assert_eq!(
+        folder("new").stage(),
+        missing(Condition::Questions {
+            source: "intent.md",
+            round: None,
+            questions: vec![shown("new")],
+        })
+    );
+}

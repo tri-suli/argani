@@ -7,6 +7,16 @@ use super::violation::Report;
 
 const SECTION: &str = "Questions for human";
 
+/// The lines that only the answer to a question has; a question may not hold them.
+const ANSWER_FIELDS: [&str; 3] = ["Answer", "Answered", "Via"];
+
+fn is_answer(line: &Line) -> bool {
+    !line.code
+        && ANSWER_FIELDS
+            .iter()
+            .any(|key| field(&line.text, key).is_some())
+}
+
 /// Checks the section when it exists and returns the number of question blocks.
 pub(super) fn check(document: &Document, report: &mut Report) -> usize {
     if !document.has_section(SECTION) {
@@ -38,7 +48,7 @@ pub(super) fn check(document: &Document, report: &mut Report) -> usize {
 /// Where each block begins.
 fn starts(lines: &[&Line]) -> Vec<usize> {
     (0..lines.len())
-        .filter(|index| field(&lines[*index].text, "Question").is_some())
+        .filter(|index| !lines[*index].code && field(&lines[*index].text, "Question").is_some())
         .collect()
 }
 
@@ -53,10 +63,10 @@ fn blocks<'a, 'b>(
         .map(|(start, end)| &lines[*start..end])
 }
 
-/// Each question block, its lines as written.
+/// Each question block, its lines as written, code included.
 pub(super) fn texts(document: &Document) -> Vec<String> {
     let mut lines = document.section(SECTION);
-    lines.retain(|line| !line.code && !line.blank());
+    lines.retain(|line| !line.blank());
     blocks(&lines, &starts(&lines)).map(joined).collect()
 }
 
@@ -67,19 +77,12 @@ fn joined(block: &[&Line]) -> String {
 
 /// Each question block of a Needs human visit, up to its answer.
 pub(super) fn recorded_texts(visit: &[Line]) -> Vec<String> {
-    let lines: Vec<&Line> = visit
-        .iter()
-        .filter(|line| !line.code && !line.blank())
-        .collect();
+    let lines: Vec<&Line> = visit.iter().filter(|line| !line.blank()).collect();
     blocks(&lines, &starts(&lines))
         .map(|block| {
             let end = block
                 .iter()
-                .position(|line| {
-                    ["Answer", "Answered", "Via"]
-                        .iter()
-                        .any(|key| field(&line.text, key).is_some())
-                })
+                .position(|line| is_answer(line))
                 .unwrap_or(block.len());
             joined(&block[..end])
         })
@@ -141,6 +144,7 @@ fn block(number: usize, lines: &[&Line], report: &mut Report) {
         || block.context.trim().is_empty()
         || sentences(&block.sentences) > 3
         || block.late_context
+        || lines.iter().any(|line| is_answer(line))
     {
         report
             .add(key::QUESTION_INVALID)
@@ -221,6 +225,16 @@ mod tests {
             found("Question: a?\nmore\nContext: One. Two.\n`Three`."),
             [""; 0]
         );
+    }
+
+    #[test]
+    fn refuses_the_lines_that_only_an_answer_has() {
+        for field in ["Answer: x", "Answered: now", "Via: cli"] {
+            let body = format!("Question: a?\nContext: b.\n{field}");
+            assert_eq!(found(&body), ["question-invalid"], "{body}");
+            let shown = format!("Question: a?\nContext: b.\n```\n{field}\n```");
+            assert_eq!(found(&shown), [""; 0], "{shown}");
+        }
     }
 
     // req: FR-ART-015

@@ -22,7 +22,7 @@ pub(crate) struct Visit {
     pub(crate) stage: String,
     pub(crate) round: Option<u32>,
     pub(crate) source: String,
-    /// An entry without `Answered:` is open.
+    /// An entry without a filled `Answered:` is open.
     pub(crate) answered: bool,
     /// Each question block without its answer.
     pub(crate) questions: Vec<String>,
@@ -72,7 +72,7 @@ pub(crate) fn visits(content: &str) -> Vec<Visit> {
                 stage: text("Stage"),
                 round: value("Round").and_then(|round| round.parse().ok()),
                 source: text("Source"),
-                answered: value("Answered").is_some(),
+                answered: value("Answered").is_some_and(|value| !value.is_empty()),
                 questions: questions::recorded_texts(body),
                 results,
                 note,
@@ -244,6 +244,20 @@ mod tests {
         for content in ["Round: 2\n", "Round: 2\nCompleted:\n", "Completed: x\n"] {
             assert_eq!(super::handover_round(content), None, "{content:?}");
         }
+    }
+
+    #[test]
+    fn keeps_the_code_of_a_question_but_reads_no_field_in_it() {
+        let block = "Question: a?\nContext: b.\n```\nQuestion: x\nAnswer: y\n```";
+        let asked = format!("## Questions for human\n{block}\n");
+        assert_eq!(super::questions(&asked), [block]);
+        let visits = super::visits(&format!("## Visit 1\n{block}\nAnswer: z\nAnswered: now\n"));
+        assert_eq!(visits[0].questions, [block]);
+    }
+
+    #[test]
+    fn an_empty_answered_line_leaves_the_entry_open() {
+        assert!(!super::visits("## Visit 1\nAnswered:\n")[0].answered);
     }
 
     #[test]

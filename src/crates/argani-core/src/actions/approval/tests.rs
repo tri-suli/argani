@@ -1,4 +1,4 @@
-use super::super::testing::{Fixture, fixture, refusal};
+use super::super::testing::{Fixture, fixture, fixture_with, refusal};
 use super::*;
 use crate::stage::tests::Folder;
 
@@ -137,4 +137,14 @@ fn approves_nothing_while_the_intent_waits_for_a_fix() {
             ..
         }
     ));
+}
+
+#[test]
+fn leaves_the_approval_of_a_declared_point_to_the_human() {
+    let settings = serde_json::json!({ "approvalPoints": ["spec"] });
+    let task = fixture_with(draft_spec(), settings);
+    let before = task.tree();
+    let refused = refusal(approve(&task));
+    assert!(matches!(refused, Refusal::NotAllowed { .. }), "{refused:?}");
+    assert_eq!(task.tree(), before);
 }

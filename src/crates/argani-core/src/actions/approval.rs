@@ -31,6 +31,20 @@ impl Actions<'_> {
                 Column::Spec => ("spec.md", &[Artifact::Spec, Artifact::Verification]),
                 _ => return Err(refused().into()),
             };
+            // shortcut: the `protocol-approval` entry is not written yet, so a declared point
+            // (FR-FAC-011) only refuses; open the entry here once it is.
+            let declared = current
+                .project
+                .as_ref()
+                .and_then(|project| project.setting("approvalPoints"))
+                .and_then(|points| points.as_array())
+                .is_some_and(|points| {
+                    let point = name.trim_end_matches(".md");
+                    points.iter().any(|found| found.as_str() == Some(point))
+                });
+            if declared {
+                return Err(refused().into());
+            }
             // Before the stage is looked at, so that a rule that the stage also checks is named.
             let violations = violations(current, artifacts, environment);
             if !violations.is_empty() {

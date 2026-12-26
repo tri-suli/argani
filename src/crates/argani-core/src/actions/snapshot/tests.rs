@@ -8,7 +8,9 @@ use argani_platform::lock::ActionLocks;
 
 use serde_json::{Value, json};
 
-use super::super::testing::{Fixture, fixture, fixture_with, now, refusal};
+use super::super::testing::{
+    Fixture, finishes_in_child, fixture, fixture_with, in_child, now, refusal,
+};
 use super::*;
 use crate::actions::{Error, Via};
 use crate::home::{self, testing::locks};
@@ -423,4 +425,68 @@ fn reports_a_task_cancelled_during_the_copy_as_closed() {
         );
         assert_eq!(marker(&task), None);
     }
+}
+
+/// A task whose usable snapshot a Build has changed, revised since, with a damaged manifest.
+fn to_be_recreated() -> Fixture {
+    let task = task();
+    create(&task).unwrap();
+    builder_runs(&task, 0);
+    task.put("revisions/1/revise-note.md", "x\n");
+    let manifest = snapshot::snapshot_folder(&project_folder(&task)).join("manifest.json");
+    fs::write(manifest, "damaged").unwrap();
+    task
+}
+
+fn recreated_notices(task: &Fixture) -> usize {
+    let entries = task.history().entries;
+    let notices = entries.iter().filter(
+        |entry| matches!(&entry.event, Event::Notice { key, .. } if key == "snapshot-recreated"),
+    );
+    notices.count()
+}
+
+/// In a child of the test below: the creation that the crash interface stops.
+#[test]
+fn creates_a_snapshot_in_a_child_process() {
+    in_child(|actions, task| {
+        actions.create_snapshot(task, None).unwrap();
+    });
+}
+
+#[test]
+fn never_loses_the_warning_of_a_recreated_snapshot() {
+    let child = "actions::snapshot::tests::creates_a_snapshot_in_a_child_process";
+    for operation in 1.. {
+        let task = to_be_recreated();
+        if finishes_in_child(&task, child, operation) {
+            break;
+        }
+        // Whatever is ready has its warning.
+        let ready = marker(&task)
+            .is_some_and(|marker| marker.status == Status::Ready && marker.revision == 1);
+        assert!(!ready || recreated_notices(&task) == 1, "after {operation}");
+        create(&task).unwrap();
+        assert_eq!(recreated_notices(&task), 1, "after {operation}");
+    }
+}
+
+#[test]
+fn reserves_nothing_when_the_ledger_cannot_be_added_to() {
+    let task = task();
+    let ledger = task.home.ledger_file();
+    fs::write(&ledger, "").unwrap();
+    fs::set_permissions(&ledger, fs::Permissions::from_mode(0o400)).unwrap();
+    let before = task.tree();
+    let result = create(&task);
+    assert!(
+        matches!(
+            result,
+            Err(Error::Home(home::Error::LedgerUnwritable { .. }))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(marker(&task), None);
+    assert!(!snapshot::snapshot_folder(&project_folder(&task)).exists());
+    assert_eq!(task.tree(), before);
 }

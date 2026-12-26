@@ -155,6 +155,9 @@ pub(super) enum Write {
     Event(Event),
     /// Replaces `task.json`.
     TaskData(Box<TaskData>),
+    /// Moves a finished snapshot into place, under the project lock (FR-BRD-021). It is not in
+    /// the task folder, but it keeps its place in the order of the writes.
+    Snapshot { work: PathBuf, ready: Box<Marker> },
 }
 
 /// The writes of an action in the order that survives a stop between any two of them.
@@ -328,6 +331,13 @@ impl Actions<'_> {
         match write {
             Write::Event(event) => History::append(&task.folder, task_lock, self.now(), event)?,
             Write::TaskData(data) => data.write(&task.folder, task_lock)?,
+            Write::Snapshot { work, ready } => {
+                let project = task.project.clone();
+                let project_lock = self.acquire(&Lock::Project { project })?;
+                let project_folder = self.home.project_folder(&task.project);
+                snapshot::publish(&work, &project_folder, &ready, &project_lock)?;
+                self.discard(Discarded::Trash(project_folder));
+            }
             Write::File { name, content } => {
                 let path = self.path(task, &name)?;
                 path.parent()

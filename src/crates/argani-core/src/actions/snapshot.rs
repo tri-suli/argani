@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::factory::{ClaimFile, SessionId};
 use crate::home::{Event, FoundTask, History, Project, TaskCode, TaskData, request_title};
+use crate::ledger;
 use crate::snapshot::{self, Marker, Status};
 use crate::stage::{self, Stage};
 
@@ -37,6 +38,8 @@ pub enum SnapshotOutcome {
 struct Builds {
     current_started: bool,
     earlier_ran: bool,
+    /// `snapshot-recreated` is in the history and no Build has run since.
+    warned: bool,
 }
 
 impl Actions<'_> {
@@ -91,6 +94,13 @@ impl Actions<'_> {
                 };
                 let builds = self.builds(task, current.snapshot.revision())?;
                 recreated = builds.earlier_ran;
+                // Before the snapshot is published, so that no stop can lose it.
+                let notice = (recreated && !builds.warned).then(|| {
+                    Write::Event(Event::Notice {
+                        key: key::SNAPSHOT_RECREATED.name().to_owned(),
+                        criteria: None,
+                    })
+                });
                 let work = self.home.root().join(WORK_FOLDERS);
                 let work = work.join(marker.work_dir.as_deref().unwrap_or_default());
                 let ready = Marker {
@@ -100,17 +110,12 @@ impl Actions<'_> {
                     size_bytes: Some(size),
                     ..marker
                 };
-                let project_lock = self.project_lock(task)?;
-                snapshot::publish(&work, &project_folder, &ready, &project_lock)?;
-                self.discard(Discarded::Trash(project_folder.clone()));
-                let notice = recreated.then(|| {
-                    Write::Event(Event::Notice {
-                        key: key::SNAPSHOT_RECREATED.name().to_owned(),
-                        criteria: None,
-                    })
-                });
+                let publish = Write::Snapshot {
+                    work,
+                    ready: Box::new(ready),
+                };
                 Ok(Plan {
-                    writes: notice.into_iter().collect(),
+                    writes: notice.into_iter().chain([publish]).collect(),
                     ..Plan::default()
                 })
             },
@@ -163,6 +168,7 @@ impl Actions<'_> {
                 }
                 .into());
             }
+            ledger::ensure_writable(self.home)?;
             snapshot::remove(&project_folder, &project_lock)?;
             self.discard(Discarded::Trash(project_folder.clone()));
         }
@@ -186,6 +192,8 @@ impl Actions<'_> {
             size_bytes: None,
             other: own.map(|marker| marker.other.clone()).unwrap_or_default(),
         };
+        // Before the first write, as every action does (FR-ARC-004).
+        ledger::ensure_writable(self.home)?;
         marker.write(&project_folder)?;
         // The folder of the run that left the old reservation, or of the one that was removed.
         if let Some(old) = found.and_then(|marker| marker.work_dir) {
@@ -239,6 +247,16 @@ impl Actions<'_> {
 
     fn builds(&self, task: &FoundTask, revision: u32) -> Result<Builds> {
         let history = History::read(&task.folder)?;
+        let warned = history
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match &entry.event {
+                Event::Notice { key: of, .. } if of == key::SNAPSHOT_RECREATED.name() => Some(true),
+                Event::Run(record) if record.run.step.role == BUILDER => Some(false),
+                _ => None,
+            })
+            .unwrap_or(false);
         let mut runs: Vec<(String, u32)> = history
             .entries
             .into_iter()
@@ -257,6 +275,7 @@ impl Actions<'_> {
         Ok(Builds {
             current_started: builder(&|of| of == revision),
             earlier_ran: builder(&|of| of < revision),
+            warned,
         })
     }
 }

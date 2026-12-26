@@ -16,12 +16,19 @@ use serde_json::{Value, json};
 #[allow(dead_code)]
 #[path = "../../../app/cli/arguments.rs"]
 mod arguments;
+#[path = "cli/actions.rs"]
 mod cli_actions;
+#[path = "cli/board.rs"]
 mod cli_board;
+#[path = "cli/command.rs"]
 mod cli_command;
+#[path = "cli/factory.rs"]
 mod cli_factory;
+#[path = "cli/help.rs"]
 mod cli_help;
+#[path = "cli/project.rs"]
 mod cli_project;
+#[path = "cli/task.rs"]
 mod cli_task;
 #[path = "../../../app/cli/pending.rs"]
 mod pending;

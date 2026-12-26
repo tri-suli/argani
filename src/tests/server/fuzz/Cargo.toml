@@ -160,3 +160,24 @@ path = "fuzz_targets/hook_input_parser.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "answer_parser"
+path = "fuzz_targets/answer_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "command_text_parser"
+path = "fuzz_targets/command_text_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "agent_input_parser"
+path = "fuzz_targets/agent_input_parser.rs"
+test = false
+doc = false
+bench = false

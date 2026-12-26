@@ -74,10 +74,18 @@ impl Project {
 
     /// The `timeLimits` value for the risk of a task, in minutes.
     pub fn time_limit_minutes(&self, risk: Risk) -> u64 {
-        let index = risk as usize;
+        self.time_limit_at(risk as usize)
+    }
+
+    /// The limit that only the human may pass, in minutes.
+    pub fn time_limit_maximum(&self) -> u64 {
+        self.time_limit_at(rules::RISKS.len())
+    }
+
+    fn time_limit_at(&self, index: usize) -> u64 {
         let own = self
             .setting("timeLimits")
-            .and_then(|limits| limits.get(rules::RISKS[index]))
+            .and_then(|limits| limits.get(rules::LIMIT_KEYS[index]))
             .and_then(Value::as_str);
         rules::minutes(own.unwrap_or(rules::DEFAULT_LIMITS[index])).unwrap_or_default()
     }

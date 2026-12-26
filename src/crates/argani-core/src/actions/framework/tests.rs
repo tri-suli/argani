@@ -200,6 +200,7 @@ fn records_the_column_of_a_task_that_waits_for_its_decision() {
 fn run(action: &str, actions: &Actions<'_>, task: &FoundTask) -> super::Result<Stage> {
     match action {
         "cancel" => actions.cancel(task, None, Via::Cli),
+        "time-limit" => actions.change_time_limit(task, None, "45m", "more work"),
         "rework" => actions.rework(task, "Use one column"),
         "approve" => actions.approve(task, Target::Spec, None, &environment()),
         _ => actions.sync(task, None),
@@ -224,6 +225,7 @@ fn leaves_whole_files_after_a_stop_after_any_file_operation() {
     for (action, folder) in [
         ("cancel", Folder::built(&[])),
         ("rework", Folder::clean()),
+        ("time-limit", Folder::spec_approved()),
         ("approve", Folder::spec_approved().with("spec.md", draft)),
         ("sync", Folder::second_round("CHANGES", "PASS")),
     ] {

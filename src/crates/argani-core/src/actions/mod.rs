@@ -9,6 +9,7 @@ pub mod redaction;
 mod spec_check;
 #[cfg(test)]
 mod testing;
+mod time_limit;
 mod waiting;
 
 pub use direction::{Target, Via};

@@ -49,6 +49,9 @@ pub enum Refusal {
         task: TaskCode,
         problem: TaskProblem,
     },
+    TimeLimitReasonMissing {
+        task: TaskCode,
+    },
     /// The same action of the task holds its work marker.
     ActionRunning {
         task: TaskCode,
@@ -74,6 +77,7 @@ impl Refusal {
             Self::NotAllowed { .. } => key::ACTION_NOT_ALLOWED,
             Self::ReworkNoReview { .. } => key::REWORK_NO_REVIEW,
             Self::NoteMissing => key::USAGE,
+            Self::TimeLimitReasonMissing { .. } => key::TIME_LIMIT_REASON_MISSING,
             Self::Unreadable { .. } => key::TASK_UNREADABLE,
             Self::ActionRunning { .. } => key::ACTION_RUNNING,
             Self::NotWaiting { .. } => key::TASK_NOT_WAITING,

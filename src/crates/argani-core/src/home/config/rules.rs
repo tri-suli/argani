@@ -68,7 +68,7 @@ const AGENT_ROLES: [&str; 6] = [
 ];
 const MODEL_TIERS: [&str; 4] = ["haiku", "sonnet", "opus", "inherit"];
 pub(super) const RISKS: [&str; 3] = ["low", "medium", "high"];
-const LIMIT_KEYS: [&str; 4] = ["low", "medium", "high", "maximum"];
+pub(super) const LIMIT_KEYS: [&str; 4] = ["low", "medium", "high", "maximum"];
 pub(super) const DEFAULT_LIMITS: [&str; 4] = ["30m", "60m", "120m", "240m"];
 const APPROVAL_POINTS: [&str; 3] = ["intent", "spec", "handover"];
 const BUILT_IN_REASONS: [&str; 3] = ["external-device", "privileged-access", "credentials"];

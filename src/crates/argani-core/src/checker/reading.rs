@@ -6,6 +6,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::home::Risk;
+
 use super::approvable::{self, Approval};
 use super::artifact::positive;
 use super::document::{Document, field};
@@ -246,6 +248,18 @@ pub(crate) fn choice(block: &str) -> (Option<String>, usize) {
         .map(str::to_owned);
     let options = lines.filter(|line| questions::numbered(&line.text).is_some());
     (kind, options.count())
+}
+
+/// The `Risk:` of an approved intent.
+pub(crate) fn approved_risk(intent: &str) -> Option<Risk> {
+    let document = Document::read(intent);
+    approvable::approval(&document).filter(|approval| *approval != Approval::Draft)?;
+    match document.head_values("Risk")[..] {
+        [(_, "low")] => Some(Risk::Low),
+        [(_, "medium")] => Some(Risk::Medium),
+        [(_, "high")] => Some(Risk::High),
+        _ => None,
+    }
 }
 
 /// The `Cause:` of `spec-check.md`.

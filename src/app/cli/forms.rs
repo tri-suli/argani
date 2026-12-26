@@ -1,6 +1,8 @@
 //! The form of every subcommand, for the `usage` message and for the names in messages and events.
 //! `clap` errors carry no context here, so argv is matched against this table (FR-TEC-007).
 
+use std::path::{Path, PathBuf};
+
 /// A form that a person types as a slash command (PRD-02 section 10.1).
 struct Skill {
     command: &'static str,
@@ -196,6 +198,7 @@ pub struct Matched {
     group: Option<&'static str>,
     action: Option<&'static str>,
     from_skill: bool,
+    directory: Option<PathBuf>,
 }
 
 /// The longest group and action that the first two words of `arguments` name. `arguments`
@@ -218,7 +221,14 @@ pub fn matched(arguments: &[String]) -> Matched {
             .filter_map(|row| row.action)
             .find(|action| action == word)
     });
+    let after_option = arguments.iter().skip_while(|word| *word != "--dir").nth(1);
+    let directory = arguments
+        .iter()
+        .find_map(|word| word.strip_prefix("--dir="))
+        .or(after_option.map(String::as_str))
+        .map(PathBuf::from);
     Matched {
+        directory,
         group,
         action,
         from_skill: arguments.iter().any(|word| word == "--from-skill"),
@@ -226,6 +236,12 @@ pub fn matched(arguments: &[String]) -> Matched {
 }
 
 impl Matched {
+    /// The value of `--dir`, which also decides the language of the messages. Taken from argv,
+    /// so that it is known when the arguments are wrong.
+    pub fn directory(&self) -> Option<&Path> {
+        self.directory.as_deref()
+    }
+
     /// The name in messages and events, such as `task sync`; never taken from the input.
     pub fn name(&self) -> String {
         match (self.group, self.action) {

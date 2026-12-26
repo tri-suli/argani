@@ -97,9 +97,9 @@ fn contained(name: &str, run: impl FnOnce() -> Answer) -> Answer {
 
 fn answer(parsed: Result<Arguments, clap::Error>, matched: Matched) -> Answer {
     let home = call::locate_home();
-    let language = home
-        .as_ref()
-        .map_or(Language::En, |home| call::language_of(home, None));
+    let language = home.as_ref().map_or(Language::En, |home| {
+        call::language_of(home, matched.directory())
+    });
     let command = match parsed {
         Ok(arguments) => arguments.command,
         Err(error) => {
@@ -124,7 +124,9 @@ fn answer(parsed: Result<Arguments, clap::Error>, matched: Matched) -> Answer {
     };
     let mut call = Call::new(home, matched);
     argani_platform::panic_point("core");
-    subcommand(command, &mut call).unwrap_or_else(|refusal| refusal)
+    call.check_path()
+        .and_then(|()| subcommand(command, &mut call))
+        .unwrap_or_else(|refusal| refusal)
 }
 
 /// `office` checks the home itself, because stopping it asks for less (FR-BRD-001).

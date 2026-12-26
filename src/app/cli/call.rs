@@ -110,7 +110,7 @@ pub fn internal_error(
 impl Call {
     pub fn new(home: ArganiHome, matched: Matched) -> Self {
         Self {
-            language: language_of(&home, None),
+            language: language_of(&home, matched.directory()),
             name: matched.name(),
             home,
             matched,
@@ -124,6 +124,18 @@ impl Call {
     /// What stopped the action.
     pub fn failed(&self, error: &home::Error) -> Answer {
         report::core(self.language, error, Some(&self.home), &self.name)
+    }
+
+    /// Answers and data files hold paths of the home as text, so every subcommand but `hook`
+    /// refuses a home whose path is not UTF-8.
+    pub fn check_path(&self) -> Result<(), Answer> {
+        if self.home.root().to_str().is_some() {
+            return Ok(());
+        }
+        Err(self.failed(&home::Error::Io {
+            path: self.home.root().to_owned(),
+            source: std::io::ErrorKind::InvalidData.into(),
+        }))
     }
 
     pub fn check_home(&self) -> Result<(), Answer> {

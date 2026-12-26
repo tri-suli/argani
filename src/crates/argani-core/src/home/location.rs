@@ -167,8 +167,10 @@ impl ArganiHome {
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
+    use serde_json::json;
+
     use super::*;
-    use crate::home::testing::{home, tree};
+    use crate::home::testing::{directory, home, register, tree};
 
     fn located(variable: &str) -> Result<ArganiHome> {
         ArganiHome::locate(Some(OsStr::new(variable)), Some(Path::new("/home/ana")))
@@ -280,6 +282,40 @@ mod tests {
             assert!(home.is_restricted());
             assert_eq!(tree(folder.path()), before);
         }
+    }
+
+    // req: FR-BRD-024 AC 2
+    #[test]
+    fn registers_nothing_in_a_home_that_holds_only_old_events() {
+        let (folder, home) = home();
+        let events = home.root().join("events");
+        fs::create_dir_all(&events).unwrap();
+        fs::write(events.join("2026-01-01.jsonl"), "old").unwrap();
+        let web = directory(folder.path(), "web");
+        let before = tree(folder.path());
+
+        let error = register(&home, "web", "WEB", &web, json!({})).err();
+
+        assert_eq!(error.and_then(|e| e.key()), Some(key::HOME_LEGACY_DATA));
+        assert_eq!(tree(folder.path()), before);
+    }
+
+    // req: FR-BRD-024 AC 3
+    #[test]
+    fn makes_a_new_home_beside_a_renamed_old_one() {
+        let (folder, home) = home();
+        let answers = home.root().join("projects/web/tasks/a/answers.md");
+        fs::create_dir_all(answers.parent().unwrap()).unwrap();
+        fs::write(&answers, "old").unwrap();
+        let renamed = folder.path().join("argani-old");
+        fs::rename(home.root(), &renamed).unwrap();
+        let web = directory(folder.path(), "web");
+        let before = tree(&renamed);
+
+        register(&home, "web", "WEB", &web, json!({})).unwrap();
+
+        assert_eq!(home.check().unwrap(), HomeState::Current);
+        assert_eq!(tree(&renamed), before);
     }
 
     #[test]

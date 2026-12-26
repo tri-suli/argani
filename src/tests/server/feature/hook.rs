@@ -289,7 +289,7 @@ fn does_nothing_with_a_home_variable_it_cannot_use() {
     assert_eq!(fixture.files(), before);
 }
 
-// req: FR-HOK-001 AC 6
+// req: FR-HOK-001 AC 6, FR-BRD-001 AC 5
 #[test]
 fn refuses_only_writes_into_a_home_that_must_not_be_written() {
     for (home_file, only_office) in [

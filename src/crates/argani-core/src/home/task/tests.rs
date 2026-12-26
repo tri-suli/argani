@@ -80,7 +80,7 @@ fn ledger(home: &ArganiHome) -> Vec<Value> {
         .collect()
 }
 
-// req: FR-BRD-007 AC 1
+// req: FR-BRD-007 AC 1, FR-BRD-009 AC 1
 #[test]
 fn creates_the_next_task_with_its_files() -> Result<()> {
     let (_folder, home, directory) = web();
@@ -464,6 +464,46 @@ fn corrects_a_link_and_remembers_that_a_person_did() -> Result<()> {
     assert_eq!(data.continues, None);
     assert!(data.continues_edited);
     assert!(!data.record_detected_link(&origin, LinkKind::Fix, "again")?);
+    Ok(())
+}
+
+// req: FR-ART-002 AC 2
+#[test]
+fn pads_the_number_of_the_folder_to_two_digits() -> Result<()> {
+    let (_folder, home, directory) = web();
+    for name in ["satu", "dua"] {
+        create(&home, &directory, name)?;
+    }
+
+    let task = create(&home, &directory, "Tambah halaman kontak")?;
+
+    assert_eq!(task.code.to_string(), "WEB-3");
+    assert_eq!(task.folder, folder_of(&home, "03-tambah-halaman-kontak"));
+    assert!(task.folder.is_dir());
+    Ok(())
+}
+
+// req: FR-BRD-010 AC 8
+#[test]
+fn removes_a_link_to_an_origin_whose_folder_was_deleted() -> Result<()> {
+    let (_folder, home, directory) = web();
+    let origin = create(&home, &directory, "origin")?;
+    let task = create(&home, &directory, "next")?;
+    let project = home.project("web")?;
+    let checked = home.check_origin(&project, &origin.code, Some(&task.code), &|_| true)?;
+    let locks = locks(&home);
+    let lock = task_lock(&locks, task.code.number);
+    let mut data = TaskData::read(&task.folder, &task.code)?;
+    data.add_link(&checked, LinkKind::Fix)?;
+    data.write(&task.folder, &lock)?;
+    fs::remove_dir_all(&origin.folder).unwrap();
+
+    let other = data.remove_link(&code("WEB-11")).err();
+    assert_eq!(other.and_then(|e| e.key()), Some(key::TASK_LINK_NOT_FOUND));
+    data.remove_link(&origin.code)?;
+    data.write(&task.folder, &lock)?;
+
+    assert_eq!(TaskData::read(&task.folder, &task.code)?.continues, None);
     Ok(())
 }
 

@@ -30,6 +30,7 @@ fn stored(home: &ArganiHome, name: &str) -> Value {
     serde_json::from_slice(&fs::read(home.project_file(name)).unwrap()).unwrap()
 }
 
+// req: FR-BRD-002 AC 1
 #[test]
 fn registers_the_real_path_and_leaves_the_directory_alone() -> Result<()> {
     let (folder, home) = home();
@@ -51,6 +52,23 @@ fn registers_the_real_path_and_leaves_the_directory_alone() -> Result<()> {
     Ok(())
 }
 
+// req: FR-BRD-001 AC 1
+#[test]
+fn creates_a_private_argani_home_with_the_first_project() -> Result<()> {
+    let (folder, home) = home();
+    let web = directory(folder.path(), "web");
+    assert!(!home.root().exists());
+
+    register(&home, "web", "WEB", &web, json!({}))?;
+
+    let mode = fs::metadata(home.root()).map(|m| m.permissions().mode() & 0o777);
+    assert_eq!(mode.ok(), Some(0o700));
+    let written = fs::read_to_string(home.root().join("home.json")).unwrap();
+    assert!(written.starts_with("{\"schemaVersion\":1,"), "{written}");
+    assert!(home.root().join("projects").is_dir() && home.root().join("events").is_dir());
+    Ok(())
+}
+
 #[test]
 fn stores_the_directory_in_composed_form() -> Result<()> {
     let (folder, home) = home();
@@ -63,6 +81,7 @@ fn stores_the_directory_in_composed_form() -> Result<()> {
     Ok(())
 }
 
+// req: FR-BRD-002 AC 2
 #[test]
 fn adds_a_directory_without_changing_another_key() -> Result<()> {
     let (folder, home) = home();
@@ -143,13 +162,17 @@ fn refuses_a_directory_that_holds_the_argani_home() {
 
         let text = violations(error).join("; ");
         assert!(
-            text.ends_with("is, is inside, or contains the argani home"),
+            text.starts_with("key paths: ")
+                && text.ends_with("is, is inside, or contains the argani home"),
             "{text}"
         );
     }
     assert!(tree(&home.root().join("projects")).is_empty());
     assert!(!home.project_folder("web").exists());
-    assert!(before.keys().all(|path| path.exists()));
+    let mut after = tree(home.root());
+    // The lock of the registry stays behind.
+    after.retain(|path, _| !path.starts_with(home.root().join("locks")));
+    assert_eq!(after, before);
 }
 
 // req: FR-BRD-004 AC 1

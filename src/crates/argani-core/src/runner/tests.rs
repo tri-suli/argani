@@ -335,7 +335,7 @@ fn names_the_process_type(source: &str) -> bool {
         })
 }
 
-// req: FR-ARC-013 AC 2
+// req: FR-ARC-013 AC 2, FR-TEC-006 AC 2
 #[test]
 fn no_other_product_code_starts_a_program() -> io::Result<()> {
     assert!(names_the_process_type(

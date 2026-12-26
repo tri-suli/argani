@@ -1446,6 +1446,10 @@ fn a_snapshot_is_made_and_compared_without_running_git() {
     fs::write(&git, "#!/bin/sh\n: > \"$0.ran\"\n").unwrap();
     fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
 
+    // It does record: a folder that forbids execution would pass the test for nothing.
+    assert!(Command::new(&git).status().unwrap().success());
+    fs::remove_file(folder.path().join("git.ran")).unwrap();
+
     rerun_the_first_test(folder.path().as_os_str());
 
     assert!(!folder.path().join("git.ran").exists());

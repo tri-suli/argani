@@ -7,6 +7,7 @@ use argani_messages::{Key, Language, cause_action, key, shown};
 use serde_json::{Map, Value};
 
 use super::result::{Message, ResultKind, Role, output_line, result_of};
+use super::write::Aftermath;
 
 pub struct Answer {
     pub result: ResultKind,
@@ -14,6 +15,8 @@ pub struct Answer {
     pub data: Map<String, Value>,
     /// The display form of the messages, for the three commands that a person types.
     shown: Vec<String>,
+    /// What a write action left for after the output.
+    pub aftermath: Option<Box<Aftermath>>,
 }
 
 impl Answer {
@@ -23,6 +26,7 @@ impl Answer {
             messages: Vec::new(),
             data: Map::new(),
             shown: Vec::new(),
+            aftermath: None,
         }
     }
 

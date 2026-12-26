@@ -2,16 +2,17 @@
 
 use std::path::{Path, PathBuf};
 
+use argani_core::factory::CLAIM_HELD_FOR;
 use argani_core::home::{
-    self, ArganiHome, Error, PROJECT_SCHEMA_VERSION, RegistryProblem, SCHEMA_VERSION, Unreadable,
-    Violation,
+    self, ArganiHome, Error, PROJECT_SCHEMA_VERSION, RegistryProblem, SCHEMA_VERSION, Timestamp,
+    Unreadable, Violation,
 };
 use argani_messages::{Language, key, label};
 use argani_platform::clock;
 use argani_platform::lock::{LockError, WAIT_LIMIT};
 
 use super::answer::Answer;
-use super::call::internal_error;
+use super::call::{Call, internal_error};
 use super::forms::Matched;
 use super::result::{Role, lock_error_key, result_of};
 
@@ -25,6 +26,17 @@ pub fn io_error(language: Language, file: &str, problem: &std::io::Error) -> Ans
     let problem = problem.to_string();
     let values = [("file", file), ("problem", problem.as_str())];
     Answer::report(language, key::IO_ERROR, Role::Cause, &values)
+}
+
+/// An internal error that names the source line `location`.
+pub fn internal(language: Language, call: &Call, location: &str) -> Answer {
+    internal_error(
+        Some(&call.home),
+        language,
+        &call.name,
+        location,
+        clock::now(),
+    )
 }
 
 /// The catalog entry of `error` with its values. An error without one is an internal error.
@@ -118,6 +130,48 @@ pub fn core(
                 .each_ref()
                 .map(|(name, value)| (*name, value.as_str()));
             Answer::report(language, lock_error_key(error), Role::Cause, &values)
+        }
+        Error::TaskExists { task, slug } => report(&[("task", &task.to_string()), ("slug", slug)]),
+        Error::SlugNotDerivable => report(&[]),
+        // The catalog has no words for what is wrong with the origin.
+        Error::FixesOriginInvalid { task } => {
+            let task = task.to_string();
+            report(&[("task", &task), ("problem", &task)])
+        }
+        Error::TaskDataInvalid { task, file } => {
+            let task = task.to_string();
+            let file = shown(file);
+            let values = [("task", task.as_str()), ("file", &file)];
+            let fix = label(language, key::TASK_DATA_INVALID_FIX_TASK_FILE, &values);
+            report(&[
+                ("task", &task),
+                ("file", &file),
+                ("problem", "-"),
+                ("fix", &fix.unwrap_or_default()),
+            ])
+        }
+        Error::SplitOrderCycle { task, cycle } => {
+            let cycle: Vec<String> = cycle.iter().map(u32::to_string).collect();
+            report(&[("task", &task.to_string()), ("cycle", &cycle.join(", "))])
+        }
+        Error::TaskBusy {
+            task,
+            claimed_at,
+            last_activity,
+        } => {
+            let expiry = Timestamp::from(last_activity.time() + CLAIM_HELD_FOR);
+            report(&[
+                ("task", &task.to_string()),
+                ("claimedAt", &claimed_at.to_seconds()),
+                ("lastActivity", &last_activity.to_seconds()),
+                ("claimExpiry", &expiry.to_seconds()),
+            ])
+        }
+        Error::TaskTakenOver { task, time } => {
+            report(&[("task", &task.to_string()), ("time", &time.to_seconds())])
+        }
+        Error::LedgerUnwritable { file, source } | Error::IndexUnwritable { file, source } => {
+            report(&[("file", &shown(file)), ("problem", &source.to_string())])
         }
         // No subcommand that is built can meet the others.
         _ => internal(),

@@ -1,8 +1,48 @@
-//! `argani check`: checks one artifact.
+//! `argani check`: checks one artifact as its writer must (FR-ART-019, FR-ARC-024).
+
+use argani_core::checker::Violation;
+use argani_core::home::{FoundTask, TaskSnapshot};
+use argani_core::stage::check_artifact;
+use serde_json::{Value, json};
 
 use crate::cli::answer::Answer;
 use crate::cli::call::Call;
+use crate::cli::environment::with_environment;
+use crate::cli::refusal;
+use crate::cli::result::ResultKind;
 
-pub fn run(call: &Call) -> Answer {
-    call.not_built()
+pub fn run(call: &Call, task: &FoundTask, file: &str) -> Answer {
+    let read = call
+        .home
+        .project(&task.project)
+        .and_then(|project| Ok((project, TaskSnapshot::read(&task.folder)?)));
+    let (project, snapshot) = match read {
+        Ok(read) => read,
+        Err(error) => return call.failed(&error),
+    };
+    let found = with_environment(task, |environment| {
+        check_artifact(&snapshot, &project, file, environment)
+    });
+    let Some(violations) = found else {
+        return call.usage();
+    };
+    let mut answer = if violations.is_empty() {
+        Answer::new(ResultKind::Ok)
+    } else {
+        let command = format!("argani check {} {file}", task.code);
+        refusal::violations(call.language, &violations, &command)
+    };
+    let listed: Vec<Value> = violations.iter().map(|found| listed(call, found)).collect();
+    answer.data.insert("violations".to_owned(), json!(listed));
+    answer
+}
+
+fn listed(call: &Call, found: &Violation) -> Value {
+    json!({
+        "rule": found.key.name(),
+        "file": found.file,
+        "line": found.line,
+        "criterion": found.ac.map(|number| format!("AC-{number}")),
+        "text": found.message(call.language),
+    })
 }

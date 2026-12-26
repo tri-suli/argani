@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use argani_core::events::{Envelope, Source};
 use argani_core::guard::project_info;
-use argani_core::home::{self, ArganiHome, TaskCode};
+use argani_core::home::{self, ArganiHome, FoundTask, TaskCode};
 use argani_messages::{Language, key};
 use argani_platform::clock;
 use serde_json::{Map, json};
@@ -201,7 +201,7 @@ impl Call {
     }
 
     /// Finds the task of `argument` by code or slug, and takes over the language of its project.
-    pub fn task(&mut self, argument: &TaskArgument) -> Result<(), Answer> {
+    pub fn task(&mut self, argument: &TaskArgument) -> Result<FoundTask, Answer> {
         let directory = match &argument.directory.dir {
             Some(directory) => directory.clone(),
             None => std::env::current_dir().unwrap_or_default(),
@@ -220,7 +220,7 @@ impl Call {
             .find_task(&argument.task, session.as_deref())
             .map_err(|error| self.failed(&error))?;
         self.language = project_info(&self.home, &found.project).language;
-        Ok(())
+        Ok(found)
     }
 
     /// The answer of a subcommand whose action is not built.

@@ -16,9 +16,11 @@ use serde_json::{Value, json};
 #[allow(dead_code)]
 #[path = "../../../app/cli/arguments.rs"]
 mod arguments;
+mod cli_actions;
 mod cli_board;
 mod cli_help;
 mod cli_project;
+mod cli_task;
 #[path = "../../../app/cli/pending.rs"]
 mod pending;
 
@@ -197,10 +199,21 @@ fn every_subcommand() -> Vec<(Vec<&'static str>, &'static str)> {
     for action in ["step", "release"] {
         calls.push((vec!["factory", action, "WEB-12", "--session", SESSION], ""));
     }
-    for action in ["report-run", "split", "time-limit", "record-link"] {
+    for (action, input) in [
+        ("report-run", "{}"),
+        (
+            "split",
+            r#"{"parts":[],"cannotSplit":"x","criteriaCount":14}"#,
+        ),
+        ("time-limit", r#"{"limit":"90m","reason":"x"}"#),
+        (
+            "record-link",
+            r#"{"code":"WEB-7","kind":"fix","reason":"x"}"#,
+        ),
+    ] {
         calls.push((
             vec!["factory", action, "WEB-12", "--session", SESSION],
-            "{}",
+            input,
         ));
     }
     for action in [
@@ -435,7 +448,7 @@ fn finds_the_task_by_code_or_slug() {
     let fixture = Fixture::new();
 
     for task in ["web-12", "contact"] {
-        assert_eq!(fixture.json(&["task", "sync", task], "").0, 4, "{task}");
+        assert_eq!(fixture.json(&["task", "sync", task], "").0, 0, "{task}");
     }
     let (exit, value) = fixture.json(&["task", "sync", "WEB-99"], "");
     assert_eq!((exit, key(&value)), (3, "task-not-found"));
@@ -445,15 +458,24 @@ fn finds_the_task_by_code_or_slug() {
     assert_eq!((exit, key(&value)), (3, "project-not-registered"));
     // A code names the task from anywhere.
     let code = fixture.json(&["task", "sync", "WEB-12", "--dir", &outside], "");
-    assert_eq!(code.0, 4);
+    assert_eq!(code.0, 0);
 }
+
+const BUILT: [&[&str]; 6] = [
+    &["board"],
+    &["check"],
+    &["project", "register"],
+    &["task", "sync"],
+    &["task", "approve"],
+    &["task", "create-snapshot"],
+];
 
 #[test]
 fn answers_an_action_that_is_not_built_with_an_internal_error_and_writes_no_data() {
     let fixture = Fixture::new();
     for (arguments, input) in every_subcommand() {
         // These are built.
-        if arguments == ["board"] || arguments == ["project", "register"] {
+        if BUILT.iter().any(|built| arguments.starts_with(built)) {
             continue;
         }
         let before = fixture.files();
@@ -850,7 +872,8 @@ fn warns_on_standard_error_when_the_event_log_cannot_be_written() {
     let events = fixture.home().join("events");
     fs::set_permissions(&events, fs::Permissions::from_mode(0o500)).unwrap();
 
-    let output = fixture.call(&["task", "sync", "WEB-12"], b"");
+    let unbuilt = ["task", "open-round", "WEB-12", "--session", SESSION];
+    let output = fixture.call(&unbuilt, b"");
 
     fs::set_permissions(&events, fs::Permissions::from_mode(0o700)).unwrap();
     let (exit, value) = line(&output);
@@ -906,7 +929,8 @@ fn speaks_the_language_of_the_project_of_the_task() {
     let fixture = Fixture::new();
     let outside = fixture.root.display().to_string();
 
-    let (_, value) = fixture.json(&["task", "sync", "WEB-12", "--dir", &outside], "");
+    let arguments = ["task", "open-round", "WEB-12", "--session", SESSION];
+    let (_, value) = fixture.json(&[&arguments[..], &["--dir", &outside]].concat(), "");
 
     assert!(message(&value).contains("galat internal"), "{value}");
 }

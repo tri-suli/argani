@@ -73,10 +73,15 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
             let matched = forms::matched(&words);
             let as_shown = matched.is_shown();
             let directory = matched.directory().map(Path::to_owned);
-            contained(&matched.name(), directory.as_deref(), || {
+            let mut answer = contained(&matched.name(), directory.as_deref(), || {
                 answer(parsed, matched)
-            })
-            .print(as_shown)
+            });
+            let exit = answer.print(as_shown);
+            // After the output, also of an action that failed (FR-ARC-004 step 8).
+            if let Some(aftermath) = answer.aftermath.take() {
+                aftermath.run();
+            }
+            exit
         }
     }
 }
@@ -164,13 +169,13 @@ fn subcommand(command: Subcommands, call: &mut Call) -> Result<Answer, Answer> {
         } => {
             // Refused before anything of it is read (FR-ARC-024).
             if [&task, &file]
-                .into_iter()
+                .iter()
                 .any(|word| is_path(word, call.home.root()))
             {
                 return Err(call.usage());
             }
-            call.task(&TaskArgument { task, directory })?;
-            commands::check::run(call)
+            let found = call.task(&TaskArgument { task, directory })?;
+            commands::check::run(call, &found, &file)
         }
         Subcommands::Project { action } => project(action, call)?,
         Subcommands::Board {
@@ -254,20 +259,25 @@ fn task(action: Task, call: &mut Call) -> Result<Answer, Answer> {
             commands::task::wait::run(call)
         }
         Task::Sync(claimable) => {
-            call.task(&claimable.task)?;
-            commands::task::sync::run(call)
+            let found = call.task(&claimable.task)?;
+            commands::task::sync::run(call, &found, claimable.session.as_deref())
         }
         Task::FromText { from_skill, .. } => {
             call.required_text(from_skill)?;
             commands::task::command::run(call)
         }
-        Task::Approve { task, .. } => {
-            call.task(&task)?;
-            commands::task::approve::run(call)
+        Task::Approve {
+            task,
+            gate,
+            session,
+            ..
+        } => {
+            let found = call.task(&task)?;
+            commands::task::approve::run(call, &found, gate, session.as_deref())
         }
         Task::CreateSnapshot(claimed) => {
-            call.task(&claimed.task)?;
-            commands::task::create_snapshot::run(call)
+            let found = call.task(&claimed.task)?;
+            commands::task::create_snapshot::run(call, &found, &claimed.session)
         }
         Task::OpenRound(claimed) => {
             call.task(&claimed.task)?;

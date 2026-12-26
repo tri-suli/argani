@@ -148,14 +148,16 @@ fn answer(call: &Call, task: &FoundTask, command: &Text<'_>) -> Answer {
             }
         };
         let cancels = matches!(said, Said::Cancel);
+        // Only an approval looks at the working directory, for the commands of the criteria.
+        let approves = matches!(said, Said::Approve);
         let reply = Reply {
             visit: visit.or(fitting.map(|open| open.number)),
             reply: said,
             via: Via::Cli,
         };
-        match with_environment(task, |environment| {
+        match with_environment(task, approves, |environment| {
             actions.answer(task, &reply, environment)
-        }) {
+        })? {
             Ok(_) if cancels => Ok(Answered::Cancelled),
             Ok(stage) => Ok(Answered::Recorded(stage)),
             Err(Error::Refused(Refusal::AnswerInvalid { question, problem })) => {

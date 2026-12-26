@@ -24,11 +24,13 @@ pub fn run(call: &Call, task: &FoundTask, file: &str) -> Answer {
         Ok(read) => read,
         Err(error) => return call.failed(&error),
     };
-    let found = with_environment(task, |environment| {
+    let found = with_environment(task, true, |environment| {
         check_artifact(&snapshot, &project, file, environment)
     });
-    let Some(violations) = found else {
-        return call.usage();
+    let violations = match found {
+        Ok(Some(violations)) => violations,
+        Ok(None) => return call.usage(),
+        Err(error) => return call.failed(&error),
     };
     let mut answer = if violations.is_empty() {
         Answer::new(ResultKind::Ok)

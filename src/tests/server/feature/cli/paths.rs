@@ -177,3 +177,42 @@ fn stops_an_action_that_needs_the_directory_of_a_task_without_its_data() {
 
     assert_eq!((exit, key(&value)), (3, "task-data-invalid"), "{value}");
 }
+
+#[test]
+fn approves_and_checks_nothing_of_a_task_without_its_data() {
+    for damage in [None, Some("{")] {
+        let fixture = with_project_files();
+        specified(&fixture, false);
+        put(
+            &fixture,
+            "needs-human.md",
+            "# Needs human: a\n\n## Visit 1\nReason: protocol-approval\n\
+             Stage: needs-spec-approval\nRound: 1\nAsked: 2026-03-01T09:00:00Z\n\
+             Source: spec.md\n- x\n\n",
+        );
+        let file = fixture.task().join("task.json");
+        match damage {
+            Some(content) => fs::write(&file, content).unwrap(),
+            None => fs::remove_file(&file).unwrap(),
+        }
+        let before = [read(&fixture, "spec.md"), read(&fixture, "needs-human.md")];
+        let command = ["task", "command", "--from-skill"];
+
+        for (arguments, input) in [
+            (&["task", "approve", "WEB-12", "spec"][..], ""),
+            (&["check", "WEB-12", "spec.md"][..], ""),
+            (&command[..], "answer WEB-12 APPROVE\n"),
+        ] {
+            let (exit, value) = fixture.json(arguments, input);
+            assert_eq!((exit, key(&value)), (3, "task-data-invalid"), "{value}");
+        }
+        let after = [read(&fixture, "spec.md"), read(&fixture, "needs-human.md")];
+        assert_eq!(after, before);
+
+        // What needs no working directory goes on.
+        let (exit, value) = fixture.json(&["task", "sync", "WEB-12"], "");
+        assert_eq!(exit, 0, "{value}");
+        let (exit, value) = fixture.json(&command, "cancel WEB-12\n");
+        assert_eq!(exit, 0, "{value}");
+    }
+}

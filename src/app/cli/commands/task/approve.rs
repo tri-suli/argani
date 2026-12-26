@@ -30,9 +30,9 @@ pub fn run(call: &Call, task: &FoundTask, gate: ReviseTarget, session: Option<&s
         session,
         &refused,
         |actions| {
-            with_environment(task, |environment| {
+            with_environment(task, true, |environment| {
                 actions.approve(task, target, id.as_ref(), environment)
-            })
+            })?
         },
         |_| {
             let mut answer = Answer::new(ResultKind::Ok);

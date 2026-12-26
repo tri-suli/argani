@@ -1103,10 +1103,7 @@ fn warns_on_standard_error_when_the_event_log_cannot_be_written() {
     let (exit, value) = line(&output);
     assert_eq!((exit, key(&value)), (4, "internal-error"));
     let stderr = text(&output.stderr);
-    let warning = format!(
-        "argani: the event log in {} cannot be written: ",
-        events.display()
-    );
+    let warning = format!("argani: the event log in {:?} cannot be written: ", events);
     assert!(stderr.contains(&warning), "{stderr}");
 }
 
@@ -1615,6 +1612,22 @@ fn speaks_the_language_of_the_project_of_the_directory_option() {
             "{shown}"
         );
     }
+}
+
+#[test]
+fn keeps_the_language_of_the_directory_option_after_a_panic() {
+    let mut fixture = Fixture::new();
+    fixture
+        .environment
+        .push(("ARGANI_TEST_PANIC_AT", "core".to_owned()));
+    let web = fixture.root.join("web").display().to_string();
+
+    let mut command = fixture.command(&["board", "--dir", &web]);
+    command.current_dir(&fixture.root);
+    let (exit, value) = line(&command.output().unwrap());
+
+    assert_eq!((exit, key(&value)), (4, "internal-error"));
+    assert!(message(&value).contains("galat internal"), "{value}");
 }
 
 #[test]

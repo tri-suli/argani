@@ -154,6 +154,7 @@ pub fn label(language: Language, key: Key, values: &[(&str, &str)]) -> Option<St
 /// `state` is one of the `state-*` labels.
 pub fn shown(language: Language, state: Key, key: Key, values: &[(&str, &str)]) -> Option<String> {
     // A value may come from outside: none of its control characters reaches the terminal.
+    // Marks of the writing direction stay: they belong to names in some languages.
     let printable: Vec<(&str, String)> = values
         .iter()
         .map(|(name, value)| (*name, value.replace(char::is_control, " ")))

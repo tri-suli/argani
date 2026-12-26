@@ -94,8 +94,8 @@ pub fn internal_error(
             let events = home.events_folder();
             let _ = writeln!(
                 std::io::stderr(),
-                "argani: the event log in {} cannot be written: {error}",
-                events.display()
+                "argani: the event log in {:?} cannot be written: {error}",
+                events
             );
         }
     }

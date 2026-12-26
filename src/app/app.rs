@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Mutex, PoisonError};
 
@@ -71,13 +72,17 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
         parsed => {
             let matched = forms::matched(&words);
             let as_shown = matched.is_shown();
-            contained(&matched.name(), || answer(parsed, matched)).print(as_shown)
+            let directory = matched.directory().map(Path::to_owned);
+            contained(&matched.name(), directory.as_deref(), || {
+                answer(parsed, matched)
+            })
+            .print(as_shown)
         }
     }
 }
 
 /// The answer of `run`, or `internal-error` when it panics (FR-QAS-027).
-fn contained(name: &str, run: impl FnOnce() -> Answer) -> Answer {
+fn contained(name: &str, directory: Option<&Path>, run: impl FnOnce() -> Answer) -> Answer {
     // The default report holds the text of the panic, which may come from the input.
     panic::set_hook(Box::new(|panic| {
         let location = panic
@@ -89,7 +94,7 @@ fn contained(name: &str, run: impl FnOnce() -> Answer) -> Answer {
         let home = call::locate_home().ok();
         let language = home
             .as_ref()
-            .map_or(Language::En, |home| call::language_of(home, None));
+            .map_or(Language::En, |home| call::language_of(home, directory));
         let location = PANICKED_AT.lock().unwrap_or_else(PoisonError::into_inner);
         call::internal_error(home.as_ref(), language, name, &location, clock::now())
     })

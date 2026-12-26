@@ -1,0 +1,325 @@
+//! What the hooks record (FR-HOK-009 to FR-HOK-013): their events and the activity of claims.
+//! No error of these functions may change a decision of the guard.
+
+use std::io;
+use std::path::Path;
+use std::time::SystemTime;
+
+use serde_json::{Map, Value, json};
+
+use super::{Envelope, Source};
+use crate::guard::{Denial, SessionClaim, TaskPath, project_info, session_claims};
+use crate::home::{ArganiHome, HomeState, Timestamp, Tokens};
+
+const MOST_PATH_CHARACTERS: usize = 1024;
+const MOST_ERROR_CHARACTERS: usize = 500;
+const OWN_AGENT: &str = "argani:";
+
+/// The task of an event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventTask {
+    pub project: String,
+    pub number: u64,
+}
+
+impl From<&TaskPath> for EventTask {
+    fn from(task: &TaskPath) -> Self {
+        Self {
+            project: task.project.clone(),
+            number: task.number,
+        }
+    }
+}
+
+/// The subagent that started or stopped.
+#[derive(Clone, Copy, Debug)]
+pub struct AgentEvent<'a> {
+    pub session: Option<&'a str>,
+    pub agent: &'a str,
+    pub instance: Option<&'a str>,
+}
+
+/// What is known when an agent stops.
+#[derive(Clone, Debug)]
+pub struct AgentEnd {
+    /// The first message the agent got.
+    pub input: Option<String>,
+    pub tokens: Option<Tokens>,
+    /// `completed`, `failed`, or `unknown`.
+    pub status: &'static str,
+}
+
+fn write(
+    home: &ArganiHome,
+    now: SystemTime,
+    name: &str,
+    session: Option<&str>,
+    task: Option<&EventTask>,
+    fields: Value,
+) -> io::Result<()> {
+    let code = task.and_then(|task| {
+        let prefix = project_info(home, &task.project).prefix?;
+        Some(format!("{prefix}-{}", task.number))
+    });
+    let envelope = Envelope {
+        event: name,
+        source: Source::Hook,
+        session,
+        project: task.map(|task| task.project.as_str()),
+        task: code.as_deref(),
+    };
+    let fields = fields.as_object().cloned().unwrap_or_default();
+    home.write_event(now, &envelope, fields).map(drop)
+}
+
+/// Cuts `text` and says so in `fields`.
+fn limited(fields: &mut Map<String, Value>, key: &str, text: &str, characters: usize) {
+    let end = text.char_indices().nth(characters);
+    if end.is_some() {
+        fields.insert("truncated".to_owned(), json!(true));
+    }
+    let kept = &text[..end.map_or(text.len(), |(end, _)| end)];
+    fields.insert(key.to_owned(), json!(kept));
+}
+
+/// The `write-denied` event of a refusal; nothing for one that is not recorded.
+pub fn record_denial(
+    home: &ArganiHome,
+    now: SystemTime,
+    session: Option<&str>,
+    task: Option<&EventTask>,
+    denial: &Denial,
+    tool: &str,
+    caller: (Option<&str>, Option<&str>),
+) -> io::Result<()> {
+    if !denial.logged {
+        return Ok(());
+    }
+    let mut fields = Map::from_iter([
+        ("tool".to_owned(), json!(tool)),
+        ("rule".to_owned(), json!(denial.rule.name())),
+        ("callerAgent".to_owned(), json!(caller.0)),
+        ("callerInstance".to_owned(), json!(caller.1)),
+    ]);
+    limited(&mut fields, "path", &denial.path, MOST_PATH_CHARACTERS);
+    write(home, now, "write-denied", session, task, fields.into())
+}
+
+/// The `hook-error` event. `error` never holds anything of the input.
+pub fn record_hook_error(
+    home: &ArganiHome,
+    now: SystemTime,
+    session: Option<&str>,
+    task: Option<&EventTask>,
+    hook_event: &str,
+    error: &str,
+) -> io::Result<()> {
+    let mut fields = Map::from_iter([("hookEvent".to_owned(), json!(hook_event))]);
+    limited(&mut fields, "error", error, MOST_ERROR_CHARACTERS);
+    write(home, now, "hook-error", session, task, fields.into())
+}
+
+fn current(home: &ArganiHome) -> bool {
+    matches!(home.check(), Ok(HomeState::Current))
+}
+
+/// Keeps the claims of `session` alive while their agents run (FR-HOK-013).
+pub fn record_session_activity(
+    home: &ArganiHome,
+    now: SystemTime,
+    session: &str,
+) -> io::Result<()> {
+    if !current(home) {
+        return Ok(());
+    }
+    let mut outcome = Ok(());
+    for found in session_claims(home, session)? {
+        let written = home.record_activity(&found.project, found.number, Some(session), now);
+        if written.is_err() {
+            outcome = Err(io::Error::other(
+                "the activity of a claim cannot be written",
+            ));
+        }
+    }
+    outcome
+}
+
+/// Adds the line that hands the session to later commands to the environment file of the CLI
+/// agent (FR-AGT-010). `session` must be safe in a shell assignment.
+pub fn export_session(env_file: &Path, session: &str) -> io::Result<()> {
+    let line = format!("export ARGANI_AGENT_SESSION={session}");
+    argani_platform::file::append_line(env_file, &line, false)
+}
+
+/// The claims of the session, and `None` when the agent is not one that is recorded.
+fn recorded(home: &ArganiHome, event: &AgentEvent<'_>) -> io::Result<Option<Vec<SessionClaim>>> {
+    if !current(home) {
+        return Ok(None);
+    }
+    let claims = event
+        .session
+        .map_or_else(|| Ok(Vec::new()), |session| session_claims(home, session))?;
+    let bound = claims
+        .iter()
+        .flat_map(|found| &found.claim.running_agents)
+        .any(|running| running.run.step.agent == event.agent);
+    Ok((bound || event.agent.starts_with(OWN_AGENT)).then_some(claims))
+}
+
+/// What the running runs say about an agent event.
+#[derive(Default)]
+struct Binding {
+    task: Option<EventTask>,
+    scope: Option<String>,
+    criteria: Option<Vec<String>>,
+    round: Option<u32>,
+    run: Option<u32>,
+}
+
+/// The one running run of the agent among the claims of the session (section 10.8 step 3).
+fn only_candidate(claims: &[SessionClaim], agent: &str) -> Binding {
+    let mut candidates = claims.iter().flat_map(|found| {
+        let runs = found.claim.running_agents.iter();
+        runs.filter(|running| running.run.step.agent == agent)
+            .map(move |running| (found, &running.run))
+    });
+    match (candidates.next(), candidates.next()) {
+        (Some((found, run)), None) => Binding {
+            task: Some(EventTask {
+                project: found.project.clone(),
+                number: found.number,
+            }),
+            scope: run.step.scope.clone(),
+            criteria: run.step.criteria.clone(),
+            round: run.step.round,
+            run: Some(run.run),
+        },
+        _ => Binding::default(),
+    }
+}
+
+/// The value of a `Key: value` line of an agent input.
+fn input_value<'a>(input: &'a str, key: &str) -> Option<&'a str> {
+    input
+        .lines()
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix(':'))
+        .map(str::trim)
+}
+
+/// The binding through the task folder that the input names (section 10.8 step 2).
+fn named_task(
+    home: &ArganiHome,
+    event: &AgentEvent<'_>,
+    input: &str,
+) -> io::Result<Option<Binding>> {
+    let Some(folder) = input_value(input, "Task folder") else {
+        return Ok(None);
+    };
+    // Any file below the folder tells which task it is.
+    let file = Path::new(folder).join("request.md");
+    let crate::guard::Target::Home {
+        task: Some(task), ..
+    } = crate::guard::locate(home, home.root(), &file.display().to_string())
+    else {
+        return Ok(None);
+    };
+    let scope = input_value(input, "Checklist")
+        .and_then(|value| value.split_whitespace().next())
+        .map(str::to_owned);
+    let criteria: Option<Vec<String>> = input_value(input, "Acceptance criteria").map(|value| {
+        value
+            .split([',', ' '])
+            .filter(|criterion| !criterion.is_empty())
+            .map(str::to_owned)
+            .collect()
+    });
+    let round = input_value(input, "Round").and_then(|value| value.parse().ok());
+    let claim = match home.read_claim(&task.project, task.number) {
+        Ok(crate::factory::ClaimFile::Present(claim)) => Some(claim),
+        Ok(_) => None,
+        Err(_) => return Err(io::Error::other("the claim file cannot be read")),
+    };
+    let sorted = |list: &[String]| {
+        let mut list = list.to_vec();
+        list.sort();
+        list
+    };
+    let mut matching = claim
+        .iter()
+        .filter(|claim| claim.agent_session.as_deref() == event.session)
+        .flat_map(|claim| &claim.running_agents)
+        .map(|running| &running.run)
+        .filter(|run| {
+            run.step.agent == event.agent
+                && round.is_none_or(|round| run.step.round == Some(round))
+                && scope.is_none() | (run.step.scope == scope)
+                && criteria.as_deref().is_none_or(|wanted| {
+                    run.step.criteria.as_deref().map(sorted) == Some(sorted(wanted))
+                })
+        });
+    let run = match (matching.next(), matching.next()) {
+        (Some(run), None) => Some(run.run),
+        _ => None,
+    };
+    Ok(Some(Binding {
+        task: Some(EventTask::from(&task)),
+        scope,
+        criteria,
+        round,
+        run,
+    }))
+}
+
+pub fn record_agent_start(
+    home: &ArganiHome,
+    now: SystemTime,
+    event: &AgentEvent<'_>,
+) -> io::Result<()> {
+    let Some(claims) = recorded(home, event)? else {
+        return Ok(());
+    };
+    let binding = only_candidate(&claims, event.agent);
+    let fields = json!({"agent": event.agent, "agentInstance": event.instance,
+        "model": null, "run": binding.run});
+    write(
+        home,
+        now,
+        "agent-start",
+        event.session,
+        binding.task.as_ref(),
+        fields,
+    )
+}
+
+/// `end` is asked only for an agent that is recorded, because it reads the transcript.
+pub fn record_agent_stop(
+    home: &ArganiHome,
+    now: SystemTime,
+    event: &AgentEvent<'_>,
+    end: impl FnOnce() -> AgentEnd,
+) -> io::Result<()> {
+    let Some(claims) = recorded(home, event)? else {
+        return Ok(());
+    };
+    let end = end();
+    let named = match end.input.as_deref() {
+        Some(input) => named_task(home, event, input)?,
+        None => None,
+    };
+    let binding = named.unwrap_or_else(|| only_candidate(&claims, event.agent));
+    let fields = json!({"agent": event.agent, "agentInstance": event.instance,
+        "scope": binding.scope, "criteria": binding.criteria, "round": binding.round,
+        "run": binding.run, "status": end.status, "endedAt": Timestamp::from(now),
+        "tokens": end.tokens});
+    write(
+        home,
+        now,
+        "agent-stop",
+        event.session,
+        binding.task.as_ref(),
+        fields,
+    )
+}
+
+#[cfg(test)]
+mod tests;

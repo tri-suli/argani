@@ -6,6 +6,7 @@ mod app;
     expect(dead_code, reason = "no subcommand reports a result yet")
 )]
 mod cli;
+mod hook;
 
 use std::process::ExitCode;
 

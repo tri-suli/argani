@@ -3,6 +3,7 @@
 pub mod checker;
 pub mod events;
 pub mod factory;
+pub mod guard;
 pub mod home;
 pub mod index;
 pub mod ledger;

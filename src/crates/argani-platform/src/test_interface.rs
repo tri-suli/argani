@@ -18,6 +18,8 @@ const CRASH_AFTER_FILE_OPERATION: &str = "ARGANI_TEST_CRASH_AFTER_FILE_OPERATION
 const CLOCK_FILE: &str = "ARGANI_TEST_CLOCK_FILE";
 /// Path of the file that gets one JSON line for every program the `runner` module starts.
 const RUNNER_LOG: &str = "ARGANI_TEST_RUNNER_LOG";
+/// `core`, `hook-before-normalize`, or `hook-after-normalize`: the process panics there.
+const PANIC_AT: &str = "ARGANI_TEST_PANIC_AT";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Step {
@@ -95,6 +97,16 @@ pub(crate) fn completed(operation: Operation, path: &Path) {
     });
     if CRASH_AFTER.is_some_and(|last| COUNT.fetch_add(1, Ordering::SeqCst) + 1 == last) {
         std::process::abort();
+    }
+}
+
+#[expect(
+    clippy::panic,
+    reason = "a test asks for this panic; debug builds only"
+)]
+pub(crate) fn panic_at(name: &str) {
+    if std::env::var_os(PANIC_AT).is_some_and(|point| point == name) {
+        std::panic::panic_any(format!("injected panic at {name}"));
     }
 }
 

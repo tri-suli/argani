@@ -210,6 +210,7 @@ fn reports_violations_ordered_by_path() {
 #[test]
 fn reports_pending_items_that_are_no_longer_pending() {
     let repository = TestRepository::new();
+    repository.git(&["rm", "--quiet", "-f", "src/app/hook/events/before_write.rs"]);
     let open = Repository::open(repository.path()).unwrap();
     let mut report = Report::default();
     required(

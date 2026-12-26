@@ -52,7 +52,7 @@ use violation::Report;
 pub(crate) use approvable::Approval;
 pub use artifact::{Artifact, Gate};
 pub(crate) use artifact::{return_file, round_file};
-pub use task_folder::{time_limit, unknown_files};
+pub use task_folder::{is_binary_written, time_limit, unknown_files};
 pub use template::template;
 pub(crate) use verification::{Method, collapsed};
 pub use violation::Violation;
@@ -140,6 +140,18 @@ pub enum Moment<'a> {
     Stage,
     /// The audit of a Done task.
     Audit,
+}
+
+/// Whether line 1 of `content` starts with one of the verdict `words`.
+pub fn has_verdict(content: &str, words: &[&str]) -> bool {
+    review::word(&Document::read(content), words).is_some()
+}
+
+/// The value of the first `Status:` line of the head of `content`.
+pub fn status(content: &str) -> Option<String> {
+    let document = Document::read(content);
+    let first = document.head_values("Status").first().copied();
+    first.map(|(_, value)| value.to_owned())
 }
 
 /// Every rule that `source`, the content of `artifact`, breaks at `moment`.

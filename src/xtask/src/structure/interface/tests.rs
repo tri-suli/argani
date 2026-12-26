@@ -1,4 +1,4 @@
-use super::super::test_repository::TestRepository;
+use super::super::test_repository::{EVENT_CALLS, TestRepository};
 
 const DEFINITION: &str = r#"
 #[derive(Parser)]
@@ -55,7 +55,7 @@ fn requires_one_registration_of_every_command_and_event() {
     repository.write("src/app/hook/events/before_write.rs", "");
     repository.write(
         "src/app/app.rs",
-        "use crate::cli::commands::{self, factory};\nfn run() { commands::board::run(); factory::start::run(); events::before_write::handle(); }\n",
+        &format!("use crate::cli::commands::{{self, factory}};\nfn run() {{ commands::board::run(); factory::start::run(); {EVENT_CALLS} }}\n"),
     );
     repository.omits("not registered");
     repository.write(

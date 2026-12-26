@@ -15,6 +15,16 @@ pub mod test_interface;
 /// Whether the file system of this platform compares names without regard to letter case.
 pub const PATHS_IGNORE_CASE: bool = cfg!(target_os = "macos");
 
+/// A point where a test can make the process panic. Does nothing in a release build.
+#[cfg_attr(
+    not(debug_assertions),
+    expect(unused_variables, reason = "only the test interface reads it")
+)]
+pub fn panic_point(name: &str) {
+    #[cfg(debug_assertions)]
+    test_interface::panic_at(name);
+}
+
 /// A file operation that changes the disk; the test interface counts and records them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {

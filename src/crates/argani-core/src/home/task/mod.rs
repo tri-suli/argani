@@ -78,6 +78,11 @@ fn parts(name: &str) -> Option<(u64, &str)> {
     (digits && valid).then_some((number, slug))
 }
 
+/// The number of a task folder name.
+pub(crate) fn task_number(name: &str) -> Option<u64> {
+    parts(name).map(|(number, _)| number)
+}
+
 pub(crate) fn request_title(folder: &Path) -> String {
     fs::read(folder.join(REQUEST_FILE))
         .map(|content| title(&String::from_utf8_lossy(&content)))

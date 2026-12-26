@@ -37,8 +37,8 @@ pub use registry::{ProjectFile, Resolution};
 pub use slug::title;
 pub use snapshot::TaskSnapshot;
 pub use split::{SplitAfter, SplitPart, SplitTasks, split_order};
-pub(crate) use task::request_title;
 pub use task::{FoundTask, NewLink, NewTask, PreparedTask, ProjectTasks, TaskCode, TaskFolder};
+pub(crate) use task::{request_title, task_number};
 pub use task_data::{
     CheckedOrigin, DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData,
 };

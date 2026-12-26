@@ -130,6 +130,29 @@ pub fn fill(text: &str, values: &[(&str, &str)]) -> Result<String, String> {
     Ok(filled)
 }
 
+/// The two texts of a cause and action entry, filled.
+pub fn cause_action(
+    language: Language,
+    key: Key,
+    values: &[(&str, &str)],
+) -> Option<(String, String)> {
+    let Body::CauseAction { cause, action } = &entry(language, key)?.body else {
+        return None;
+    };
+    fill(cause, values).ok().zip(fill(action, values).ok())
+}
+
+/// The shown form of a refusal: the state and the cause, then the next step (PRD-02 7.2.2).
+pub fn refusal(language: Language, key: Key, values: &[(&str, &str)]) -> Option<String> {
+    let label = |key| match &entry(language, key)?.body {
+        Body::Text { text } => Some(text.as_str()),
+        _ => None,
+    };
+    let (cause, action) = cause_action(language, key, values)?;
+    let (state, next) = (label(key::STATE_REFUSED)?, label(key::NEXT_STEP_LABEL)?);
+    Some(format!("{state}: {cause}\n{next} {action}"))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
@@ -252,6 +275,22 @@ mod tests {
             assert_eq!(indonesian[name], texts["id"], "{name}");
         }
         Ok(())
+    }
+
+    // req: FR-HOK-017 AC 2
+    #[test]
+    fn shows_a_refusal_as_state_cause_and_next_step() {
+        let text = super::refusal(Language::Id, key::HOOK_TEXT_MARKER_LINE, &[("marker", "X")])
+            .unwrap_or_default();
+        assert!(
+            text.starts_with("Ditolak: ") && text.contains("\nLangkah berikut: "),
+            "{text}"
+        );
+        assert_eq!(super::refusal(Language::En, key::STATE_REFUSED, &[]), None);
+        assert_eq!(
+            super::refusal(Language::En, key::HOOK_TEXT_MARKER_LINE, &[]),
+            None
+        );
     }
 
     #[test]

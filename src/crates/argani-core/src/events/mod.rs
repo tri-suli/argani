@@ -1,8 +1,14 @@
 //! The event log, `events/<date>.jsonl` (FR-BRD-016): one JSON object per line, written with one
 //! call and no lock, without file content or command output.
 
+mod hooks;
 #[cfg(test)]
 mod tests;
+
+pub use hooks::{
+    AgentEnd, AgentEvent, EventTask, export_session, record_agent_start, record_agent_stop,
+    record_denial, record_hook_error, record_session_activity,
+};
 
 use std::fs;
 use std::io;

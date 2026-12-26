@@ -18,6 +18,9 @@ const CRATES: [(&str, &str); 3] = [
     ("argani-platform", ""),
 ];
 
+/// The registration of the event files that the skeleton already has.
+pub const EVENT_CALLS: &str = "events::before_write::handle(); events::before_shell::handle(); events::agent_start::handle(); events::agent_stop::handle(); events::after_tool::handle(); events::session_start::handle(); events::before_read::handle();";
+
 pub const MANIFEST: &str = r#"[workspace]
 members = ["crates/*", "xtask"]
 default-members = [".", "crates/argani-core", "crates/argani-messages", "crates/argani-platform"]
@@ -173,8 +176,23 @@ impl TestRepository {
                 "<p>Your browser is too old. Chrome 111, Edge 111, Firefox 128, Safari 16.4</p>\n<p>Browser Anda terlalu lama. Chrome 111, Edge 111, Firefox 128, Safari 16.4</p>\n",
             ),
             ("src/Cargo.toml", MANIFEST),
-            ("src/app/main.rs", "mod app;\n\nfn main() {}\n"),
-            ("src/app/app.rs", "pub fn run() {}\n"),
+            ("src/app/main.rs", "mod app;\nmod hook;\n\nfn main() {}\n"),
+            ("src/app/hook/mod.rs", "mod events;\n"),
+            (
+                "src/app/hook/events/mod.rs",
+                "mod after_tool;\nmod agent_start;\nmod agent_stop;\nmod before_read;\nmod before_shell;\nmod before_write;\nmod session_start;\n",
+            ),
+            (
+                "src/app/app.rs",
+                &format!("pub fn run() {{ {EVENT_CALLS} }}\n"),
+            ),
+            ("src/app/hook/events/before_write.rs", ""),
+            ("src/app/hook/events/before_shell.rs", ""),
+            ("src/app/hook/events/agent_start.rs", ""),
+            ("src/app/hook/events/agent_stop.rs", ""),
+            ("src/app/hook/events/after_tool.rs", ""),
+            ("src/app/hook/events/session_start.rs", ""),
+            ("src/app/hook/events/before_read.rs", ""),
             ("src/xtask/src/main.rs", "fn main() {}\n"),
         ] {
             repository.write(path, content);

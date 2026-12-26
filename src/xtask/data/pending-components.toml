@@ -3,34 +3,6 @@
 # Remove an item in the change that adds the entry.
 
 [[pending]]
-entry = "src/app/hook/events/before_write.rs"
-phase = 3
-
-[[pending]]
-entry = "src/app/hook/events/before_shell.rs"
-phase = 3
-
-[[pending]]
-entry = "src/app/hook/events/agent_start.rs"
-phase = 3
-
-[[pending]]
-entry = "src/app/hook/events/agent_stop.rs"
-phase = 3
-
-[[pending]]
-entry = "src/app/hook/events/after_tool.rs"
-phase = 3
-
-[[pending]]
-entry = "src/app/hook/events/session_start.rs"
-phase = 3
-
-[[pending]]
-entry = "src/app/hook/events/before_read.rs"
-phase = 3
-
-[[pending]]
 entry = "plugins/argani/hooks/hooks.json"
 phase = 4
 

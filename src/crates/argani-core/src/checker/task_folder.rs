@@ -61,6 +61,21 @@ fn is_known(path: &str) -> bool {
         || is_temporary(path)
 }
 
+/// Whether only the binary writes the file at `path`, relative to the task folder with `/`
+/// separators (PRD-03 section 10.2). The guard and the audit read the same lists.
+pub fn is_binary_written(path: &str) -> bool {
+    OTHER_FILES.contains(&path)
+        || is_round_file(path)
+        || is_temporary(path)
+        || path == "revisions"
+        || path.starts_with("revisions/")
+        || matches!(Artifact::from_path(path), Some(Artifact::Acceptance { .. }))
+        || matches!(
+            Artifact::from_path(path),
+            Some(Artifact::Review { checklist, .. }) if checklist == "human"
+        )
+}
+
 /// The files of a task folder that are not artifacts. Only the Done audit judges them.
 pub fn unknown_files(files: &[&str], moment: Moment<'_>) -> Vec<Violation> {
     let audit = matches!(moment, Moment::Audit);

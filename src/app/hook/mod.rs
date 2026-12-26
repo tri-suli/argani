@@ -1,0 +1,151 @@
+//! The hook module: reads the input of Claude Code, calls the core with neutral events, and
+//! writes the decision. Every failure ends with exit code 0 (FR-ARC-012).
+
+pub mod events;
+mod input;
+mod output;
+
+use std::io::{Read, Write};
+use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::SystemTime;
+
+use argani_core::events::{EventTask, record_hook_error, record_session_activity};
+use argani_core::home::ArganiHome;
+use argani_platform::clock;
+
+pub use input::{Input, export_session, read_transcript};
+pub use output::{reply, reply_to_read};
+
+/// The event that only sets up the session: it records nothing, also on failure.
+const SESSION_START: &str = "session-start";
+
+/// What every handler works with.
+pub struct Context {
+    /// The neutral name of the event.
+    pub event: &'static str,
+    /// `None` when `$ARGANI_HOME` is not usable.
+    pub home: Option<ArganiHome>,
+    pub user_home: Option<PathBuf>,
+    /// The launcher of this package, `native/argani` next to `native/<target>/argani`.
+    pub launcher: Option<PathBuf>,
+    pub now: SystemTime,
+}
+
+/// Returns the line for standard output, if any.
+pub type Handler = fn(&Context, &str) -> Option<String>;
+
+impl Context {
+    fn new(event: &'static str) -> Self {
+        let user_home = std::env::var_os("HOME").map(PathBuf::from);
+        let variable = std::env::var_os("ARGANI_HOME");
+        let home = ArganiHome::locate(variable.as_deref(), user_home.as_deref()).ok();
+        if home.is_none() && event != SESSION_START {
+            diagnose("ARGANI_HOME is not usable");
+        }
+        let launcher = std::env::current_exe()
+            .ok()
+            .and_then(|binary| Some(binary.parent()?.parent()?.join("argani")));
+        Self {
+            event,
+            home,
+            user_home,
+            launcher,
+            now: clock::now(),
+        }
+    }
+
+    /// The input, or `None` after recording that it cannot be used (FR-HOK-001).
+    pub fn input<T>(
+        &self,
+        raw: &str,
+        read: impl FnOnce(&Input) -> Option<T>,
+    ) -> Option<(Input, T)> {
+        let found = Input::parse(raw).and_then(|input| read(&input).map(|fields| (input, fields)));
+        if found.is_none() {
+            let session = input::session_of(raw);
+            self.failed(session.as_deref(), None, "the hook input cannot be read");
+        }
+        found
+    }
+
+    /// One line on standard error, and a `hook-error` event where one can be written.
+    pub fn failed(&self, session: Option<&str>, task: Option<&EventTask>, message: &str) {
+        diagnose(message);
+        if let Some(home) = &self.home
+            && self.event != SESSION_START
+            && record_hook_error(home, self.now, session, task, self.event, message).is_err()
+        {
+            diagnose("the event log cannot be written");
+        }
+    }
+
+    /// Runs what records something. It never changes the decision that was made.
+    pub fn record(
+        &self,
+        session: Option<&str>,
+        action: impl FnOnce(&ArganiHome) -> std::io::Result<()>,
+    ) {
+        let Some(home) = &self.home else {
+            return;
+        };
+        let outcome = contained(
+            || Err(std::io::Error::other("the recorder stopped")),
+            || action(home),
+        );
+        if let Err(error) = outcome {
+            self.failed(session, None, &error.to_string());
+        }
+    }
+
+    /// Keeps the claims of the session alive (FR-HOK-013).
+    pub fn record_activity(&self, session: Option<&str>) {
+        if let Some(session) = session {
+            self.record(Some(session), |home| {
+                record_session_activity(home, self.now, session)
+            });
+        }
+    }
+}
+
+/// Writes `argani hook: <message>` to standard error.
+fn diagnose(message: &str) {
+    // A closed standard error must not end the hook with a panic.
+    let _ = writeln!(std::io::stderr(), "argani hook: {message}");
+}
+
+/// The result of `run`, or of `fallback` when it panics.
+pub fn contained<T>(fallback: impl FnOnce() -> T, run: impl FnOnce() -> T) -> T {
+    panic::catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
+        diagnose("the hook stopped unexpectedly");
+        fallback()
+    })
+}
+
+pub fn run(event: &'static str, handler: Handler) -> ExitCode {
+    // The default report of a panic has several lines; `contained` writes one.
+    panic::set_hook(Box::new(|_| {}));
+    let context = Context::new(event);
+    let mut raw = String::new();
+    // Input that is not UTF-8 is input that cannot be read.
+    if std::io::stdin().read_to_string(&mut raw).is_err() {
+        raw.clear();
+    }
+    let line = contained(
+        || {
+            let session = input::session_of(&raw);
+            context.failed(
+                session.as_deref(),
+                None,
+                "the hook stopped before it knew its target",
+            );
+            None
+        },
+        || handler(&context, &raw),
+    );
+    if let Some(line) = line {
+        let _ = writeln!(std::io::stdout(), "{line}");
+    }
+    ExitCode::SUCCESS
+}

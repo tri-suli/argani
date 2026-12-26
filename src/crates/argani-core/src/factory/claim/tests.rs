@@ -587,7 +587,7 @@ fn claims_a_new_task_before_it_is_visible_and_drops_claims_without_a_task() {
     for name in leftovers {
         fs::write(claims.join(name), "{}").unwrap();
     }
-    // A claim of a newer schema is never removed, its activity file may be.
+    // A claim of a newer schema is never removed, nor is its activity file.
     for name in ["8.json", "8.activity.json"] {
         fs::write(claims.join(name), r#"{"schemaVersion":2}"#).unwrap();
     }
@@ -616,7 +616,17 @@ fn claims_a_new_task_before_it_is_visible_and_drops_claims_without_a_task() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     left.sort();
-    assert_eq!(left, ["1.bak", "1.json", "8.json", "notes.txt", "x.json"]);
+    assert_eq!(
+        left,
+        [
+            "1.bak",
+            "1.json",
+            "8.activity.json",
+            "8.json",
+            "notes.txt",
+            "x.json"
+        ]
+    );
 }
 
 /// The task lock is what keeps two changes of one claim apart: without it, processes read the

@@ -35,7 +35,7 @@ fn create(home: &ArganiHome, working: &Path, root: &Path, text: &str) -> Result<
     tasks.prepare(&new)?.publish()
 }
 
-fn split(home: &ArganiHome, directory: &Path, description: &str) -> Result<Vec<FoundTask>> {
+fn split(home: &ArganiHome, directory: &Path, description: &str) -> Result<SplitTasks> {
     let locks = locks(home);
     let tasks = home.lock_tasks(&locks, &holder(), "web")?;
     let part = SplitPart {
@@ -115,7 +115,7 @@ fn reports_a_tasks_folder_that_cannot_be_read() {
     assert!(refused(
         home.check_origin(&project, &origin, None, &|_| true)
     ));
-    assert!(refused(home.next_split_index("web", &origin)));
+    assert!(refused(home.number_parts("web", &origin, &[])));
     assert!(refused(create(&home, &directory, &directory, "b")));
     assert!(refused(split(&home, &directory, "b")));
     let update = changes(json!({"prefix": "WBS"}));
@@ -242,15 +242,15 @@ fn ignores_folders_that_are_not_parts_of_the_origin() {
     let (_folder, home, directory) = web();
     let created = split(&home, &directory, "b").unwrap();
     fs::create_dir(home.tasks_folder("web").join("junk")).unwrap();
-    let path = created[0].folder.join("task.json");
-    let mut data = TaskData::read(&created[0].folder, &created[0].code).unwrap();
+    let path = created.tasks[0].folder.join("task.json");
+    let mut data = TaskData::read(&created.tasks[0].folder, &created.tasks[0].code).unwrap();
     data.split_index = None;
     fs::write(path, serde_json::to_vec(&data).unwrap()).unwrap();
     let origin = TaskCode::parse("WEB-1").unwrap();
 
-    assert_eq!(home.next_split_index("web", &origin).unwrap(), 2);
+    assert_eq!(home.number_parts("web", &origin, &[]).unwrap(), []);
     // The description is the same, so the part is still recognised.
-    assert_eq!(split(&home, &directory, "b").unwrap(), []);
+    assert!(split(&home, &directory, "b").unwrap().tasks.is_empty());
 }
 
 #[test]
@@ -382,6 +382,13 @@ fn names_the_catalog_entry_of_every_error() {
         ),
         (Error::TaskLinkNotFound, Some(key::TASK_LINK_NOT_FOUND)),
         (
+            Error::SplitReportInvalid {
+                task: task.clone(),
+                index: 2,
+            },
+            None,
+        ),
+        (
             Error::TaskLinkRejected { origin: text() },
             Some(key::TASK_LINK_REJECTED),
         ),
@@ -412,4 +419,300 @@ fn names_the_catalog_entry_of_every_error() {
     for (error, expected) in cases {
         assert_eq!(error.key(), expected, "{error:?}");
     }
+}
+
+#[test]
+fn leaves_a_home_it_may_not_write_alone() {
+    let (folder, home, _directory) = web();
+    let other = directory(folder.path(), "extra");
+    let file = home.root().join("home.json");
+    let states = [
+        (Some("{\"schemaVersion\":2}"), key::HOME_SCHEMA_NEWER),
+        (Some("{"), key::HOME_FILE_INVALID),
+        (None, key::HOME_LEGACY_DATA),
+    ];
+    for (content, expected) in states {
+        match content {
+            Some(content) => fs::write(&file, content).unwrap(),
+            None => fs::remove_file(&file).unwrap(),
+        }
+        let before = super::testing::tree(home.root());
+        let held = locks(&home);
+
+        let refusals = [
+            home.add_directory(&held, &holder(), "web", &other).err(),
+            home.update_project(&held, &holder(), "web", changes(json!({"acLimit": 3})))
+                .err(),
+        ];
+
+        for refusal in refusals {
+            assert_eq!(refusal.and_then(|e| e.key()), Some(expected));
+        }
+        assert_eq!(super::testing::tree(home.root()), before);
+    }
+}
+
+#[test]
+fn does_not_take_data_it_cannot_list_for_no_data() {
+    let (_folder, home, _directory) = web();
+    fs::remove_file(home.root().join("home.json")).unwrap();
+    let projects = home.root().join("projects");
+    mode(&projects, 0o000);
+
+    let ensured = home.ensure();
+
+    mode(&projects, 0o700);
+    assert!(refused(ensured));
+    assert!(!home.root().join("home.json").exists());
+}
+
+#[test]
+fn stops_at_the_last_number_before_writing_anything() {
+    let (_folder, home, directory) = web();
+    let entry = format!(
+        "{{\"kind\":\"task-number\",\"prefix\":\"WEB\",\"project\":\"web\",\"number\":{}}}\n",
+        u64::MAX
+    );
+    fs::write(home.ledger_file(), &entry).unwrap();
+
+    assert!(refused(create(&home, &directory, &directory, "b")));
+
+    assert_eq!(fs::read_to_string(home.ledger_file()).unwrap(), entry);
+    assert_eq!(home.task_folders("web").unwrap().len(), 1);
+}
+
+#[test]
+fn refuses_to_register_a_directory_that_text_cannot_name() {
+    let (folder, home, _directory) = web();
+    let odd = folder.path().join(OsStr::from_bytes(b"api\xff"));
+    fs::create_dir(&odd).unwrap();
+
+    assert!(refused(register(&home, "api", "API", &odd, json!({}))));
+    assert!(!home.project_folder("api").exists());
+}
+
+#[test]
+fn does_not_resolve_a_directory_by_its_lossy_name() {
+    let (folder, home, _directory) = web();
+    let registered = directory(folder.path(), "api\u{fffd}");
+    register(&home, "api", "API", &registered, json!({})).unwrap();
+    let odd = registered.with_file_name(OsStr::from_bytes(b"api\xff"));
+    fs::create_dir(&odd).unwrap();
+
+    let resolved = home.resolve(&odd);
+
+    assert!(
+        matches!(resolved, Err(Error::ProjectNotRegistered { .. })),
+        "{resolved:?}"
+    );
+}
+
+#[test]
+fn keeps_the_fields_of_a_link_that_a_newer_version_wrote() {
+    let (_folder, home, _directory) = web();
+    let task = home.find_task("WEB-1", None).unwrap();
+    let path = task.folder.join("task.json");
+    let mut stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    stored["continues"] = json!({"code": "WEB-9", "kind": "fix", "detectedBy": null,
+        "reason": null, "later": 1});
+    fs::write(&path, stored.to_string()).unwrap();
+
+    let data = TaskData::read(&task.folder, &task.code).unwrap();
+    data.save(&task.folder).unwrap();
+
+    let written: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(written, stored);
+}
+
+#[test]
+fn keeps_the_argani_home_out_of_a_working_paths_match() {
+    let (folder, home, _directory) = web();
+    let pattern = format!("{}/*", folder.path().canonicalize().unwrap().display());
+    let update = changes(json!({"workingPaths": [pattern]}));
+    home.update_project(&locks(&home), &holder(), "web", update)
+        .unwrap();
+
+    let resolved = home.resolve(&home.root().join("projects"));
+
+    assert!(
+        matches!(resolved, Err(Error::ProjectNotRegistered { .. })),
+        "{resolved:?}"
+    );
+}
+
+#[test]
+fn creates_no_task_for_a_project_with_violations() {
+    let (_folder, home, directory) = web();
+    let path = home.project_file("web");
+    let edited = fs::read_to_string(&path)
+        .unwrap()
+        .replace("\"name\"", "\"acLimit\":0,\"name\"");
+    fs::write(path, edited).unwrap();
+
+    let refused = create(&home, &directory, &directory, "b");
+
+    assert!(
+        matches!(refused, Err(Error::ConfigInvalid { .. })),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn accepts_no_origin_whose_number_two_folders_have() {
+    let (_folder, home, _directory) = web();
+    fs::create_dir(home.tasks_folder("web").join("001-b")).unwrap();
+    let project = home.project("web").unwrap();
+    let origin = TaskCode::parse("WEB-1").unwrap();
+
+    let checked = home.check_origin(&project, &origin, None, &|_| true);
+
+    assert!(matches!(checked, Err(Error::RegistryInconsistent { .. })));
+}
+
+#[test]
+fn names_no_task_file_through_a_link_or_with_a_control_character() {
+    let (_folder, home, _directory) = web();
+    let task = home.find_task("WEB-1", None).unwrap().folder;
+    std::os::unix::fs::symlink("/etc", task.join("review")).unwrap();
+    std::os::unix::fs::symlink("/etc/hostname", task.join("spec.md")).unwrap();
+
+    for name in ["review/passwd", "spec.md", "a\0b", "a\nb", "a\rb"] {
+        assert_eq!(home.task_file(&task, name), None, "{name:?}");
+    }
+}
+
+#[test]
+fn refuses_links_to_a_part_that_is_not_one_part() {
+    let origin = TaskCode::parse("WEB-1").unwrap();
+    let part = |index, after| SplitPart {
+        index,
+        description: "d".to_owned(),
+        reason: SplitReason::AcLimit,
+        after,
+    };
+
+    let unknown = [part(2, vec![SplitAfter::Part(9)])];
+    let twice = [part(2, vec![]), part(2, vec![])];
+
+    assert!(split_order(&origin, &unknown).is_err());
+    assert!(split_order(&origin, &twice).is_err());
+}
+
+#[test]
+fn names_the_whole_key_of_a_handover_violation() {
+    let (folder, home, _directory) = web();
+    let other = directory(folder.path(), "api");
+    let handover = json!({"handover": [{"step": "merge", "by": "argani", "command": " "}]});
+
+    let refused = register(&home, "api", "API", &other, handover);
+
+    let Err(Error::ConfigInvalid { violations, .. }) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(violations[0].key, "handover.0.command");
+}
+
+#[test]
+fn makes_each_file_durable_before_the_next_one() {
+    use argani_platform::Operation::*;
+    use argani_platform::test_interface::{Step, record};
+    let (folder, home, directory) = web();
+    let other = super::testing::directory(folder.path(), "api");
+    let names = |steps: Vec<Step>, wanted: &[&str]| -> Vec<(argani_platform::Operation, String)> {
+        steps
+            .into_iter()
+            .filter(|step| step.operation != CreateDirectory)
+            // The lock holder is written too.
+            .filter(|step| step.path.extension().is_none_or(|e| e != "lock"))
+            .map(|step| {
+                let name = step.path.file_name().unwrap().to_string_lossy();
+                let name = match name.as_ref() {
+                    temporary if temporary.starts_with(".tmp-") => "tmp",
+                    staging if staging.starts_with(".new-") => "staging",
+                    other => other,
+                };
+                (step.operation, name.to_owned())
+            })
+            .filter(|(_, name)| wanted.is_empty() || wanted.contains(&name.as_str()))
+            .collect()
+    };
+    let replaced = |file: &str, folder: &str| {
+        [
+            (CreateTemporary, "tmp"),
+            (Write, "tmp"),
+            (SyncFile, "tmp"),
+            (Rename, file),
+            (SyncDirectory, folder),
+        ]
+        .map(|(operation, name)| (operation, name.to_owned()))
+    };
+    let appended = |file: &str| [(Append, file), (SyncFile, file)].map(|(o, n)| (o, n.to_owned()));
+
+    let held = locks(&home);
+    let tasks = home.lock_tasks(&held, &holder(), "web").unwrap();
+    let new = NewTask {
+        request: "b",
+        working_directory: &directory,
+        project_root: &directory,
+        link: NewLink::None,
+    };
+    let (prepared, steps) = record(|| tasks.prepare(&new).map(drop));
+    prepared.unwrap();
+    drop(tasks);
+    let expected = [
+        &appended("ledger.jsonl")[..],
+        &replaced("request.md", "staging"),
+        &appended("history.jsonl"),
+        &replaced("task.json", "staging"),
+    ]
+    .concat();
+    assert_eq!(names(steps, &[]), expected);
+
+    let (registered, steps) = record(|| register(&home, "api", "API", &other, json!({})));
+    registered.unwrap();
+    assert_eq!(names(steps, &[]), replaced("project.json", "api"));
+}
+
+#[test]
+fn reads_no_project_file_above_a_million_bytes() {
+    let content = " ".repeat(1_000_001);
+
+    let parsed = parse_project(content.as_bytes(), "web", Path::new("/h"), false);
+
+    let Err(Unreadable::Invalid(violations)) = parsed else {
+        panic!("{parsed:?}");
+    };
+    assert_eq!(
+        violations[0].problem,
+        key::PROJECT_CONFIG_INVALID_PROBLEM_ABOVE_LIMIT
+    );
+}
+
+#[test]
+fn reports_a_data_folder_that_cannot_be_created() {
+    let (_folder, home, _directory) = web();
+    let events = home.root().join("events");
+    fs::remove_dir(&events).unwrap();
+    fs::write(events, "").unwrap();
+
+    assert!(refused(home.ensure()));
+}
+
+#[test]
+fn numbers_no_part_of_a_report_that_is_not_one() {
+    let (_folder, home, _directory) = web();
+    let origin = TaskCode::parse("WEB-1").unwrap();
+    let part = SplitPart {
+        index: 2,
+        description: "d".to_owned(),
+        reason: SplitReason::AcLimit,
+        after: vec![SplitAfter::Part(3)],
+    };
+
+    let numbered = home.number_parts("web", &origin, &[part]);
+
+    assert!(matches!(
+        numbered,
+        Err(Error::SplitReportInvalid { index: 3, .. })
+    ));
 }

@@ -289,8 +289,11 @@ fn handover(checker: &mut Checker, value: &Value) {
         match handover_field(checker, &at, step, "by", &["argani", "human"]) {
             Some("argani") => {
                 match (step.get("command"), step.get("skill")) {
-                    (Some(value), None) | (None, Some(value)) => {
-                        checker.text(&at, value);
+                    (Some(value), None) => {
+                        checker.text(&joined(&at, "command"), value);
+                    }
+                    (None, Some(value)) => {
+                        checker.text(&joined(&at, "skill"), value);
                     }
                     _ => {
                         let problem = key::PROJECT_CONFIG_INVALID_PROBLEM_EXACTLY_ONE;

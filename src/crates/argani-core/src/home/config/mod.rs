@@ -16,7 +16,7 @@ use checker::Checker;
 
 pub const PROJECT_SCHEMA_VERSION: u64 = 1;
 /// Larger files and deeper documents are unreadable (FR-BRD-006, proposed values).
-pub const MAXIMUM_SIZE: usize = 1_048_576;
+pub const MAXIMUM_SIZE: usize = 1_000_000;
 const MAXIMUM_DEPTH: usize = 16;
 
 /// A project whose identity can be read. Invalid values are listed and not used.

@@ -6,6 +6,7 @@ use std::io;
 use std::path::Path;
 
 use argani_platform::file;
+use argani_platform::lock::LockGuard;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -38,7 +39,14 @@ pub struct Link {
     /// Unknown only for a link restored from the ledger.
     pub detected_by: Option<DetectedBy>,
     pub reason: Option<String>,
+    /// Fields of a newer version, kept when the file is written again.
+    #[serde(flatten)]
+    pub unknown: Map<String, Value>,
 }
+
+/// An origin of a continuation link that `ArganiHome::check_origin` accepted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedOrigin(pub(super) TaskCode);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -84,8 +92,8 @@ impl TaskData {
         serde_json::from_value(value).map_err(|_| invalid())
     }
 
-    /// Replaces the file as a whole and makes it durable.
-    pub fn write(&self, folder: &Path) -> Result<()> {
+    /// Replaces the file as a whole and makes it durable. The guard is the task lock.
+    pub fn write(&self, folder: &Path, _task_lock: &LockGuard<'_>) -> Result<()> {
         let path = folder.join(TASK_FILE);
         self.save(folder).map_err(at(&path))
     }
@@ -108,12 +116,12 @@ impl TaskData {
         unset
     }
 
-    /// Records a link that `intake` recognised, after `ArganiHome::check_origin`. A report
+    /// Records a link that `intake` recognised. A report
     /// without a reason is refused. Nothing changes, and `false`, when the task already has a
     /// link or a person has corrected it.
     pub fn record_detected_link(
         &mut self,
-        origin: &TaskCode,
+        CheckedOrigin(origin): &CheckedOrigin,
         kind: LinkKind,
         reason: &str,
     ) -> Result<bool> {
@@ -129,13 +137,18 @@ impl TaskData {
                 kind,
                 detected_by: Some(DetectedBy::Intake),
                 reason: Some(reason.to_owned()),
+                unknown: Map::new(),
             });
         }
         Ok(free)
     }
 
     /// `/argani:task link --to`.
-    pub fn add_link(&mut self, origin: &TaskCode, kind: LinkKind) -> Result<()> {
+    pub fn add_link(
+        &mut self,
+        CheckedOrigin(origin): &CheckedOrigin,
+        kind: LinkKind,
+    ) -> Result<()> {
         if let Some(link) = &self.continues {
             return Err(Error::TaskLinkExists {
                 origin: link.code.clone(),
@@ -146,6 +159,7 @@ impl TaskData {
             kind,
             detected_by: Some(DetectedBy::Human),
             reason: None,
+            unknown: Map::new(),
         });
         self.continues_edited = true;
         Ok(())

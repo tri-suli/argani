@@ -11,11 +11,11 @@ use serde_json::json;
 use super::{FoundTask, HISTORY_FILE, REQUEST_FILE, TaskCode, request_title};
 use crate::home::ArganiHome;
 use crate::home::config::Project;
-use crate::home::error::{Error, Result, at};
+use crate::home::error::{Error, Result, at, utf8};
 use crate::home::number::{record_number, task_numbers};
 use crate::home::slug::slug;
 use crate::home::task_data::{
-    DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData,
+    CheckedOrigin, DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData,
 };
 
 const UNFINISHED_PREFIX: &str = ".new-";
@@ -77,9 +77,13 @@ impl ArganiHome {
             project: project.to_owned(),
         };
         let guard = locks.acquire(&lock, holder)?;
+        let project = self.consistent_project(project)?;
+        if !project.violations.is_empty() {
+            return Err(self.invalid_project(&project.name, project.violations));
+        }
         Ok(ProjectTasks {
             home: self,
-            project: self.consistent_project(project)?,
+            project,
             _lock: guard,
         })
     }
@@ -92,22 +96,21 @@ impl ArganiHome {
         origin: &TaskCode,
         task: Option<&TaskCode>,
         is_done: &dyn Fn(&Path) -> bool,
-    ) -> Result<()> {
-        let found = (origin.prefix == project.prefix && task != Some(origin))
-            .then(|| self.task_folders(&project.name))
-            .transpose()?
-            .into_iter()
-            .flatten()
-            .find(|folder| folder.number == Some(origin.number));
-        let usable = found.is_some_and(|folder| {
+    ) -> Result<CheckedOrigin> {
+        let found = if origin.prefix == project.prefix && task != Some(origin) {
+            self.only(project, |folder| folder.number == Some(origin.number))?
+        } else {
+            None
+        };
+        let usable = found.is_some_and(|found| {
             let back = task.is_some_and(|task| {
-                TaskData::read(&folder.path, origin)
+                TaskData::read(&found.folder, origin)
                     .is_ok_and(|data| data.continues.is_some_and(|l| l.code == task.to_string()))
             });
-            !back && is_done(&folder.path)
+            !back && is_done(&found.folder)
         });
         if usable {
-            Ok(())
+            Ok(CheckedOrigin(origin.clone()))
         } else {
             Err(Error::FixesOriginInvalid {
                 task: origin.clone(),
@@ -152,7 +155,9 @@ impl<'run> ProjectTasks<'run> {
             .chain(folders.iter().filter_map(|folder| folder.number))
             .max()
             .unwrap_or(0);
-        let number = last + 1;
+        let number = last
+            .checked_add(1)
+            .ok_or_else(|| at(&home.ledger_file())(io::ErrorKind::InvalidData.into()))?;
         record_number(
             home,
             &data.created_at,
@@ -180,8 +185,8 @@ impl<'run> ProjectTasks<'run> {
         });
         let history = staging.join(HISTORY_FILE);
         file::write_atomic(&staging.join(REQUEST_FILE), new.request.as_bytes(), true)
-            .and_then(|()| data.save(&staging))
             .and_then(|()| file::append_line(&history, &first.to_string(), true))
+            .and_then(|()| data.save(&staging))
             .map_err(at(&staging))
             .map(|()| PreparedTask {
                 code: code(number),
@@ -241,6 +246,7 @@ fn task_data(new: &NewTask) -> Result<TaskData> {
                 kind: LinkKind::Fix,
                 detected_by: Some(DetectedBy::Human),
                 reason: None,
+                unknown: serde_json::Map::new(),
             });
         }
         NewLink::Split {
@@ -256,11 +262,4 @@ fn task_data(new: &NewTask) -> Result<TaskData> {
         }
     }
     Ok(data)
-}
-
-/// The JSON files hold paths as text.
-fn utf8(path: &Path) -> Result<String> {
-    path.to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| at(path)(io::ErrorKind::InvalidData.into()))
 }

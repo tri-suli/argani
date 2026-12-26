@@ -5,12 +5,15 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 use argani_messages::key;
+use argani_platform::lock::{ActionLocks, Lock, LockGuard};
 use argani_platform::test_interface::record;
 use serde_json::{Value, json};
 
 use super::*;
 use crate::home::testing::{directory, holder, home, locks, register, tree};
-use crate::home::{DetectedBy, Error, Link, LinkKind, RegistryProblem, SplitReason, TaskData};
+use crate::home::{
+    CheckedOrigin, DetectedBy, Error, Link, LinkKind, RegistryProblem, SplitReason, TaskData,
+};
 
 /// A home with project `web` (`WEB`) and its registered directory.
 fn web() -> (tempfile::TempDir, ArganiHome, PathBuf) {
@@ -39,6 +42,23 @@ fn create(home: &ArganiHome, directory: &Path, text: &str) -> Result<FoundTask> 
 
 fn code(text: &str) -> TaskCode {
     TaskCode::parse(text).unwrap()
+}
+
+/// An origin as `check_origin` returns it.
+fn checked(text: &str) -> CheckedOrigin {
+    let (_folder, home, _directory) = web();
+    fs::create_dir_all(folder_of(&home, &format!("{:02}-x", code(text).number))).unwrap();
+    let project = home.project("web").unwrap();
+    home.check_origin(&project, &code(text), None, &|_| true)
+        .unwrap()
+}
+
+fn task_lock(locks: &ActionLocks, number: u64) -> LockGuard<'_> {
+    let lock = Lock::Task {
+        project: "web".to_owned(),
+        number,
+    };
+    locks.acquire(&lock, &holder()).unwrap()
 }
 
 fn folder_of(home: &ArganiHome, name: &str) -> PathBuf {
@@ -200,15 +220,25 @@ fn refuses_a_slug_that_a_task_already_has() -> Result<()> {
 #[test]
 fn gives_eight_processes_eight_numbers_without_a_gap() {
     const HOME: &str = "ARGANI_CORE_TEST_HOME";
+    const EACH: usize = 5;
     if let Some(root) = std::env::var_os(HOME) {
         // One of the eight processes.
         let home = ArganiHome::locate(Some(&root), None).unwrap();
         let directory = home.project("web").unwrap().paths[0].clone();
-        create(&home, &directory, &format!("task {}", std::process::id())).unwrap();
+        let process = std::process::id();
+        let signals = home.root().parent().unwrap().to_owned();
+        fs::write(signals.join(format!("ready-{process}")), "").unwrap();
+        while !signals.join("start").exists() {
+            std::thread::yield_now();
+        }
+        for task in 0..EACH {
+            create(&home, &directory, &format!("task {process} {task}")).unwrap();
+        }
         return;
     }
     let (_folder, home, _directory) = web();
-    let children: Vec<_> = (0..8)
+    let signals = home.root().parent().unwrap().to_owned();
+    let mut children: Vec<_> = (0..8)
         .map(|_| {
             Command::new(std::env::current_exe().unwrap())
                 .args(["gives_eight_processes_eight_numbers", "--test-threads=1"])
@@ -218,6 +248,19 @@ fn gives_eight_processes_eight_numbers_without_a_gap() {
                 .unwrap()
         })
         .collect();
+    let ready = || {
+        let names = fs::read_dir(&signals).unwrap().flatten();
+        names
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("ready-"))
+            .count()
+    };
+    while ready() < children.len() {
+        for child in &mut children {
+            assert_eq!(child.try_wait().unwrap(), None);
+        }
+        std::thread::yield_now();
+    }
+    fs::write(signals.join("start"), "").unwrap();
     for mut child in children {
         assert!(child.wait().unwrap().success());
     }
@@ -229,7 +272,7 @@ fn gives_eight_processes_eight_numbers_without_a_gap() {
         .filter_map(|f| f.number)
         .collect();
     numbers.sort_unstable();
-    assert_eq!(numbers, (1..=8).collect::<Vec<_>>());
+    assert_eq!(numbers, (1..=8 * EACH as u64).collect::<Vec<_>>());
 }
 
 // req: FR-BRD-007 AC 4
@@ -321,6 +364,7 @@ fn links_a_fix_to_a_done_task_of_the_same_project() -> Result<()> {
     assert_eq!(
         data.continues,
         Some(Link {
+            unknown: serde_json::Map::new(),
             code: "WEB-1".to_owned(),
             kind: LinkKind::Fix,
             detected_by: Some(DetectedBy::Human),
@@ -362,8 +406,10 @@ fn refuses_a_link_to_itself_or_back() -> Result<()> {
     );
 
     let mut data = TaskData::read(&second.folder, &second.code)?;
-    data.add_link(&first.code, LinkKind::FollowUp)?;
-    data.write(&second.folder)?;
+    let checked = home.check_origin(&project, &first.code, Some(&second.code), &done)?;
+    data.add_link(&checked, LinkKind::FollowUp)?;
+    let locks = locks(&home);
+    data.write(&second.folder, &task_lock(&locks, 2))?;
 
     assert!(
         home.check_origin(&project, &second.code, Some(&first.code), &done)
@@ -377,7 +423,7 @@ fn corrects_a_link_and_remembers_that_a_person_did() -> Result<()> {
     let (_folder, home, directory) = web();
     let task = create(&home, &directory, "a")?;
     let mut data = TaskData::read(&task.folder, &task.code)?;
-    let origin = code("WEB-12");
+    let origin = checked("WEB-12");
 
     assert!(matches!(
         data.change_link(LinkKind::Fix),
@@ -420,7 +466,8 @@ fn keeps_the_first_language_and_the_fields_of_a_newer_version() -> Result<()> {
     assert!(data.set_request_language("id"));
     assert!(!data.set_request_language("en"));
     data.split_reason = Some(SplitReason::AcLimit);
-    data.write(&task.folder)?;
+    let locks = locks(&home);
+    data.write(&task.folder, &task_lock(&locks, 1))?;
 
     stored["requestLanguage"] = json!("id");
     stored["splitReason"] = json!("ac-limit");
@@ -452,8 +499,9 @@ fn reports_task_data_that_cannot_be_used() -> Result<()> {
     ));
     fs::remove_file(&path).unwrap();
     assert!(TaskData::read(&task.folder, &task.code).is_err());
+    let locks = locks(&home);
     assert!(matches!(
-        data.write(&task.folder.join("missing")),
+        data.write(&task.folder.join("missing"), &task_lock(&locks, 1)),
         Err(Error::Io { .. })
     ));
     Ok(())

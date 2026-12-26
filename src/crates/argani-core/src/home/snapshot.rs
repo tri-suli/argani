@@ -37,13 +37,20 @@ impl TaskSnapshot {
         Ok(snapshot)
     }
 
-    fn add(&mut self, folder: &Path, prefix: &str) -> Result<()> {
+    /// Adds what is under `folder`; `false` when a subfolder moved away while it was read.
+    fn add(&mut self, folder: &Path, prefix: &str) -> Result<bool> {
         let entries: io::Result<Vec<_>> = fs::read_dir(folder).and_then(|entries| {
             entries
                 .map(|entry| entry.and_then(|entry| entry.file_type().map(|kind| (kind, entry))))
                 .collect()
         });
-        for (kind, entry) in entries.map_err(at(folder))? {
+        let entries = match entries {
+            Err(error) if !prefix.is_empty() && error.kind() == io::ErrorKind::NotFound => {
+                return Ok(false);
+            }
+            entries => entries.map_err(at(folder))?,
+        };
+        for (kind, entry) in entries {
             let own = entry.file_name().to_string_lossy().into_owned();
             if own.starts_with('.') || prefix.is_empty() && BOARD_FILES.contains(&own.as_str()) {
                 continue;
@@ -51,14 +58,14 @@ impl TaskSnapshot {
             let path = entry.path();
             let name = format!("{prefix}{own}");
             if kind.is_dir() {
-                self.add(&path, &format!("{name}/"))?;
-                self.folders.insert(name);
+                let present = self.add(&path, &format!("{name}/"))?;
+                self.folders.extend(present.then_some(name));
             } else if kind.is_file() {
                 self.files
                     .extend(content_of(&path).map(|content| (name, content)));
             }
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -72,12 +79,17 @@ impl ArganiHome {
     }
 
     /// The path of the file `name` inside a task folder; `None` when `name` is not a relative
-    /// file name with `/` as its only separator.
+    /// file name with `/` as its only separator, or a part of it is a symlink.
     pub fn task_file(&self, folder: &Path, name: &str) -> Option<PathBuf> {
         let valid = !self.is_path_argument(name)
-            && !name.contains('\\')
+            && !name.contains(['\\', '\0', '\n', '\r'])
             && name.split('/').all(|part| !part.is_empty());
-        valid.then(|| folder.join(name))
+        let mut path = folder.to_owned();
+        let linked = name.split('/').any(|part| {
+            path.push(part);
+            path.is_symlink()
+        });
+        (valid && !linked).then_some(path)
     }
 }
 
@@ -140,6 +152,15 @@ mod tests {
             folders,
             ["notes", "review", "review/round-1", "review/round-2"]
         );
+    }
+
+    #[test]
+    fn passes_over_a_folder_that_moved_away_but_not_the_task_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let gone = folder.path().join("gone");
+
+        assert!(TaskSnapshot::default().add(&gone, "review/").is_ok());
+        assert!(TaskSnapshot::read(&gone).is_err());
     }
 
     #[test]

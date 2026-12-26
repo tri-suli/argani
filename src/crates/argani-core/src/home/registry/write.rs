@@ -11,11 +11,11 @@ use argani_platform::file;
 use argani_platform::lock::{ActionLocks, Holder, Lock, LockGuard};
 use serde_json::{Map, Value, json};
 
-use super::resolve::comparable;
+use super::resolve::{comparable, comparable_text};
 use super::unreadable;
 use crate::home::ArganiHome;
 use crate::home::config::{self, PROJECT_SCHEMA_VERSION, Project};
-use crate::home::error::{Error, RegistryProblem, Result, at};
+use crate::home::error::{Error, RegistryProblem, Result, at, utf8};
 use crate::home::names::{PROJECT_NAME_PATTERN, is_prefix, is_project_name};
 use crate::home::number::task_numbers;
 use crate::home::violation::Violation;
@@ -74,6 +74,7 @@ impl ArganiHome {
         name: &str,
         directory: &Path,
     ) -> Result<Project> {
+        self.ensure()?;
         self.project(name)?;
         let (_registry, mut document) = self.locked_document(locks, holder, name)?;
         let directory = self.unclaimed_directory(name, directory)?;
@@ -93,6 +94,7 @@ impl ArganiHome {
         name: &str,
         changes: Map<String, Value>,
     ) -> Result<Project> {
+        self.ensure()?;
         self.project(name)?;
         if let Some(fixed) = FIXED_KEYS.iter().find(|key| changes.contains_key(**key)) {
             let problem = key::PROJECT_CONFIG_INVALID_PROBLEM_NOT_ALLOWED_HERE;
@@ -142,7 +144,7 @@ impl ArganiHome {
             .map(str::to_owned))
     }
 
-    fn invalid_project(&self, name: &str, violations: Vec<Violation>) -> Error {
+    pub(in crate::home) fn invalid_project(&self, name: &str, violations: Vec<Violation>) -> Error {
         Error::ConfigInvalid {
             project: name.to_owned(),
             file: self.project_file(name),
@@ -174,7 +176,8 @@ impl ArganiHome {
     /// The real path of `directory` in NFC, which no other project has registered.
     fn unclaimed_directory(&self, name: &str, directory: &Path) -> Result<String> {
         let real = directory.canonicalize().map_err(at(directory))?;
-        let wanted = comparable(&real, PATHS_IGNORE_CASE);
+        let text = utf8(&real)?;
+        let wanted = comparable_text(&text, PATHS_IGNORE_CASE);
         let others: Vec<String> = self
             .projects()?
             .into_iter()
@@ -182,7 +185,7 @@ impl ArganiHome {
             .filter(|entry| {
                 entry.project.as_ref().is_ok_and(|project| {
                     let mut paths = project.paths.iter();
-                    paths.any(|path| comparable(path, PATHS_IGNORE_CASE) == wanted)
+                    paths.any(|path| comparable(path, PATHS_IGNORE_CASE).as_ref() == Some(&wanted))
                 })
             })
             .map(|entry| entry.folder)
@@ -190,7 +193,7 @@ impl ArganiHome {
         if !others.is_empty() {
             return Err(self.inconsistent(RegistryProblem::ProjectsShareDirectory(others)));
         }
-        Ok(comparable(&real, false))
+        Ok(comparable_text(&text, false))
     }
 
     /// Refuses another prefix once the project has a task or a recorded number.

@@ -50,6 +50,7 @@ fn split(home: &ArganiHome, directory: &Path, parts: &[SplitPart]) -> Result<Vec
     let cancelled = |folder: &Path| folder.join("cancel.md").is_file();
     let created = tasks.create_parts(&origin(), parts, directory, directory, &cancelled)?;
     Ok(created
+        .tasks
         .iter()
         .map(|task| summary(&task.folder, &task.code))
         .collect())
@@ -71,14 +72,14 @@ fn creates_the_parts_with_their_links_and_only_once() -> Result<()> {
     let (_folder, home, directory) = web();
     let parts = [
         part(2, "second", &[SplitAfter::Origin]),
-        part(3, "third", &[SplitAfter::Part(2), SplitAfter::Part(9)]),
+        part(3, "third", &[SplitAfter::Part(2)]),
     ];
-    assert_eq!(home.next_split_index("web", &origin())?, 2);
+    let renumbered = home.number_parts("web", &origin(), &parts)?;
+    assert_eq!(renumbered, parts);
 
     let created = split(&home, &directory, &parts)?;
 
     assert_eq!(created, ["WEB-15 2 [\"WEB-14\"]", "WEB-16 3 [\"WEB-15\"]"]);
-    assert_eq!(home.next_split_index("web", &origin())?, 4);
     let renamed = [part(2, "other words", &[]), part(3, "third", &[])];
     assert_eq!(split(&home, &directory, &renamed)?, Vec::<String>::new());
     assert_eq!(count(&home), 4);
@@ -125,6 +126,9 @@ fn refuses_a_circular_order_without_creating_a_task() {
 fn skips_a_part_whose_description_an_earlier_part_has() -> Result<()> {
     let (_folder, home, directory) = web();
     split(&home, &directory, &[part(2, "Export  data", &[])])?;
+    // Cancelled, so that only its description lets the new report pass over it.
+    let earlier = home.find_task("WEB-15", None)?;
+    fs::write(earlier.folder.join("cancel.md"), "# Cancelled").unwrap();
 
     let parts = [
         part(3, "Export\ndata", &[]),
@@ -182,4 +186,58 @@ fn passes_on_what_stops_a_part() {
     let error = split(&home, &directory, &[part(2, "!!!", &[])]).err();
 
     assert!(matches!(error, Some(Error::SlugNotDerivable)));
+}
+
+// req: FR-BRD-011 AC 4
+#[test]
+fn continues_the_numbers_after_a_revision() -> Result<()> {
+    let (_folder, home, directory) = web();
+    split(&home, &directory, &[part(2, "a", &[]), part(3, "b", &[])])?;
+
+    let numbered = home.number_parts("web", &origin(), &[part(2, "other", &[])])?;
+
+    assert_eq!(split(&home, &directory, &numbered)?, ["WEB-17 4 []"]);
+    Ok(())
+}
+
+// The numbering half of FR-BRD-011 AC 6; the damaged `split` entry belongs to the history.
+#[test]
+fn gives_an_earlier_part_its_number_again_and_maps_the_links() -> Result<()> {
+    let (_folder, home, directory) = web();
+    split(&home, &directory, &[part(2, "a  b", &[])])?;
+    let report = [
+        part(2, "new", &[SplitAfter::Part(3), SplitAfter::Origin]),
+        part(3, "a\nb", &[]),
+        part(4, "a b", &[]),
+    ];
+
+    let numbered = home.number_parts("web", &origin(), &report)?;
+
+    let expected = [
+        part(3, "new", &[SplitAfter::Part(2), SplitAfter::Origin]),
+        part(2, "a\nb", &[]),
+        part(4, "a b", &[]),
+    ];
+    assert_eq!(numbered, expected);
+    assert_eq!(
+        split(&home, &directory, &numbered)?,
+        ["WEB-16 3 [\"WEB-15\", \"WEB-14\"]"]
+    );
+    Ok(())
+}
+
+#[test]
+fn counts_the_damaged_ledger_lines_of_the_creations() -> Result<()> {
+    let (_folder, home, directory) = web();
+    let mut ledger = fs::read_to_string(home.ledger_file()).unwrap();
+    ledger.push_str("{\"cut\n");
+    fs::write(home.ledger_file(), ledger).unwrap();
+    let locks = locks(&home);
+    let tasks = home.lock_tasks(&locks, &holder(), "web")?;
+    let parts = [part(2, "a", &[]), part(3, "b", &[])];
+
+    let created = tasks.create_parts(&origin(), &parts, &directory, &directory, &|_| false)?;
+
+    assert_eq!((created.tasks.len(), created.skipped_lines), (2, 1));
+    Ok(())
 }

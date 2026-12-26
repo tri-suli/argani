@@ -451,7 +451,7 @@ fn treats_broken_files_and_identities_as_unreadable() {
     let huge = vec![b' '; MAXIMUM_SIZE + 1];
     assert_eq!(
         texts(&huge),
-        ["key (file): 1048577 is above the limit 1048576"]
+        ["key (file): 1000001 is above the limit 1000000"]
     );
     let deep = format!("{{\"a\":{}{}}}", "[".repeat(16), "]".repeat(16));
     assert_eq!(

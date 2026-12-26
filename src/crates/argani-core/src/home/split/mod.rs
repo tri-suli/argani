@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use super::ArganiHome;
@@ -35,6 +35,19 @@ pub struct SplitPart {
 /// refused; call this before the `split` entry is written.
 pub fn split_order(origin: &TaskCode, parts: &[SplitPart]) -> Result<Vec<usize>> {
     let position: HashMap<u32, usize> = parts.iter().map(|part| part.index).zip(0..).collect();
+    for (at, part) in parts.iter().enumerate() {
+        let twice = (position.get(&part.index) != Some(&at)).then_some(part.index);
+        let unknown = part.after.iter().find_map(|after| match after {
+            SplitAfter::Part(number) if !position.contains_key(number) => Some(*number),
+            _ => None,
+        });
+        if let Some(index) = twice.or(unknown) {
+            return Err(Error::SplitReportInvalid {
+                task: origin.clone(),
+                index,
+            });
+        }
+    }
     let waits_for = |part: &SplitPart| -> Vec<usize> {
         let numbers = part.after.iter().filter_map(|after| match after {
             SplitAfter::Part(number) => position.get(number).copied(),
@@ -83,15 +96,62 @@ fn existing_parts(folders: &[TaskFolder], origin: &TaskCode) -> Vec<(TaskCode, T
     parts.collect()
 }
 
+/// What `create_parts` created.
+#[derive(Debug, Default)]
+pub struct SplitTasks {
+    pub tasks: Vec<FoundTask>,
+    /// Damaged ledger lines that were skipped (`data-line-skipped`).
+    pub skipped_lines: usize,
+}
+
 impl ArganiHome {
-    /// The number of the first part of the next `split` entry of `origin`.
-    pub fn next_split_index(&self, project: &str, origin: &TaskCode) -> Result<u32> {
-        let parts = existing_parts(&self.task_folders(project)?, origin);
-        let largest = parts
+    /// Gives the parts of a report their numbers, before the `split` entry is written: a part
+    /// whose description an earlier part of `origin` has keeps that number, the others
+    /// continue after the largest one (FR-BRD-011).
+    pub fn number_parts(
+        &self,
+        project: &str,
+        origin: &TaskCode,
+        parts: &[SplitPart],
+    ) -> Result<Vec<SplitPart>> {
+        split_order(origin, parts)?;
+        let existing = existing_parts(&self.task_folders(project)?, origin);
+        let largest = existing
             .iter()
             .filter_map(|(_, data, _)| data.split_index)
             .max();
-        Ok(largest.map_or(2, |largest| largest.saturating_add(1).max(2)))
+        let mut next = largest.map_or(2, |largest| largest.saturating_add(1).max(2));
+        let mut taken = HashSet::new();
+        let numbers: HashMap<u32, u32> = parts
+            .iter()
+            .map(|part| {
+                let wanted = title(&part.description);
+                let earlier = existing
+                    .iter()
+                    .filter(|(.., title)| *title == wanted)
+                    .filter_map(|(_, data, _)| data.split_index)
+                    .find(|index| taken.insert(*index));
+                let number = earlier.unwrap_or_else(|| {
+                    let number = next;
+                    next = next.saturating_add(1);
+                    number
+                });
+                (part.index, number)
+            })
+            .collect();
+        let renumbered = parts.iter().map(|part| SplitPart {
+            index: numbers[&part.index],
+            after: part
+                .after
+                .iter()
+                .map(|after| match after {
+                    SplitAfter::Part(number) => SplitAfter::Part(numbers[number]),
+                    SplitAfter::Origin => SplitAfter::Origin,
+                })
+                .collect(),
+            ..part.clone()
+        });
+        Ok(renumbered.collect())
     }
 }
 
@@ -105,7 +165,7 @@ impl ProjectTasks<'_> {
         working_directory: &Path,
         project_root: &Path,
         is_cancelled: &dyn Fn(&Path) -> bool,
-    ) -> Result<Vec<FoundTask>> {
+    ) -> Result<SplitTasks> {
         let order = split_order(origin, parts)?;
         let name = &self.project().name;
         // The tasks before this call: only these can be cancelled.
@@ -116,7 +176,7 @@ impl ProjectTasks<'_> {
             .iter()
             .filter_map(|(code, data, _)| Some((data.split_index?, code.clone())))
             .collect();
-        let mut created = Vec::new();
+        let mut created = SplitTasks::default();
         for part in order.into_iter().map(|position| &parts[position]) {
             if codes.contains_key(&part.index) {
                 continue;
@@ -143,9 +203,11 @@ impl ProjectTasks<'_> {
             };
             match self.prepare(&new) {
                 Ok(prepared) => {
+                    // Every part reads the same ledger.
+                    created.skipped_lines = prepared.skipped_lines;
                     let task = prepared.publish()?;
                     codes.insert(part.index, task.code.clone());
-                    created.push(task);
+                    created.tasks.push(task);
                 }
                 Err(Error::TaskExists { task, slug }) => {
                     let cancelled = folders.iter().any(|folder| {

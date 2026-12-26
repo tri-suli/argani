@@ -75,6 +75,11 @@ pub enum Error {
         task: TaskCode,
         cycle: Vec<u32>,
     },
+    /// A part number that two parts have, or that `after` names and no part has.
+    SplitReportInvalid {
+        task: TaskCode,
+        index: u32,
+    },
     LedgerUnwritable {
         file: PathBuf,
         source: io::Error,
@@ -126,9 +131,16 @@ impl Error {
             Error::SplitOrderCycle { .. } => Some(key::SPLIT_ORDER_CYCLE),
             Error::LedgerUnwritable { .. } => Some(key::LEDGER_UNWRITABLE),
             // The lock layer and the caller report these.
-            Error::Lock(_) | Error::Io { .. } => None,
+            Error::Lock(_) | Error::Io { .. } | Error::SplitReportInvalid { .. } => None,
         }
     }
+}
+
+/// The JSON files hold paths as text.
+pub(super) fn utf8(path: &Path) -> Result<String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| at(path)(io::ErrorKind::InvalidData.into()))
 }
 
 /// Puts the path on an I/O error, for `map_err`.

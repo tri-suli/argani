@@ -63,11 +63,13 @@ fn claims(entry: &ProjectFile, directory: &Path) -> bool {
     let Ok(project) = &entry.project else {
         return false;
     };
-    let registered = comparable(directory, PATHS_IGNORE_CASE);
+    let Some(registered) = comparable(directory, PATHS_IGNORE_CASE) else {
+        return false;
+    };
     project
         .paths
         .iter()
-        .any(|path| comparable(path, PATHS_IGNORE_CASE) == registered)
+        .any(|path| comparable(path, PATHS_IGNORE_CASE).as_ref() == Some(&registered))
         || project
             .setting("workingPaths")
             .and_then(Value::as_array)
@@ -77,10 +79,15 @@ fn claims(entry: &ProjectFile, directory: &Path) -> bool {
             .any(|pattern| matches_pattern(pattern, directory, PATHS_IGNORE_CASE))
 }
 
-/// A path as it is compared: NFC, without trailing separators, lowercase where the platform
-/// ignores letter case.
-pub(super) fn comparable(path: &Path, ignore_case: bool) -> String {
-    let path: PathBuf = path.components().collect();
+/// A path as it is compared; nothing for a path that is not UTF-8, which no registered path
+/// or pattern names.
+pub(super) fn comparable(path: &Path, ignore_case: bool) -> Option<String> {
+    path.to_str().map(|text| comparable_text(text, ignore_case))
+}
+
+/// NFC, without trailing separators, lowercase where the platform ignores letter case.
+pub(super) fn comparable_text(text: &str, ignore_case: bool) -> String {
+    let path: PathBuf = Path::new(text).components().collect();
     let text: String = path.to_string_lossy().nfc().collect();
     if ignore_case {
         text.to_lowercase()
@@ -91,16 +98,17 @@ pub(super) fn comparable(path: &Path, ignore_case: bool) -> String {
 
 /// `*` and `?` stay within one segment; every other character stands for itself.
 pub(super) fn matches_pattern(pattern: &str, directory: &Path, ignore_case: bool) -> bool {
-    let glob: String = comparable(Path::new(pattern), ignore_case)
+    let glob: String = comparable_text(pattern, ignore_case)
         .chars()
         .map(|c| match c {
             '*' | '?' => c.to_string(),
             _ => globset::escape(&c.to_string()),
         })
         .collect();
-    let path = comparable(directory, ignore_case);
-    GlobBuilder::new(&glob)
-        .literal_separator(true)
-        .build()
-        .is_ok_and(|glob| glob.compile_matcher().is_match(path))
+    comparable(directory, ignore_case).is_some_and(|path| {
+        GlobBuilder::new(&glob)
+            .literal_separator(true)
+            .build()
+            .is_ok_and(|glob| glob.compile_matcher().is_match(path))
+    })
 }

@@ -75,14 +75,12 @@ impl ArganiHome {
         }
         // Looked at before `home.json`: a creator writes that file first, so data that is seen
         // here without it afterwards is old data.
-        let has_data = DATA_FOLDERS.iter().any(|folder| {
-            fs::read_dir(self.root.join(folder)).is_ok_and(|mut entries| entries.next().is_some())
-        });
+        let has_data = self.has_data();
         let path = self.root.join(HOME_FILE);
         match fs::read(&path) {
             Ok(content) => self.read_home_file(&path, &content),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if has_data {
+                if has_data? {
                     Err(Error::HomeLegacyData {
                         home: self.root.clone(),
                     })
@@ -92,6 +90,22 @@ impl ArganiHome {
             }
             Err(_) => Err(self.invalid(key::HOME_FILE_INVALID_PROBLEM_NOT_OBJECT)),
         }
+    }
+
+    /// Whether `projects/` or `events/` holds anything. A folder that cannot be listed is
+    /// not taken for an empty one.
+    fn has_data(&self) -> Result<bool> {
+        for folder in DATA_FOLDERS {
+            let path = self.root.join(folder);
+            match fs::read_dir(&path).map(|mut entries| entries.next().is_some()) {
+                Ok(true) => return Ok(true),
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(at(&path)(error));
+                }
+                _ => {}
+            }
+        }
+        Ok(false)
     }
 
     fn read_home_file(&self, path: &Path, content: &[u8]) -> Result<HomeState> {

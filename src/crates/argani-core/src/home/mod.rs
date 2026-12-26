@@ -27,7 +27,9 @@ pub use location::{ArganiHome, HomeState, SCHEMA_VERSION};
 pub use registry::{ProjectFile, Resolution};
 pub use slug::title;
 pub use snapshot::TaskSnapshot;
-pub use split::{SplitAfter, SplitPart, split_order};
+pub use split::{SplitAfter, SplitPart, SplitTasks, split_order};
 pub use task::{FoundTask, NewLink, NewTask, PreparedTask, ProjectTasks, TaskCode, TaskFolder};
-pub use task_data::{DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData};
+pub use task_data::{
+    CheckedOrigin, DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData,
+};
 pub use violation::Violation;

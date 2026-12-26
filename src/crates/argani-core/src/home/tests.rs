@@ -382,6 +382,10 @@ fn names_the_catalog_entry_of_every_error() {
         ),
         (Error::TaskLinkNotFound, Some(key::TASK_LINK_NOT_FOUND)),
         (
+            Error::TaskLinkRejected { origin: text() },
+            Some(key::TASK_LINK_REJECTED),
+        ),
+        (
             Error::SplitOrderCycle {
                 task,
                 cycle: Vec::new(),

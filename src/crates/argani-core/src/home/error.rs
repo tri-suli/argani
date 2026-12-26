@@ -66,6 +66,10 @@ pub enum Error {
         origin: String,
     },
     TaskLinkNotFound,
+    /// A report of `intake` that must not become a link.
+    TaskLinkRejected {
+        origin: String,
+    },
     /// The part numbers that wait for each other.
     SplitOrderCycle {
         task: TaskCode,
@@ -118,6 +122,7 @@ impl Error {
             Error::TaskDataInvalid { .. } => Some(key::TASK_DATA_INVALID),
             Error::TaskLinkExists { .. } => Some(key::TASK_LINK_EXISTS),
             Error::TaskLinkNotFound => Some(key::TASK_LINK_NOT_FOUND),
+            Error::TaskLinkRejected { .. } => Some(key::TASK_LINK_REJECTED),
             Error::SplitOrderCycle { .. } => Some(key::SPLIT_ORDER_CYCLE),
             Error::LedgerUnwritable { .. } => Some(key::LEDGER_UNWRITABLE),
             // The lock layer and the caller report these.

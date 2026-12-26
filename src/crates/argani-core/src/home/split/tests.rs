@@ -136,6 +136,7 @@ fn skips_a_part_whose_description_an_earlier_part_has() -> Result<()> {
     Ok(())
 }
 
+// req: FR-BRD-011 AC 7
 #[test]
 fn skips_a_part_whose_slug_another_task_has() -> Result<()> {
     let (_folder, home, directory) = web();

@@ -383,8 +383,15 @@ fn corrects_a_link_and_remembers_that_a_person_did() -> Result<()> {
         data.change_link(LinkKind::Fix),
         Err(Error::TaskLinkNotFound)
     ));
-    assert!(data.record_detected_link(&origin, LinkKind::FollowUp, "same form"));
-    assert!(!data.record_detected_link(&origin, LinkKind::Fix, "again"));
+    let rejected = data
+        .record_detected_link(&origin, LinkKind::Fix, " \n")
+        .err();
+    assert_eq!(
+        rejected.and_then(|e| e.key()),
+        Some(key::TASK_LINK_REJECTED)
+    );
+    assert!(data.record_detected_link(&origin, LinkKind::FollowUp, "same form")?);
+    assert!(!data.record_detected_link(&origin, LinkKind::Fix, "again")?);
     let exists = data.add_link(&origin, LinkKind::Fix).err();
     assert!(matches!(&exists, Some(Error::TaskLinkExists { origin }) if origin == "WEB-12"));
     assert_eq!(exists.and_then(|e| e.key()), Some(key::TASK_LINK_EXISTS));
@@ -395,7 +402,7 @@ fn corrects_a_link_and_remembers_that_a_person_did() -> Result<()> {
     data.remove_link(&code("web-12"))?;
     assert_eq!(data.continues, None);
     assert!(data.continues_edited);
-    assert!(!data.record_detected_link(&origin, LinkKind::Fix, "again"));
+    assert!(!data.record_detected_link(&origin, LinkKind::Fix, "again")?);
     Ok(())
 }
 

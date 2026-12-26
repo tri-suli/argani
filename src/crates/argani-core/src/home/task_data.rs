@@ -108,14 +108,20 @@ impl TaskData {
         unset
     }
 
-    /// Records a link that `intake` recognised. Nothing changes, and `false`, when the task
-    /// already has a link or a person has corrected it.
+    /// Records a link that `intake` recognised, after `ArganiHome::check_origin`. A report
+    /// without a reason is refused. Nothing changes, and `false`, when the task already has a
+    /// link or a person has corrected it.
     pub fn record_detected_link(
         &mut self,
         origin: &TaskCode,
         kind: LinkKind,
         reason: &str,
-    ) -> bool {
+    ) -> Result<bool> {
+        if reason.trim().is_empty() {
+            return Err(Error::TaskLinkRejected {
+                origin: origin.to_string(),
+            });
+        }
         let free = self.continues.is_none() && !self.continues_edited;
         if free {
             self.continues = Some(Link {
@@ -125,7 +131,7 @@ impl TaskData {
                 reason: Some(reason.to_owned()),
             });
         }
-        free
+        Ok(free)
     }
 
     /// `/argani:task link --to`.

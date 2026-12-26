@@ -40,6 +40,16 @@ impl ArganiHome {
         for ancestor in real.ancestors() {
             // A snapshot of such a root would read the Argani home (FR-BRD-002).
             let holds_home = is_within(&home, ancestor);
+            // A project of a newer version is not passed over for one further up: the action
+            // would reach a task of the wrong project (PRD-05 section 10.2).
+            self.refuse_newer_project(&projects, |document| {
+                let texts = |key: &str| {
+                    let list = document[key].as_array().into_iter().flatten();
+                    list.filter_map(Value::as_str)
+                };
+                let patterns = texts("workingPaths").filter(|_| !holds_home);
+                is_root(ancestor, texts("paths").map(Path::new), patterns)
+            })?;
             let mut names: Vec<String> = projects
                 .iter()
                 .filter(|entry| claims(entry, ancestor, !holds_home))
@@ -58,15 +68,6 @@ impl ArganiHome {
                 }
             }
         }
-        // No readable project claims it; one of a newer version may.
-        self.refuse_newer_project(&projects, |document| {
-            let paths = document["paths"].as_array().into_iter().flatten();
-            paths.filter_map(Value::as_str).any(|path| {
-                let path = comparable(&real_path(Path::new(path)), PATHS_IGNORE_CASE);
-                real.ancestors()
-                    .any(|ancestor| comparable(ancestor, PATHS_IGNORE_CASE) == path)
-            })
-        })?;
         Err(not_registered(&real))
     }
 }
@@ -76,19 +77,30 @@ fn claims(entry: &ProjectFile, directory: &Path, working_paths: bool) -> bool {
     let Ok(project) = &entry.project else {
         return false;
     };
+    let patterns = project
+        .setting("workingPaths")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|_| working_paths);
+    is_root(
+        directory,
+        project.paths.iter().map(PathBuf::as_path),
+        patterns,
+    )
+}
+
+/// Whether `directory`, a real path, is one of `paths` or matches one of `patterns`.
+fn is_root<'a>(
+    directory: &Path,
+    mut paths: impl Iterator<Item = &'a Path>,
+    mut patterns: impl Iterator<Item = &'a str>,
+) -> bool {
     let wanted = comparable(directory, PATHS_IGNORE_CASE);
-    let registered = |path: &PathBuf| {
+    paths.any(|path| {
         comparable(&real_path(path), PATHS_IGNORE_CASE).is_some_and(|path| Some(path) == wanted)
-    };
-    project.paths.iter().any(registered)
-        || working_paths
-            && project
-                .setting("workingPaths")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .any(|pattern| matches_pattern(pattern, directory, PATHS_IGNORE_CASE))
+    }) || patterns.any(|pattern| matches_pattern(pattern, directory, PATHS_IGNORE_CASE))
 }
 
 /// The path with the symlinks of its existing part resolved; the rest stays as written, and

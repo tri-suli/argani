@@ -270,3 +270,46 @@ fn names_the_newer_project_of_a_directory_and_still_shows_it_on_the_board() {
     assert_eq!(projects[0]["name"], "web", "{value}");
     assert_eq!(projects[0]["error"]["key"], "home-schema-newer", "{value}");
 }
+
+/// Otherwise the slug would name a task of the project around it.
+#[test]
+fn never_reaches_a_task_of_the_project_around_a_newer_one() {
+    let fixture = prepared(Sync);
+    let web = fixture.root.join("web");
+    for folder in ["api/src", "other"] {
+        fs::create_dir_all(web.join(folder)).unwrap();
+    }
+    let api = fixture.home().join("projects/api");
+    fs::create_dir_all(&api).unwrap();
+    let project = json!({"schemaVersion": 2, "name": "api", "prefix": "API",
+        "paths": [web.join("api")]});
+    fs::write(api.join("project.json"), project.to_string()).unwrap();
+    let before = data(&fixture);
+    let run = |folder: &str, arguments: &[&str], input: &str| {
+        let mut command = fixture.command(arguments);
+        let mut child = command.current_dir(web.join(folder)).spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(input.as_bytes()).unwrap();
+        drop(stdin);
+        line(&child.wait_with_output().unwrap())
+    };
+    let command: &[&str] = &["task", "command", "--from-skill"];
+
+    for (arguments, input) in [
+        (command, "cancel contact\n"),
+        (command, "rework contact note\n"),
+        (&["task", "sync", "contact"], ""),
+        (&["task", "approve", "contact", "spec"], ""),
+    ] {
+        let (exit, value) = run("api/src", arguments, input);
+        assert_eq!(
+            (exit, key(&value)),
+            (3, "home-schema-newer"),
+            "{arguments:?} {input}: {value}"
+        );
+    }
+    assert_eq!(data(&fixture), before);
+    // Beside the newer project the slug does name the task.
+    let (exit, value) = run("other", command, "cancel contact\n");
+    assert_eq!((exit, key(&value)), (0, "task-cancelled"), "{value}");
+}

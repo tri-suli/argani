@@ -468,6 +468,45 @@ fn lets_the_closest_ancestor_win() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn never_passes_over_a_newer_project_for_one_further_up() -> Result<()> {
+    let (folder, home) = home();
+    let outer = directory(folder.path(), "");
+    let inner = directory(folder.path(), "api");
+    let copy = directory(folder.path(), "copies/one");
+    let pattern = copy.with_file_name("*").display().to_string();
+    register(&home, "web", "WEB", &outer, json!({}))?;
+    register(
+        &home,
+        "api",
+        "API",
+        &inner,
+        json!({"workingPaths": [pattern]}),
+    )?;
+    let mut newer = stored(&home, "api");
+    newer["schemaVersion"] = json!(2);
+    fs::write(home.project_file("api"), newer.to_string()).unwrap();
+
+    for inside in [&directory(folder.path(), "api/src"), &copy] {
+        let found = home.resolve(inside);
+        assert!(
+            matches!(&found, Err(Error::HomeSchemaNewer { file, .. }) if *file == home.project_file("api")),
+            "{found:?}"
+        );
+    }
+    assert_eq!(home.resolve(&outer)?.project, "web");
+
+    // Without a prefix that can be read, it may be the project of any unknown prefix.
+    newer["prefix"] = json!(7);
+    fs::write(home.project_file("api"), newer.to_string()).unwrap();
+    assert!(matches!(
+        home.project_with_prefix("OPS"),
+        Err(Error::HomeSchemaNewer { .. })
+    ));
+    assert_eq!(home.project_with_prefix("WEB")?.unwrap().name, "web");
+    Ok(())
+}
+
 // req: FR-BRD-003 AC 3
 #[test]
 fn refuses_a_directory_that_two_projects_claim() -> Result<()> {

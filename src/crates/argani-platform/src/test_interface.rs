@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
@@ -40,6 +41,28 @@ pub fn record<T>(action: impl FnOnce() -> T) -> (T, Vec<Step>) {
 
 thread_local! {
     static REFUSE_NON_UTF_8: Cell<bool> = const { Cell::new(false) };
+}
+
+thread_local! {
+    /// The file operations left before this thread is stopped; 0 for no stop.
+    static STOP_AFTER: Cell<u64> = const { Cell::new(0) };
+}
+
+/// What unwinds out of a stopped action.
+struct Stopped;
+
+/// Runs `action` and stops it right after its `operation`-th file operation on this thread, counted
+/// from 1: what it wrote stays, nothing after it runs, and the process lives on. `None` when it was
+/// stopped. The stop unwinds, so locks are released as they are for a killed process.
+pub fn stop_after<T>(operation: u64, action: impl FnOnce() -> T) -> Option<T> {
+    STOP_AFTER.set(operation);
+    let result = panic::catch_unwind(AssertUnwindSafe(action));
+    STOP_AFTER.set(0);
+    match result {
+        Ok(value) => Some(value),
+        Err(payload) if payload.is::<Stopped>() => None,
+        Err(payload) => panic::resume_unwind(payload),
+    }
 }
 
 /// Runs `action` as if the file system refused names that are not UTF-8 on this thread.
@@ -95,6 +118,14 @@ pub(crate) fn completed(operation: Operation, path: &Path) {
             });
         }
     });
+    let left = STOP_AFTER.get();
+    if left > 0 {
+        STOP_AFTER.set(left - 1);
+        if left == 1 {
+            // Not `panic!`: a stop is no failure, so the panic hook says nothing about it.
+            panic::resume_unwind(Box::new(Stopped));
+        }
+    }
     if CRASH_AFTER.is_some_and(|last| COUNT.fetch_add(1, Ordering::SeqCst) + 1 == last) {
         std::process::abort();
     }
@@ -189,6 +220,20 @@ fn parse_utc(text: &str) -> Option<SystemTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stops_an_action_after_the_operation_it_is_given() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("task.json");
+        let write = || crate::file::write_atomic(&file, b"{}", false);
+
+        // After the temporary file and its content, before the rename.
+        assert!(stop_after(2, write).is_none());
+        assert!(!file.exists());
+        assert!(stop_after(99, write).is_some_and(|result| result.is_ok()));
+        assert!(file.exists());
+        Ok(())
+    }
 
     #[test]
     fn reads_back_what_the_clock_writes() {

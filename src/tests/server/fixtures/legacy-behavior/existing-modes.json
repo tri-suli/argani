@@ -1,0 +1,9 @@
+{
+  "about": "Modes of an existing home before and after it is made complete.",
+  "cases": [
+    {"path": ".", "before": "750", "after": "750"},
+    {"path": "projects", "before": "751", "after": "751"},
+    {"path": "projects/web", "before": "770", "after": "770"},
+    {"path": "projects/web/project.json", "before": "640", "after": "640"}
+  ]
+}

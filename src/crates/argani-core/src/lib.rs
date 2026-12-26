@@ -11,3 +11,8 @@ pub mod ledger;
 pub mod runner;
 pub mod snapshot;
 pub mod stage;
+
+#[cfg(test)]
+mod legacy {
+    mod tests;
+}

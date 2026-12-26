@@ -1,0 +1,13 @@
+{
+  "about": "Which records, in this order, add a line to the history of a task.",
+  "cases": [
+    {"stage": "needs-intake", "column": "Intake", "reason": null, "added": true},
+    {"stage": "needs-intake", "column": "Intake", "reason": null, "added": false},
+    {"stage": "needs-spec", "column": "Spec", "reason": null, "added": true},
+    {"stage": "needs-human", "column": "Needs human", "reason": "blocked", "added": true},
+    {"stage": "needs-human", "column": "Needs human", "reason": "blocked", "added": false},
+    {"stage": "needs-human", "column": "Needs human", "reason": "rounds", "added": true},
+    {"stage": "needs-spec", "column": "Spec", "reason": null, "added": true},
+    {"stage": "needs-intake", "column": "Intake", "reason": null, "added": true}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "about": "ARGANI_HOME to the Argani home; null is a refused value.",
+  "cases": [
+    {"variable": null, "home": "$HOME/.argani"},
+    {"variable": "", "home": "$HOME/.argani"},
+    {"variable": "/srv/argani", "home": "/srv/argani"},
+    {"variable": "/srv//argani/", "home": "/srv/argani"},
+    {"variable": "/srv/./argani", "home": "/srv/argani"},
+    {"variable": "~", "home": "$HOME"},
+    {"variable": "~/data", "home": "$HOME/data"},
+    {"variable": "relative/home", "home": null},
+    {"variable": "./home", "home": null},
+    {"variable": "/srv/../argani", "home": null},
+    {"variable": "/srv/a..b", "home": "/srv/a..b"}
+  ]
+}

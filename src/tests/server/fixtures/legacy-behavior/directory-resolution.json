@@ -1,0 +1,28 @@
+{
+  "about": "The project and root of a directory; the first case is the registry.",
+  "cases": [
+    {"projects": {"web": ["$ROOT/web"], "app": ["$ROOT/app"], "trees": ["$ROOT/app/.worktrees/*"], "sites": ["$ROOT/co/site-?"], "deep": ["$ROOT/deep/*/src"], "plain": ["$ROOT/a[1]", "$ROOT/b{2}"], "first": ["$ROOT/shared/*"], "second": ["$ROOT/shared/both"]}},
+    {"directory": "web", "result": ["web", "$ROOT/web"]},
+    {"directory": "web/src/a", "result": ["web", "$ROOT/web"]},
+    {"directory": "webx", "result": "not-registered"},
+    {"directory": "app", "result": ["app", "$ROOT/app"]},
+    {"directory": "app/.worktrees", "result": ["app", "$ROOT/app"]},
+    {"directory": "app/.worktrees/x", "result": ["trees", "$ROOT/app/.worktrees/x"]},
+    {"directory": "app/.worktrees/x/y", "result": ["trees", "$ROOT/app/.worktrees/x"]},
+    {"directory": "co/site-1", "result": ["sites", "$ROOT/co/site-1"]},
+    {"directory": "co/site-1/sub", "result": ["sites", "$ROOT/co/site-1"]},
+    {"directory": "co/site-12", "result": "not-registered"},
+    {"directory": "co/site-", "result": "not-registered"},
+    {"directory": "co/site-\u00e9", "result": ["sites", "$ROOT/co/site-\u00e9"]},
+    {"directory": "deep/a/src", "result": ["deep", "$ROOT/deep/a/src"]},
+    {"directory": "deep/a/src/m", "result": ["deep", "$ROOT/deep/a/src"]},
+    {"directory": "deep/a/b/src", "result": "not-registered"},
+    {"directory": "a[1]", "result": ["plain", "$ROOT/a[1]"]},
+    {"directory": "a1", "result": "not-registered"},
+    {"directory": "b{2}", "result": ["plain", "$ROOT/b{2}"]},
+    {"directory": "b2", "result": "not-registered"},
+    {"directory": "shared/both", "result": "conflict"},
+    {"directory": "shared/one", "result": ["first", "$ROOT/shared/one"]},
+    {"directory": "other", "result": "not-registered"}
+  ]
+}

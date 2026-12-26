@@ -1250,3 +1250,20 @@ fn adds_up_damaged_numbers_without_overflow() {
     assert_eq!(metrics.tokens.map(|tokens| tokens.total), Some(u64::MAX));
 }
 
+#[test]
+fn keeps_a_review_and_a_claim_when_the_configuration_cannot_be_read() {
+    let fixture = Fixture::new();
+    fixture.task("web", "01-a", &Folder::clean());
+    write_claim(&fixture, 1, &claim("11:59:59", &[]).to_string());
+    fs::write(fixture.home.project_file("web"), "{").unwrap();
+
+    let task = fixture.board().projects.remove(1).tasks.remove(0);
+
+    assert!(task.claim.is_some());
+    assert_eq!(task.warnings, []);
+
+    write_claim(&fixture, 1, "{");
+    let task = fixture.board().projects.remove(1).tasks.remove(0);
+    assert_eq!(task.warnings[0].key, "task-data-invalid");
+}
+

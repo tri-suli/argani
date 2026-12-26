@@ -181,20 +181,21 @@ fn board_data(
             warnings.push(Warning::new(key::TASK_DATA_INVALID.name(), detail));
         }
     }
-    let Some(code) = code else {
+    let Some(number) = folder.number else {
         return Data {
             data: None,
             history,
             claim: None,
         };
     };
+    // Without a readable project file there is no code; the folder name stands for it.
+    let task = code.map_or_else(|| folder.name.clone(), ToString::to_string);
     let invalid = |file: PathBuf, fix| {
-        let task = code.to_string();
         let fix = label(Language::En, fix, &[("task", &task)]);
         let detail = json!({"task": task, "file": file, "fix": fix});
         Warning::new(key::TASK_DATA_INVALID.name(), detail)
     };
-    let data = match TaskData::read(&folder.path, code) {
+    let data = code.and_then(|code| match TaskData::read(&folder.path, code) {
         Ok(data) => Some(data),
         Err(crate::home::Error::HomeSchemaNewer { file, found }) => {
             let supported = crate::home::TASK_SCHEMA_VERSION;
@@ -207,9 +208,9 @@ fn board_data(
             warnings.push(invalid(file, fix));
             None
         }
-    };
-    let file = home.claim_file(project, code.number);
-    let claim = match home.read_claim(project, code.number) {
+    });
+    let file = home.claim_file(project, number);
+    let claim = match home.read_claim(project, number) {
         Ok(ClaimFile::Present(claim)) => Some(*claim),
         Ok(ClaimFile::Absent) => None,
         Ok(ClaimFile::Newer(found)) => {

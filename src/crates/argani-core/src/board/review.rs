@@ -66,7 +66,8 @@ pub(super) fn read(
             let name = format!("review/round-{round}/review-{scope}.md");
             let verdict =
                 project.and_then(|project| review_verdict(&snapshot.files, project, round, scope));
-            if verdict.is_none() && snapshot.files.contains_key(&name) {
+            // Without a readable configuration no verdict can be judged.
+            if verdict.is_none() && project.is_some() && snapshot.files.contains_key(&name) {
                 warnings.push(Warning::new("review-file-invalid", json!(name)));
             }
             let same = |step: &Step| {

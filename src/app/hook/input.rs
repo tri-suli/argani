@@ -205,13 +205,19 @@ struct Counted {
     usage: Option<Value>,
 }
 
-/// The text of a user message.
-fn user_input(line: &[u8]) -> Option<String> {
-    let entry: Value = serde_json::from_slice(line).ok()?;
-    if entry.get("type")?.as_str()? != "user" {
-        return None;
-    }
-    entry.get("message")?.get("content").and_then(message_text)
+/// Who wrote a transcript line, without reading the rest of it.
+#[derive(Deserialize)]
+struct Kind {
+    r#type: Option<String>,
+}
+
+/// `None` for a line that is no user message, else the text of the message, which may have none.
+fn user_input(line: &[u8]) -> Option<Option<String>> {
+    let kind: Kind = serde_json::from_slice(line).ok()?;
+    (kind.r#type? == "user").then(|| {
+        let entry: Value = serde_json::from_slice(line).ok()?;
+        entry.get("message")?.get("content").and_then(message_text)
+    })
 }
 
 /// The first message of the agent and its token usage, from the whole transcript. A message that
@@ -219,12 +225,12 @@ fn user_input(line: &[u8]) -> Option<String> {
 pub fn read_transcript(path: &Path) -> io::Result<AgentEnd> {
     let mut reader = BufReader::new(File::open(path)?);
     let mut line = Vec::new();
-    let mut input = None;
+    let mut first_user_message = None;
     let mut messages: BTreeMap<String, [u64; 4]> = BTreeMap::new();
     let mut number: u64 = 0;
     while reader.read_until(b'\n', &mut line)? > 0 {
         number += 1;
-        input = input.or_else(|| user_input(&line));
+        first_user_message = first_user_message.or_else(|| user_input(&line));
         let entry: Reported = serde_json::from_slice(&line).unwrap_or_default();
         line.clear();
         let Some(message) = entry.message else {
@@ -254,7 +260,7 @@ pub fn read_transcript(path: &Path) -> io::Result<AgentEnd> {
         }
     });
     Ok(AgentEnd {
-        input,
+        input: first_user_message.flatten(),
         tokens,
         status: "unknown",
     })

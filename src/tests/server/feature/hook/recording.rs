@@ -131,3 +131,31 @@ fn names_the_task_of_the_input_in_a_hook_error() {
         (&json!("web"), &json!("WEB-12"))
     );
 }
+
+#[test]
+fn has_no_input_when_the_first_user_message_has_no_text() {
+    let fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, None, &[])]);
+    let later = json!({"type": "user",
+        "message": {"content": format!("Task folder: {}\nRound: 7", fixture.task().display())}});
+    for (name, first) in [
+        (
+            "a",
+            "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"image\"}]}}",
+        ),
+        (
+            "b",
+            "{\"type\":\"user\",\"message\":{\"content\":\"\\ud83d\"}}",
+        ),
+    ] {
+        let path = fixture.root.join(name);
+        fs::write(&path, format!("{first}\n{later}\n")).unwrap();
+        let input = agent_input(&fixture, BUILDER, Some(&path.display().to_string()));
+        fixture.hook("agent-stop", &input);
+    }
+
+    for stop in fixture.named("agent-stop") {
+        // Not the round of the later message, but that of the only running run.
+        assert_eq!(stop["round"], 1, "{stop}");
+    }
+}

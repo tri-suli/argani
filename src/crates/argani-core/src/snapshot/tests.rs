@@ -282,7 +282,7 @@ fn recorded_files_stay_compared_whatever_is_ignored_later() {
     assert!(part(&patch, "old.txt").contains("new file mode 100644\n"));
 }
 
-// req: FR-TEC-006 AC 7, FR-FAC-014 AC 8
+// req: FR-TEC-006 AC 7
 #[test]
 fn a_change_of_the_execute_bit_alone_has_no_hunk() {
     let fixture = Fixture::new();
@@ -301,7 +301,7 @@ fn a_change_of_the_execute_bit_alone_has_no_hunk() {
     );
 }
 
-// req: FR-TEC-006 AC 8, FR-QAS-009 AC 5
+// req: FR-TEC-006 AC 8
 #[test]
 fn links_are_recorded_as_their_target_and_never_followed() {
     let fixture = Fixture::new();
@@ -524,7 +524,6 @@ fn a_file_above_the_limit_is_recorded_but_not_copied() {
     assert!(!patch.contains("@@"));
 }
 
-// req: FR-TEC-006 AC 13
 #[test]
 fn refuses_copies_above_the_total_before_anything_is_written() {
     let fixture = Fixture::new();
@@ -544,7 +543,6 @@ fn refuses_copies_above_the_total_before_anything_is_written() {
     assert_eq!(files(&fixture.copy()), Vec::<String>::new());
 }
 
-// req: FR-TEC-006 AC 14
 #[test]
 fn a_comparison_past_its_time_limit_gives_no_result() {
     let fixture = Fixture::new();
@@ -583,7 +581,6 @@ impl Fixture {
     }
 }
 
-// req: FR-TEC-006 AC 15
 #[test]
 fn a_damaged_snapshot_is_refused_and_an_extra_file_is_not_noticed() {
     let damages: [fn(&Fixture); 4] = [
@@ -762,8 +759,11 @@ fn names_are_quoted_as_git_does_and_ordered_by_their_bytes() {
     for name in [odd, "B", "a", "caf\u{e9}", "to-folder", "to-pipe"] {
         fixture.write(name, "one\n");
     }
-    fs::write(fixture.project().join(&other), "one\n").unwrap();
-    fixture.link("bytes-link", &target);
+    let bytes = cfg!(target_os = "linux");
+    if bytes {
+        fs::write(fixture.project().join(&other), "one\n").unwrap();
+        fixture.link("bytes-link", &target);
+    }
     let pipe = |name: &str| {
         let status = Command::new("mkfifo")
             .arg(fixture.project().join(name))
@@ -776,16 +776,16 @@ fn names_are_quoted_as_git_does_and_ordered_by_their_bytes() {
 
     assert!(!fixture.recorded().contains(&"early-pipe".to_owned()));
     let manifest = fixture.manifest().to_string();
-    assert!(
-        manifest.contains(r#""pathHex":"62797465732dff""#),
-        "{manifest}"
-    );
-    assert!(manifest.contains(r#""targetHex":"746f2dff""#), "{manifest}");
+    for hexed in [r#""pathHex":"62797465732dff""#, r#""targetHex":"746f2dff""#] {
+        assert_eq!(manifest.contains(hexed), bytes, "{manifest}");
+    }
 
     for name in [odd, "B", "a", "caf\u{e9}"] {
         fixture.write(name, "two\n");
     }
-    fs::write(fixture.project().join(&other), "two\n").unwrap();
+    if bytes {
+        fs::write(fixture.project().join(&other), "two\n").unwrap();
+    }
     fixture.remove("to-folder");
     fs::create_dir(fixture.project().join("to-folder")).unwrap();
     fixture.remove("to-pipe");
@@ -807,6 +807,9 @@ fn names_are_quoted_as_git_does_and_ordered_by_their_bytes() {
             "diff --git a/to-folder b/to-folder",
             "diff --git a/to-pipe b/to-pipe",
         ]
+        .into_iter()
+        .filter(|head| bytes || !head.contains("bytes-"))
+        .collect::<Vec<_>>()
     );
     assert_eq!(patch.matches("deleted file mode 100644\n").count(), 2);
     assert_eq!(fixture.diff(), patch);
@@ -816,7 +819,7 @@ fn names_are_quoted_as_git_does_and_ordered_by_their_bytes() {
     );
 }
 
-// req: FR-TEC-006 AC 21
+#[cfg(target_os = "linux")]
 #[test]
 fn a_name_that_the_argani_home_refuses_is_an_error_that_quotes_it() {
     let fixture = Fixture::new();

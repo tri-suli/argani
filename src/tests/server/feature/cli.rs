@@ -24,6 +24,8 @@ mod cli_answer;
 mod cli_board;
 #[path = "cli/command.rs"]
 mod cli_command;
+#[path = "cli/days.rs"]
+mod cli_days;
 #[path = "cli/entries.rs"]
 mod cli_entries;
 #[path = "cli/factory.rs"]

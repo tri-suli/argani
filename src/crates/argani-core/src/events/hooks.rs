@@ -248,14 +248,14 @@ pub fn input_task(home: &ArganiHome, input: &str) -> Option<EventTask> {
     }
 }
 
-/// The criteria of a list that holds nothing but `AC-n`.
+/// The criteria of a list that holds nothing but `AC-n`, each written from its number.
 fn criteria_of(value: &str) -> Option<Vec<String>> {
     let criteria: Vec<String> = value
         .split([',', ' '])
         .filter(|item| !item.is_empty())
         .map(|item| {
-            item.strip_prefix("AC-")?.parse::<u32>().ok()?;
-            Some(item.to_owned())
+            let number: u32 = item.strip_prefix("AC-")?.parse().ok()?;
+            Some(format!("AC-{number}"))
         })
         .collect::<Option<_>>()?;
     (!criteria.is_empty()).then_some(criteria)
@@ -268,7 +268,11 @@ fn named_task(
     input: &str,
     outcome: &mut io::Result<()>,
 ) -> Option<Binding> {
-    let task = input_task(home, input)?;
+    input_value(input, "Task folder")?;
+    // A folder that cannot be used tells no task, and another task must not get its tokens.
+    let Some(task) = input_task(home, input) else {
+        return Some(Binding::default());
+    };
     let checklist = input_value(input, "Checklist");
     let scope = checklist
         .and_then(|value| value.split_whitespace().next())

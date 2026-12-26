@@ -37,6 +37,27 @@ fn takes_only_known_values_from_the_input_of_an_agent() {
     );
 }
 
+// PRD-06 section 10.8 steps 2 and 3: the only running agent is no answer for an input that names
+// a task folder.
+#[test]
+fn binds_no_other_task_to_a_task_folder_it_cannot_use() {
+    let fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, None, &[])]);
+
+    for (name, folder) in [("a", "projects/web/tasks/99-gone"), ("b", "elsewhere")] {
+        let task = format!("Task folder: {}", fixture.home().join(folder).display());
+        let path = transcript(&fixture, name, &task);
+        fixture.hook("agent-stop", &agent_input(&fixture, BUILDER, Some(&path)));
+    }
+
+    for event in fixture.named("agent-stop") {
+        assert_eq!(
+            (&event["task"], &event["run"]),
+            (&Value::Null, &Value::Null)
+        );
+    }
+}
+
 #[test]
 fn keeps_the_known_scopes_and_criteria_of_the_input() {
     let fixture = Fixture::new();
@@ -47,7 +68,7 @@ fn keeps_the_known_scopes_and_criteria_of_the_input() {
     stop_with(
         &fixture,
         "a",
-        "Checklist: api x\nAcceptance criteria: AC-1, AC-12",
+        "Checklist: api x\nAcceptance criteria: AC-1, AC-+0012",
     );
     stop_with(&fixture, "b", "Checklist: ux x");
 
@@ -185,6 +206,20 @@ fn counts_the_last_report_of_a_message() {
         (&tokens["input"], &tokens["total"]),
         (&json!(121), &json!(121))
     );
+}
+
+#[test]
+fn counts_a_message_that_is_not_utf8() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("a");
+    let mut line = b"{\"message\":{\"id\":\"m1\",\"content\":\"\xff\",".to_vec();
+    line.extend(b"\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}}\n");
+    fs::write(&path, line).unwrap();
+
+    let input = agent_input(&fixture, BUILDER, Some(&path.display().to_string()));
+    fixture.hook("agent-stop", &input);
+
+    assert_eq!(fixture.named("agent-stop")[0]["tokens"]["total"], 7);
 }
 
 #[test]

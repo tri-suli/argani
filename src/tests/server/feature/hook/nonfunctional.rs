@@ -179,6 +179,9 @@ fn keeps_its_files_whole_under_parallel_agents_and_killed_calls() {
         }
     }
 
+    // A call that is killed while it writes its coverage profile would leave one that is damaged.
+    let no_profile = ("LLVM_PROFILE_FILE", "/dev/null".to_owned());
+    fixture.environment.push(no_profile);
     for call in 0..100_u32 {
         fixture.set_time(&time(201 + call));
         let session = SESSIONS[call as usize % SESSIONS.len()];

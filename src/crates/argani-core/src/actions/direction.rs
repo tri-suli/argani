@@ -1,6 +1,7 @@
 //! The actions that change the direction of a task: cancel, revise, and rework (FR-ART-020 to
 //! FR-ART-022).
 
+use crate::checker::reading;
 use crate::home::{FoundTask, Timestamp};
 use crate::stage::{self, Column, Stage, TaskProblem};
 
@@ -221,7 +222,9 @@ impl Actions<'_> {
             .and_then(|content| content.as_deref())
             .and_then(|content| std::str::from_utf8(content).ok());
         if let Some(entries) = entries
-            && stage::open_visit(entries)
+            && reading::visits(entries)
+                .last()
+                .is_some_and(|visit| !visit.answered)
         {
             let mark = format!("Superseded: revision {number}\n");
             if !entries.ends_with(&mark) {

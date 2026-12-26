@@ -8,7 +8,7 @@ use crate::checker::{
     Approval, Artifact, Context, DEFAULT_CRITERIA_LIMIT, EvidenceFile, HumanAnswer, Method, Moment,
     Source, check, collapsed, round_file,
 };
-use crate::home::{Project, TaskSnapshot};
+use crate::home::Project;
 
 use super::{Finding, HUMAN_ACTION, TaskProblem};
 
@@ -50,33 +50,6 @@ pub(super) struct Task<'a> {
     pub(super) visits: Vec<Visit>,
     /// The rounds that have a file.
     rounds: BTreeSet<u32>,
-}
-
-/// What `rework` needs to know of the review rounds.
-#[derive(Default)]
-pub(crate) struct Rounds {
-    /// The largest round, 0 before the first one.
-    pub(crate) last: u32,
-    /// Whether a round has all of its reviews and results.
-    pub(crate) reviewed: bool,
-}
-
-pub(crate) fn rounds(snapshot: &TaskSnapshot, project: &Project) -> Rounds {
-    let task = Task::new(&snapshot.files, project);
-    Rounds {
-        last: task.last_round(),
-        reviewed: task
-            .rounds
-            .iter()
-            .any(|round| task.outcome(*round) != Outcome::Incomplete),
-    }
-}
-
-/// Whether the last entry of `needs-human.md` waits for its answer.
-pub(crate) fn open_visit(content: &str) -> bool {
-    reading::visits(content)
-        .last()
-        .is_some_and(|visit| !visit.answered)
 }
 
 /// A file that cannot be read. The files that only the binary writes are also unreadable when they

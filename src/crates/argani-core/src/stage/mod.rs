@@ -3,6 +3,7 @@
 //! same input always gives the same stage.
 
 mod problem;
+mod reviews;
 mod rules;
 mod task;
 #[cfg(test)]
@@ -30,8 +31,9 @@ mod waiting {
 
 pub use problem::TaskProblem;
 pub(crate) use problem::{cause_action, label};
+pub(crate) use reviews::rounds;
 pub use rules::derive;
-pub(crate) use task::{open_visit, review_verdict, rounds};
+pub(crate) use task::{open_visit, review_verdict};
 
 use crate::checker::Gate;
 

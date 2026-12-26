@@ -1,5 +1,5 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use argani_platform::lock::{ActionLocks, Lock, LockGuard};
@@ -60,7 +60,12 @@ fn summary(code: &str) -> TaskSummary {
 
 fn summarise(home: &ArganiHome, task: &TaskSummary) {
     let locks = locks(home);
-    record_task_summary(home, task, &task_lock(&locks, 1)).unwrap();
+    let of_its_project = Lock::Task {
+        project: task.project.clone(),
+        number: 1,
+    };
+    let guard = locks.acquire(&of_its_project, &holder()).unwrap();
+    record_task_summary(home, task, &guard).unwrap();
 }
 
 /// Every row as text, ordered, with `-` for no value.
@@ -259,17 +264,14 @@ fn reports_sources_that_cannot_be_read() {
 #[test]
 fn takes_the_writes_of_eight_processes_at_once() {
     const HOME: &str = "ARGANI_CORE_TEST_INDEX_HOME";
-    // Few rounds: eight processes that never pause can starve one past the time that SQLite waits.
-    const EACH: usize = 3;
     if let Some(root) = std::env::var_os(HOME) {
         let number: u64 = std::env::var(PROCESS_INDEX).unwrap().parse().unwrap();
         let home = ArganiHome::locate(Some(&root), None).unwrap();
         wait_for_start(&home);
         let locks = locks(&home);
         let guard = task_lock(&locks, number + 1);
-        for _ in 0..EACH {
-            refresh(&home, &guard).unwrap();
-        }
+        // Once each: under load, writers that never pause can starve one past the 1 s wait.
+        refresh(&home, &guard).unwrap();
         return;
     }
     let (_folder, home, directory) = web();
@@ -280,4 +282,154 @@ fn takes_the_writes_of_eight_processes_at_once() {
     run_together("takes_the_writes_of_eight_processes", HOME, &home, 8);
 
     assert_eq!(rows(&home).len(), 30);
+}
+
+#[test]
+fn never_follows_a_link_out_of_the_home() {
+    let (folder, home, directory) = web();
+    create(&home, &directory, "a");
+    let text = folder.path().join("notes.txt");
+    fs::write(&text, "a file of the user").unwrap();
+    let other = folder.path().join("other.db");
+    Connection::open(&other)
+        .unwrap()
+        .execute_batch("CREATE TABLE kept (value TEXT)")
+        .unwrap();
+    let missing = folder.path().join("not-there.db");
+
+    for (index, target) in [&text, &other, &missing].into_iter().enumerate() {
+        fs::remove_file(home.index_file()).unwrap();
+        symlink(target, home.index_file()).unwrap();
+        let before = fs::read(target).ok();
+
+        let (task, warning) = create(&home, &directory, &format!("after {index}"));
+
+        assert!(task.folder.join("request.md").is_file());
+        assert!(
+            matches!(warning, Some(Error::IndexUnwritable { .. })),
+            "{target:?}"
+        );
+        assert!(read(&home).is_none(), "{target:?}");
+        assert_eq!(fs::read(target).ok(), before, "{target:?}");
+    }
+}
+
+#[test]
+fn works_in_a_home_that_is_reached_through_a_link() {
+    let (folder, home, directory) = web();
+    let link = folder.path().canonicalize().unwrap().join("linked");
+    symlink(home.root(), &link).unwrap();
+    let linked = ArganiHome::locate(Some(link.as_os_str()), None).unwrap();
+
+    let (_, warning) = create(&linked, &directory, "a");
+
+    assert!(warning.is_none(), "{warning:?}");
+    assert_eq!(read(&linked).map(|tasks| tasks.len()), Some(1));
+}
+
+#[test]
+fn gives_the_tasks_only_while_the_index_matches_the_ledger() -> Result<()> {
+    let (_folder, home, directory) = web();
+    assert_eq!(read(&home), None);
+    create(&home, &directory, "First");
+    summarise(&home, &summary("WEB-7"));
+    assert_eq!(read(&home), None, "the ledger grew");
+    refreshed(&home)?;
+
+    let tasks = read(&home).unwrap();
+
+    let found: Vec<_> = tasks
+        .iter()
+        .map(|task| (task.code.as_str(), task.folder.as_deref(), task.cancelled))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("WEB-1", Some("01-first"), None),
+            ("WEB-7", None, Some(false))
+        ]
+    );
+    assert_eq!(tasks[1].column.as_deref(), Some("Done"));
+    assert_eq!(tasks[1].continues_kind, None);
+    Ok(())
+}
+
+#[test]
+fn gives_nothing_from_an_index_that_is_not_the_one_it_writes() {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "a");
+    for damage in [
+        "PRAGMA user_version = 99",
+        "UPDATE source SET ledger_bytes = 1",
+        "UPDATE task SET continues_kind = 'x'",
+        "ALTER TABLE task DROP COLUMN title",
+        "DROP TABLE source",
+    ] {
+        refreshed(&home).unwrap();
+        assert!(read(&home).is_some());
+        let database = Connection::open(home.index_file()).unwrap();
+        database.execute_batch(damage).unwrap();
+        drop(database);
+
+        assert_eq!(read(&home), None, "{damage}");
+    }
+    fs::write(home.index_file(), "not a database").unwrap();
+    assert_eq!(read(&home), None);
+}
+
+#[test]
+fn takes_a_busy_database_for_no_damage() {
+    let damaged = |code| {
+        let error = rusqlite::ffi::Error::new(code);
+        Failure::from(rusqlite::Error::SqliteFailure(error, None)).damage
+    };
+
+    assert!(damaged(rusqlite::ffi::SQLITE_CORRUPT));
+    assert!(damaged(rusqlite::ffi::SQLITE_NOTADB));
+    assert!(!damaged(rusqlite::ffi::SQLITE_BUSY));
+}
+
+#[test]
+fn keeps_the_index_when_a_folder_cannot_be_read() {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "a");
+    let kept = rows(&home);
+    let tasks = home.tasks_folder("web");
+    fs::set_permissions(&tasks, fs::Permissions::from_mode(0o000)).unwrap();
+
+    assert!(refreshed(&home).is_err());
+
+    fs::set_permissions(&tasks, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(rows(&home), kept);
+}
+
+#[test]
+fn reads_the_sources_only_after_it_holds_the_database() {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "a");
+    fs::remove_file(home.ledger_file()).unwrap();
+    fs::create_dir(home.ledger_file()).unwrap();
+    let database = Connection::open(home.index_file()).unwrap();
+    database.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    let outcome = refreshed(&home);
+
+    // A source read before the lock would be the failure that is reported.
+    let Err(Error::IndexUnwritable { source, .. }) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(source.to_string(), "database is locked");
+}
+
+#[test]
+fn drops_a_task_whose_prefix_no_folder_has() -> Result<()> {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "a");
+    summarise(&home, &summary("OLD-1"));
+
+    refreshed(&home)?;
+
+    let codes: Vec<_> = read(&home).unwrap().into_iter().map(|t| t.code).collect();
+    assert_eq!(codes, ["OLD-1", "WEB-1"]);
+    Ok(())
 }

@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use argani_messages::key;
@@ -315,6 +316,24 @@ fn numbers_no_part_after_the_last_number() -> Result<()> {
     assert!(matches!(
         numbered,
         Err(Error::SplitReportInvalid { index: 2, .. })
+    ));
+    Ok(())
+}
+
+#[test]
+fn reports_an_index_that_could_not_follow_the_parts() -> Result<()> {
+    let (_folder, home, directory) = web();
+    fs::set_permissions(home.index_file(), fs::Permissions::from_mode(0o400)).unwrap();
+    let locks = locks(&home);
+    let tasks = home.lock_tasks(&locks, &holder(), "web")?;
+    let parts = [part(2, "second", &[])];
+
+    let created = tasks.create_parts(&origin(), &parts, &directory, &directory, &|_| false)?;
+
+    assert_eq!(created.tasks.len(), 1);
+    assert!(matches!(
+        created.index_warning,
+        Some(Error::IndexUnwritable { .. })
     ));
     Ok(())
 }

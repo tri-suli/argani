@@ -50,6 +50,11 @@ impl ArganiHome {
         self.root().join("index.db")
     }
 
+    /// `index_file` without links above it, as SQLite has to open it.
+    pub(crate) fn real_index_file(&self) -> PathBuf {
+        self.real_root().join("index.db")
+    }
+
     /// The home with symlinks resolved, to compare it with real paths.
     fn real_root(&self) -> PathBuf {
         self.root()

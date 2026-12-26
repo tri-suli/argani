@@ -255,6 +255,36 @@ fn records_a_text_that_names_the_home_as_it_is() {
 }
 
 #[test]
+fn refuses_a_finished_task_as_closed_whatever_the_answer_says() {
+    let fixture = waiting("agent-failed", "- x");
+    for (name, content) in [
+        (
+            "review/round-2/checklists.md",
+            "# Checklists: round 2\n- code\n",
+        ),
+        (
+            "review/round-1/checklists.md",
+            "# Checklists: round 1\n- code\n",
+        ),
+        ("review/round-2/review-human.md", "CHANGES\n"),
+        ("decision.md", &fixture_file("decision/valid-approve.md")),
+        ("handover.md", "Round: 2\nCompleted: 2026-02-28T00:00:00Z\n"),
+    ] {
+        put(&fixture, name, content);
+    }
+    let decision = read(&fixture, "decision.md");
+    assert!(
+        decision.lines().any(|line| line == "Round: 2"),
+        "{decision}"
+    );
+
+    for words in ["zz", "RETRY"] {
+        let (exit, value) = answer(&fixture, words);
+        assert_eq!((exit, key(&value)), (1, "task-closed"), "{words}: {value}");
+    }
+}
+
+#[test]
 fn takes_a_marker_that_does_not_start_a_single_answer_as_part_of_it() {
     let asked = [("agent-question", QUESTION)];
     let notes = NOTE_REASONS.map(|reason| (reason, "- problem"));

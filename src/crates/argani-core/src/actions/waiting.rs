@@ -333,6 +333,12 @@ pub struct OpenEntry {
 }
 
 impl Actions<'_> {
+    /// Refuses a finished task with `task-closed`, which goes before what is wrong with an answer
+    /// (FR-UXF-012). Read without a lock, as `open_entry` is.
+    pub fn ensure_open(&self, task: &FoundTask) -> Result<()> {
+        open(task, &self.current(task)?)
+    }
+
     /// The entry of `needs-human.md` that waits for its answer. Read without a lock: an answer
     /// names its visit, so that one for an entry that has changed is refused.
     pub fn open_entry(&self, task: &FoundTask) -> Result<Option<OpenEntry>> {

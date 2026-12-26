@@ -143,9 +143,8 @@ fn answer(call: &Call, task: &FoundTask, command: &Text<'_>) -> Answer {
         };
         let said = match said {
             Ok(said) => said,
-            // A cancelled task is refused as closed, whatever the answer says.
-            Err(_) if task.folder.join("cancel.md").exists() => Said::Retry,
             Err((question, problem)) => {
+                actions.ensure_open(task)?;
                 return Ok(Answered::Invalid(question, problem, asked));
             }
         };

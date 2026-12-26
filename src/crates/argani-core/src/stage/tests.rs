@@ -40,6 +40,8 @@ pub(crate) fn intent_with(status: &str, head: &str, questions: &str) -> String {
         )
 }
 
+/// Set in a child run: `Folder::stage` then also reads the folder from a disk.
+pub(crate) const ON_DISK: &str = "ARGANI_TEST_STAGE_ON_DISK";
 pub(crate) const APPROVED: &str = "approved by argani on 2026-12-04";
 pub(crate) const QUESTION: &str = "Question: a?\nContext: b.";
 pub(crate) const SECOND_QUESTION: &str = "Question: c?\nContext: d.";
@@ -196,7 +198,23 @@ impl Folder {
     }
 
     pub(crate) fn stage(&self) -> Stage {
-        derive(Some(&self.0), Some(&project_with("")))
+        let memory = derive(Some(&self.0), Some(&project_with("")));
+        let unreadable = self.0.files.values().any(Option::is_none);
+        if unreadable || std::env::var_os(ON_DISK).is_none() {
+            return memory;
+        }
+        // The same from the files on a disk, which deriving leaves as they are (FR-ART-018).
+        let disk = tempfile::tempdir().unwrap();
+        for (name, content) in &self.0.files {
+            let file = disk.path().join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, content.as_deref().unwrap()).unwrap();
+        }
+        let before = TaskSnapshot::read(disk.path()).unwrap();
+        let stage = derive(Some(&before), Some(&project_with("")));
+        assert_eq!(TaskSnapshot::read(disk.path()).unwrap(), before);
+        assert_eq!(stage, memory);
+        stage
     }
 
     pub(crate) fn intent_approved() -> Self {

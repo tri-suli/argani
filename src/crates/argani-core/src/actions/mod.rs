@@ -16,6 +16,8 @@ mod split;
 mod testing;
 mod time_limit;
 mod waiting;
+#[cfg(test)]
+mod walk;
 
 pub use direction::{Target, Via};
 pub use framework::{Actions, Error, Refusal, Result};

@@ -38,7 +38,7 @@ pub enum Subcommands {
         #[command(flatten)]
         directory: Directory,
     },
-    /// Register and inspect projects.
+    /// Manage the projects.
     #[command(flatten_help = true, disable_help_subcommand = true)]
     Project {
         #[command(subcommand)]
@@ -65,7 +65,7 @@ pub enum Subcommands {
     },
     /// Called by the hooks of the CLI agent.
     Hook { event: HookEvent },
-    /// Start, find, or stop the virtual office.
+    /// Run the virtual office.
     #[command(flatten_help = true, disable_help_subcommand = true)]
     Office {
         /// Port of the office.

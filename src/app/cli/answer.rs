@@ -57,15 +57,22 @@ impl Answer {
         } else {
             output_line(self.result, &self.messages, &self.data)
         };
-        let printed = match text {
-            Ok(text) => writeln!(std::io::stdout(), "{text}").is_ok(),
-            Err(_) => false,
-        };
-        // Output that cannot be written is not a success.
-        if printed {
-            ExitCode::from(self.result.exit_code())
-        } else {
-            ExitCode::from(ResultKind::InternalError.exit_code())
+        match text {
+            Ok(text) => emit(&format!("{text}\n"), self.result.exit_code()),
+            Err(_) => ExitCode::from(ResultKind::InternalError.exit_code()),
         }
+    }
+}
+
+/// Writes `text` to standard output and returns `exit`. Output that cannot be written is not a
+/// success, and no panic.
+pub fn emit(text: &str, exit: u8) -> ExitCode {
+    let mut stdout = std::io::stdout().lock();
+    match stdout
+        .write_all(text.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        Ok(()) => ExitCode::from(exit),
+        Err(_) => ExitCode::from(ResultKind::InternalError.exit_code()),
     }
 }

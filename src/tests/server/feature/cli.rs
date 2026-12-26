@@ -241,6 +241,54 @@ fn commands(help: &str) -> Vec<&str> {
         .collect()
 }
 
+const GROUPS: [(&str, &[&str]); 6] = [
+    (
+        "factory",
+        &[
+            "start",
+            "step",
+            "report-run",
+            "split",
+            "time-limit",
+            "release",
+            "record-link",
+        ],
+    ),
+    (
+        "task",
+        &[
+            "wait",
+            "sync",
+            "command",
+            "approve",
+            "create-snapshot",
+            "open-round",
+            "run-acceptance",
+            "record-acceptance",
+            "add-human-evidence",
+            "run-handover-step",
+            "report-handover-step",
+            "needs-human",
+        ],
+    ),
+    ("project", &["propose", "components", "register"]),
+    ("rating", &["classify", "propose", "decide"]),
+    ("office", &["stop"]),
+    ("bin", &["uninstall", "path-consent"]),
+];
+
+/// The actions that the help of `group` lists.
+fn commands_of(fixture: &Fixture, group: &str) -> Vec<String> {
+    let heading = format!("argani {group} ");
+    help(fixture, &[group, "--help"])
+        .lines()
+        .filter_map(|line| line.strip_prefix(&heading))
+        .filter_map(|rest| rest.split(':').next()?.split_whitespace().next())
+        .filter(|word| !word.starts_with(['-', '[', '<']))
+        .map(str::to_owned)
+        .collect()
+}
+
 // req: FR-ARC-008 AC 1
 #[test]
 fn lists_only_the_groups_in_the_first_level_of_help() {
@@ -251,6 +299,15 @@ fn lists_only_the_groups_in_the_first_level_of_help() {
     let groups = [
         "factory", "task", "check", "project", "board", "rating", "hook", "office", "bin",
     ];
+    let words: Vec<&str> = screen
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .collect();
+    for (group, _) in GROUPS {
+        for action in commands_of(&fixture, group) {
+            // `propose` and the like are no group names, so no line may hold one.
+            assert!(!words.contains(&action.as_str()), "{action}: {screen}");
+        }
+    }
     let mut listed = commands(&screen);
     assert_eq!(listed.pop(), Some("help"), "{screen}");
     assert_eq!(listed, groups, "{screen}");
@@ -261,52 +318,10 @@ fn lists_only_the_groups_in_the_first_level_of_help() {
 #[test]
 fn shows_the_actions_of_one_group_and_nothing_internal() {
     let fixture = Fixture::without_home();
-    let groups: [(&str, &[&str]); 6] = [
-        (
-            "factory",
-            &[
-                "start",
-                "step",
-                "report-run",
-                "split",
-                "time-limit",
-                "release",
-                "record-link",
-            ],
-        ),
-        (
-            "task",
-            &[
-                "wait",
-                "sync",
-                "command",
-                "approve",
-                "create-snapshot",
-                "open-round",
-                "run-acceptance",
-                "record-acceptance",
-                "add-human-evidence",
-                "run-handover-step",
-                "report-handover-step",
-                "needs-human",
-            ],
-        ),
-        ("project", &["propose", "components", "register"]),
-        ("rating", &["classify", "propose", "decide"]),
-        ("office", &["stop"]),
-        ("bin", &["uninstall", "path-consent"]),
-    ];
-    for (group, actions) in groups {
+    for (group, actions) in GROUPS {
         let screen = help(&fixture, &[group, "--help"]);
 
-        let heading = format!("argani {group} ");
-        let shown: Vec<&str> = screen
-            .lines()
-            .filter_map(|line| line.strip_prefix(&heading))
-            .filter_map(|rest| rest.split(':').next()?.split_whitespace().next())
-            .filter(|word| !word.starts_with(['-', '[', '<']))
-            .collect();
-        assert_eq!(shown, actions, "{screen}");
+        assert_eq!(commands_of(&fixture, group), actions, "{screen}");
         for hidden in ["serve", "--from-skill", "--revise-target"] {
             assert!(!screen.contains(hidden), "{screen}");
         }
@@ -949,4 +964,45 @@ fn reports_a_board_that_cannot_be_written() {
 
     assert_eq!((exit, key(&value)), (3, "board-export-failed"), "{value}");
     assert!(message(&value).contains(&file.display().to_string()));
+}
+
+#[test]
+fn shows_no_help_of_the_internal_office_server() {
+    let fixture = Fixture::new();
+
+    for arguments in [
+        &["help", "office", "serve"][..],
+        &["office", "serve", "--help"],
+        &["office", "serve", "-h"],
+    ] {
+        let output = fixture.call(arguments, b"");
+
+        assert_eq!(line(&output).0, 2, "{arguments:?}");
+        assert!(!text(&output.stdout).contains("Usage:"));
+    }
+}
+
+#[test]
+fn ends_without_a_panic_when_standard_output_cannot_be_written() {
+    let fixture = Fixture::new();
+
+    for arguments in [
+        &["help"][..],
+        &["--version"],
+        &["office", "--help"],
+        &["board"],
+        &["office"],
+    ] {
+        let full = fs::File::options().write(true).open("/dev/full").unwrap();
+        let output = fixture.command(arguments).stdout(full).output().unwrap();
+
+        assert_eq!(code(&output), 4, "{arguments:?}");
+        assert!(!text(&output.stderr).contains("panicked"), "{arguments:?}");
+    }
+    // A reader that has gone away.
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = fixture.command(&["help"]).stdout(writer).output().unwrap();
+    assert_eq!(code(&output), 4);
+    assert!(!text(&output.stderr).contains("panicked"));
 }

@@ -1,6 +1,7 @@
 //! Bootstrap of the binary: the only place where subcommands, hook events, and the office router are registered.
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
 use std::process::ExitCode;
 use std::sync::{Mutex, PoisonError};
@@ -10,7 +11,7 @@ use argani_platform::clock;
 use clap::Parser;
 use clap::error::ErrorKind;
 
-use crate::cli::answer::Answer;
+use crate::cli::answer::{Answer, emit};
 use crate::cli::arguments::{
     Arguments, Bin, Factory, HookEvent, Office, Project, Rating, Subcommands, Task, TaskArgument,
 };
@@ -49,18 +50,22 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
         Ok(Arguments {
             command: Subcommands::Hook { event },
         }) => run_hook(event),
+        // The help of the internal `office serve` is not shown either (FR-ARC-008).
         Err(error)
             if matches!(
                 error.kind(),
                 ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
-            ) =>
+            ) && !words.iter().any(|word| word == "serve") =>
         {
-            print!("{error}");
-            ExitCode::SUCCESS
+            emit(&error.to_string(), 0)
         }
         Err(error) if for_hook => {
             let text = error.to_string();
-            eprintln!("{}", text.lines().next().unwrap_or_default());
+            let _ = writeln!(
+                std::io::stderr(),
+                "{}",
+                text.lines().next().unwrap_or_default()
+            );
             ExitCode::from(EXIT_HOOK_USAGE)
         }
         parsed => {

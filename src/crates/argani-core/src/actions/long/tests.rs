@@ -7,8 +7,10 @@ use super::super::testing::{Fixture, fixture, now, refusal};
 use super::*;
 use crate::actions::{Error, Via};
 use crate::factory::{ClaimFile, SessionId};
-use crate::home::testing::{holder, locks};
-use crate::home::{self, Event, TaskCode};
+use crate::home::testing::{
+    PROCESS_INDEX, directory, holder, locks, patient_locks, register, run_together, wait_for_start,
+};
+use crate::home::{self, ArganiHome, Event, History, NewLink, NewTask, TaskCode};
 use crate::runner::{self, Invocation, Program};
 use crate::snapshot::{self, Marker};
 use crate::stage::tests::Folder;
@@ -543,4 +545,101 @@ fn reports_nothing_that_is_recorded_as_discarded() {
     );
     assert!(matches!(refusal(result), Refusal::TaskClosed { .. }));
     assert_eq!(notices(&fixture), []);
+}
+
+/// The long actions of the load of NFR-ARC-002, whose commands the binary cannot run yet: eight
+/// processes, on four tasks of two projects, run commands of 1 to 5 seconds beside short writes.
+/// For the nightly suite.
+#[test]
+#[ignore = "runs commands for seconds on the real clock"]
+fn holds_no_lock_while_long_commands_of_eight_processes_run() {
+    const HOME: &str = "ARGANI_CORE_TEST_LONG_HOME";
+    const ROUNDS: usize = 8;
+    const TASKS: [&str; 4] = ["WEB-1", "WEB-2", "API-1", "API-2"];
+    if let Some(root) = std::env::var_os(HOME) {
+        // One of the eight processes.
+        let home = ArganiHome::locate(Some(&root), None).unwrap();
+        let process: usize = std::env::var(PROCESS_INDEX).unwrap().parse().unwrap();
+        // A lock that is held for as long as a command runs would be waited for.
+        let locks = patient_locks(&home);
+        let holder = holder();
+        let actions = Actions {
+            home: &home,
+            locks: &locks,
+            holder: &holder,
+            clock: &SystemTime::now,
+            pending: Default::default(),
+        };
+        let name = format!("run-{process}");
+        let action = LongAction {
+            name: &name,
+            ..LongAction::default()
+        };
+        let note = |file: String| Plan {
+            writes: vec![Write::File {
+                name: format!("notes/{file}"),
+                content: b"done".to_vec(),
+            }],
+            ..Plan::default()
+        };
+        wait_for_start(&home);
+        for round in 0..ROUNDS {
+            let task = home.find_task(TASKS[(process + round) % 4], None).unwrap();
+            let command = format!("sleep {}", 1 + (process + round) % 5);
+            actions
+                .long_action(
+                    &task,
+                    &action,
+                    |_, _| Ok(()),
+                    |running| {
+                        let folder = running.folder().to_owned();
+                        let invocation = Invocation {
+                            program: Program::Shell(&command),
+                            directory: &folder,
+                            limit: Some(Duration::from_secs(600)),
+                            stdout: &folder.join("out"),
+                            stderr: None,
+                        };
+                        runner::run(&invocation, &mut || running.should_stop()).unwrap();
+                        Ok(())
+                    },
+                    |_, ()| Ok(note(format!("long-{process}-{round}"))),
+                )
+                .unwrap();
+            let other = home
+                .find_task(TASKS[(process + round + 1) % 4], None)
+                .unwrap();
+            let short = |_: &Current| Ok(note(format!("short-{process}-{round}")));
+            actions.write_task(&other, short).unwrap();
+        }
+        return;
+    }
+    let fixture = fixture(Folder::spec_approved());
+    fixture.another("Second");
+    let home = &fixture.home;
+    let api = directory(home.root().parent().unwrap(), "api");
+    register(home, "api", "API", &api, serde_json::json!({})).unwrap();
+    for request in ["First", "Second"] {
+        let holder = holder();
+        let locks = locks(home);
+        let tasks = home.lock_tasks(&locks, &holder, "api").unwrap();
+        let new = NewTask {
+            request,
+            working_directory: &api,
+            project_root: &api,
+            link: NewLink::None,
+        };
+        tasks.prepare(&new).unwrap().publish().unwrap();
+    }
+
+    run_together("holds_no_lock_while_long_commands", HOME, home, 8);
+
+    let mut notes = 0;
+    for code in TASKS {
+        let task = home.find_task(code, None).unwrap();
+        notes += fs::read_dir(task.folder.join("notes")).unwrap().count();
+        assert_eq!(History::read(&task.folder).unwrap().skipped_lines, 0);
+    }
+    assert_eq!(notes, 8 * ROUNDS * 2);
+    assert_eq!(work_folders(&fixture), 0);
 }

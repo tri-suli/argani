@@ -35,6 +35,8 @@ jobs:
         run: cargo xtask nightly --part branch-coverage --report-failures
       - if: ${{ !cancelled() }}
         run: cargo xtask nightly --part models --report-failures
+      - if: ${{ !cancelled() }}
+        run: cargo xtask nightly --part concurrency --report-failures
 
   # 15 minutes for each target do not fit in the 6 hours of one runner, so the groups of this matrix
   # share the targets. `cargo xtask` takes their number from the matrix.

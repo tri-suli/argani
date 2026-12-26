@@ -33,20 +33,19 @@ enum Part {
     WindowsBuild,
     Models,
     Fuzzing,
+    Concurrency,
 }
 
-const PARTS: [(&str, Part); 5] = [
+const PARTS: [(&str, Part); 6] = [
     ("dependency-audit", Part::DependencyAudit),
     ("branch-coverage", Part::BranchCoverage),
     ("windows-build", Part::WindowsBuild),
     ("models", Part::Models),
     ("fuzzing", Part::Fuzzing),
+    ("concurrency", Part::Concurrency),
 ];
 /// Parts of the suite whose subject does not exist yet, with the release phase that brings it.
-const NOT_YET: [(&str, u8, &str); 2] = [
-    ("concurrency", 3, "full concurrency tests"),
-    ("office-load", 5, "office load of NFR-OFC-004"),
-];
+const NOT_YET: [(&str, u8, &str); 1] = [("office-load", 5, "office load of NFR-OFC-004")];
 
 /// `issues` turns on the issue of each failed part, and names the log that the issue links to.
 /// `group`, such as `2/3`, runs only that share of the fuzz targets.
@@ -242,6 +241,16 @@ fn run_part(
         }
         Part::Fuzzing => {
             return fuzzing::run(root, &nightly_toolchain(), group, tools, out, failed);
+        }
+        // The full loads are the ignored tests of the two packages.
+        Part::Concurrency => {
+            let test = ["cargo", "test", "--locked", "--package"];
+            let processes = ["argani", "--test", "concurrency", "--", "--ignored"];
+            let long = ["argani-core", "--lib", "long_commands", "--", "--ignored"];
+            // Both run, so that one failure does not hide the other.
+            let first = tools.run(&source, &[&test[..], &processes].concat());
+            let second = tools.run(&source, &[&test[..], &long].concat());
+            ("concurrency", first && second)
         }
     };
     if !passed {

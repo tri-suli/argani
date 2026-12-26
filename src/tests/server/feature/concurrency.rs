@@ -1,0 +1,568 @@
+//! Many processes on one Argani home (FR-QAS-011, NFR-BRD-003, NFR-ARC-002): action processes,
+//! which are this test executable run again, and the hooks of the binary beside them. These
+//! tests run real processes on the real clock (FR-QAS-010 exempts them).
+//!
+//! The actions call the core; once the binary has their subcommands, `Worker::act` calls it
+//! instead. Not covered yet: `office serve`, answers of the office, and factory steps.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, SystemTime};
+
+use argani_core::actions::{Actions, Answer, Error, QuestionReply, Reply, Via};
+use argani_core::checker::Environment;
+use argani_core::events::{Envelope, Source};
+use argani_core::factory::{SessionId, StartRequest};
+use argani_core::home::{
+    self, ArganiHome, ClaimAction, Event, FoundTask, History, NewLink, NewTask, Step,
+};
+use argani_core::{index, ledger};
+use argani_platform::lock::{ActionLocks, Holder, Lock};
+use serde_json::{Map, Value, json};
+
+const PROCESSES: usize = 8;
+const ROOT: &str = "CONCURRENCY_ROOT";
+const PROCESS: &str = "CONCURRENCY_PROCESS";
+const ACTIONS: &str = "CONCURRENCY_ACTIONS";
+const HOOK_SESSIONS: [&str; 4] = ["s1", "s2", "s3", "s4"];
+/// The tasks that every process works on, one for each hook session.
+const SHARED: [&str; 4] = ["WEB-1", "WEB-2", "API-1", "API-2"];
+/// What a process does in turn: the numbers are the arms of `Worker::act`. Creating, answering,
+/// and cancelling a task write the most, so they come up once each.
+const MIX: [u8; 16] = [0, 3, 4, 6, 1, 3, 5, 4, 2, 3, 5, 6, 3, 4, 5, 6];
+/// A lock that is not free after this long is a deadlock; how long a busy machine makes a
+/// process wait is not tested.
+const DEADLOCK: Duration = Duration::from_secs(300);
+const APPROVED_INTENT: &str = include_str!("../fixtures/intent/valid-approved-by-human.md");
+const QUESTIONS: &str = include_str!("../fixtures/intent/valid-three-questions.md");
+
+fn home_of(root: &Path) -> ArganiHome {
+    ArganiHome::locate(Some(root.join("home").as_os_str()), None).unwrap()
+}
+
+fn locks(home: &ArganiHome) -> ActionLocks {
+    ActionLocks::new(home.root()).with_wait_limit(DEADLOCK)
+}
+
+fn holder() -> Holder {
+    Holder {
+        pid: std::process::id(),
+        action: "concurrency test".to_owned(),
+        task: None,
+        session: None,
+        since: "2026-12-12T09:30:00.000Z".to_owned(),
+    }
+}
+
+fn create_task(home: &ArganiHome, locks: &ActionLocks, project: &str, request: &str) -> FoundTask {
+    let root = home.project(project).unwrap().paths[0].clone();
+    let holder = holder();
+    let tasks = home.lock_tasks(locks, &holder, project).unwrap();
+    let new = NewTask {
+        request,
+        working_directory: &root,
+        project_root: &root,
+        link: NewLink::None,
+    };
+    tasks.prepare(&new).unwrap().publish().unwrap().0
+}
+
+/// One action process: what it did is left in a file for the checks.
+struct Worker<'a> {
+    home: &'a ArganiHome,
+    locks: &'a ActionLocks,
+    holder: Holder,
+    number: usize,
+    done: Vec<Value>,
+}
+
+impl Worker<'_> {
+    fn actions(&self) -> Actions<'_> {
+        Actions {
+            home: self.home,
+            locks: self.locks,
+            holder: &self.holder,
+            clock: &SystemTime::now,
+            pending: Default::default(),
+        }
+    }
+
+    fn note(&mut self, kind: &str, task: &str, value: impl Into<Value>) {
+        self.done
+            .push(json!({"kind": kind, "task": task, "value": value.into()}));
+    }
+
+    /// Only a refusal of the product is an outcome besides success: a broken file, a lock out
+    /// of order, and a deadlock are failures.
+    fn refused(error: &Error) {
+        assert!(matches!(error, Error::Refused(_)), "{error:?}");
+    }
+
+    /// Claims a shared task, records one agent run in it, and releases it. Two orchestrator
+    /// sessions want every task: one has the CLI session of its hooks, one another.
+    fn run_agent(&mut self, step: usize) {
+        let which = (self.number + step) % SHARED.len();
+        let task = self.home.find_task(SHARED[which], None).unwrap();
+        let lock = Lock::Task {
+            project: task.project.clone(),
+            number: task.code.number,
+        };
+        let kind = if self.number % 2 == 0 { "s" } else { "o" };
+        let request = StartRequest {
+            agent_session: Some(format!("{kind}{}", which + 1)),
+            project_dir: None,
+            takeover: step % 7 == 0,
+        };
+        let code = SHARED[which];
+        // Each call takes the task lock anew, so that the other session gets between them.
+        let guard = self.locks.acquire(&lock, &self.holder).unwrap();
+        let claim = self.home.task_claim(&task, &guard);
+        let session = match claim.start(SystemTime::now(), &request) {
+            Ok(started) => started.claim.session,
+            Err(home::Error::TaskBusy { .. }) => return,
+            Err(error) => panic!("{error:?}"),
+        };
+        drop(guard);
+        self.note("claimed", code, session.clone());
+        let guard = self.locks.acquire(&lock, &self.holder).unwrap();
+        let claim = self.home.task_claim(&task, &guard);
+        let run = Step {
+            role: "builder".to_owned(),
+            agent: "argani:builder".to_owned(),
+            scope: Some(format!("process {} step {step}", self.number)),
+            stage: "needs-build".to_owned(),
+            revision: 1,
+            ..Step::default()
+        };
+        let lost = |error| match error {
+            home::Error::TaskTakenOver { .. }
+            | home::Error::TaskBusy { .. }
+            | home::Error::TaskNotClaimed { .. } => {}
+            error => panic!("{error:?}"),
+        };
+        let run = match claim.start_run(SystemTime::now(), &session, run, None, Vec::new()) {
+            Ok(returned) => returned.run,
+            Err(error) => return lost(error),
+        };
+        drop(guard);
+        let guard = self.locks.acquire(&lock, &self.holder).unwrap();
+        let claim = self.home.task_claim(&task, &guard);
+        match claim.report_run(SystemTime::now(), &session, run, false) {
+            Ok(_) => self.note("ran", code, run),
+            Err(error) => return lost(error),
+        }
+        match claim.release(SystemTime::now(), &session) {
+            Ok(()) => self.note("released", code, session),
+            Err(error) => lost(error),
+        }
+    }
+
+    fn act(&mut self, step: usize) {
+        let project = if step % 2 == 0 { "web" } else { "api" };
+        let shared = SHARED[(self.number + step / MIX.len()) % SHARED.len()];
+        let request = format!("Process {} step {step}", self.number);
+        match MIX[step % MIX.len()] {
+            0 => {
+                let task = create_task(self.home, self.locks, project, &request);
+                self.note("created", &task.code.to_string(), Value::Null);
+            }
+            // A question of an agent, its Needs human entry, and the answer of the human.
+            1 => {
+                let task = create_task(self.home, self.locks, project, &request);
+                let code = task.code.to_string();
+                self.note("created", &code, Value::Null);
+                fs::write(task.folder.join("intent.md"), QUESTIONS).unwrap();
+                let actions = self.actions();
+                actions.sync(&task, None).unwrap();
+                let replies = vec![
+                    (1, QuestionReply::Choices(vec![1])),
+                    (2, QuestionReply::Text("Thank you".to_owned())),
+                    (3, QuestionReply::Text("Indonesian".to_owned())),
+                ];
+                let answer = Answer {
+                    visit: None,
+                    reply: Reply::Questions(replies),
+                    via: Via::Cli,
+                };
+                let environment = Environment {
+                    program_exists: &|_| true,
+                    screenshot_tool: true,
+                    recorded_criteria: &[],
+                    working_file: &|_| None,
+                };
+                actions.answer(&task, &answer, &environment).unwrap();
+                self.note("answered", &code, Value::Null);
+            }
+            // Takes the task and project locks, and writes the ledger and the index.
+            2 => {
+                let task = create_task(self.home, self.locks, project, &request);
+                let code = task.code.to_string();
+                self.note("created", &code, Value::Null);
+                let actions = self.actions();
+                actions.cancel(&task, Some("not needed"), Via::Cli).unwrap();
+                // The index is derived: when other writers hold it too long, the action is done
+                // all the same and a later one fills it (FR-BRD-027).
+                let warnings = actions.take_warnings();
+                let index_only = |warning| matches!(warning, &home::Error::IndexUnwritable { .. });
+                assert!(warnings.iter().all(index_only), "{warnings:?}");
+                actions.after_output().unwrap();
+                self.note("cancelled", &code, Value::Null);
+            }
+            3 => self.run_agent(step),
+            4 => {
+                let task = self.home.find_task(shared, None).unwrap();
+                let limit = if step % 2 == 0 { "45m" } else { "1h" };
+                let session = SessionId::parse(&"0".repeat(32)).unwrap();
+                // Refused while another session holds the task.
+                match self
+                    .actions()
+                    .change_time_limit(&task, Some(&session), limit, &request)
+                {
+                    Ok(_) => {}
+                    Err(Error::Home(
+                        home::Error::TaskBusy { .. } | home::Error::TaskTakenOver { .. },
+                    )) => {}
+                    Err(error) => Self::refused(&error),
+                }
+            }
+            5 => {
+                let task = self.home.find_task(shared, None).unwrap();
+                let actions = self.actions();
+                // A long action, whose work runs without the task lock.
+                if let Err(error) = actions.create_snapshot(&task, None) {
+                    Self::refused(&error);
+                }
+                actions.after_output().unwrap();
+            }
+            _ => {
+                let envelope = Envelope {
+                    event: "concurrency-test",
+                    source: Source::Binary,
+                    session: None,
+                    project: Some(project),
+                    task: None,
+                };
+                // Longer than one page, so that a line written in parts would show.
+                let mut fields = Map::new();
+                fields.insert("text".to_owned(), request.repeat(300).into());
+                let written = self.home.write_event(SystemTime::now(), &envelope, fields);
+                assert!(written.unwrap());
+                self.note("event", "", Value::Null);
+            }
+        }
+    }
+}
+
+/// Not a test of its own: the body of the action processes.
+#[test]
+fn action_process() {
+    let Some(root) = std::env::var_os(ROOT).map(PathBuf::from) else {
+        return;
+    };
+    let number: usize = std::env::var(PROCESS).unwrap().parse().unwrap();
+    let actions: usize = std::env::var(ACTIONS).unwrap().parse().unwrap();
+    let home = home_of(&root);
+    let locks = locks(&home);
+    let mut worker = Worker {
+        home: &home,
+        locks: &locks,
+        holder: holder(),
+        number,
+        done: Vec::new(),
+    };
+    while !root.join("start").exists() {
+        std::thread::yield_now();
+    }
+    for step in 0..actions {
+        worker.act(step);
+    }
+    let done = serde_json::to_vec(&worker.done).unwrap();
+    fs::write(root.join(format!("done-{number}.json")), done).unwrap();
+}
+
+/// Two agents of each of the four CLI sessions call `after-tool` as often as `events` says.
+fn hook_load(root: &Path, events: usize) {
+    let hook = |session: &str, event: &str| {
+        let input = json!({"session_id": session, "cwd": root.join("web").display().to_string(),
+            "agent_type": "argani:builder", "agent_id": "instance-1", "tool_name": "Bash"});
+        let mut child = Command::new(env!("CARGO_BIN_EXE_argani"))
+            .args(["hook", event])
+            .env("ARGANI_HOME", root.join("home"))
+            .env("HOME", root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(input.to_string().as_bytes()).unwrap();
+        drop(stdin);
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    std::thread::scope(|scope| {
+        for session in HOOK_SESSIONS.iter().chain(&HOOK_SESSIONS) {
+            scope.spawn(move || {
+                for call in 0..events {
+                    hook(session, "after-tool");
+                    // Adds lines to the event log beside those of the actions.
+                    if call % 10 == 0 {
+                        hook(session, "agent-start");
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Every line of a JSON Lines file, which must be whole and readable.
+fn lines(file: &Path) -> Vec<Value> {
+    let content = fs::read_to_string(file).unwrap();
+    let lines = content.split_inclusive('\n');
+    lines
+        .map(|line| {
+            assert!(line.ends_with('\n'), "{}: {line:?}", file.display());
+            serde_json::from_str(line).unwrap_or_else(|_| panic!("{}: {line:?}", file.display()))
+        })
+        .collect()
+}
+
+/// The claim entries of a history never leave two holders.
+fn check_holders(task: &str, history: &History) {
+    let mut holder: Option<&str> = None;
+    for entry in &history.entries {
+        let Event::Claim {
+            action,
+            session,
+            previous,
+        } = &entry.event
+        else {
+            continue;
+        };
+        let ended = previous.as_ref().map(|p| p.previous_session.as_str());
+        match action {
+            ClaimAction::Acquire => assert_eq!(holder, ended, "{task}: {entry:?}"),
+            ClaimAction::Takeover => {
+                assert!(holder.is_some() && holder == ended, "{task}: {entry:?}");
+            }
+            ClaimAction::Release => {
+                assert_eq!(holder, Some(session.as_str()), "{task}: {entry:?}");
+            }
+        }
+        holder = (*action != ClaimAction::Release).then_some(session);
+    }
+}
+
+/// The files that no hook may change.
+fn records(home: &ArganiHome, tasks: &[FoundTask]) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let claims = tasks
+        .iter()
+        .map(|task| home.claim_file(&task.project, task.code.number));
+    let histories = tasks.iter().map(|task| task.folder.join("history.jsonl"));
+    claims
+        .chain(histories)
+        .chain([home.ledger_file(), home.index_file()])
+        .map(|file| (file.clone(), fs::read(file).ok()))
+        .collect()
+}
+
+fn run(actions: usize, events: usize) {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    let home = home_of(&root);
+    let locks = locks(&home);
+    for (project, prefix) in [("web", "WEB"), ("api", "API")] {
+        let directory = root.join(project);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("main.rs"), "fn main() {}\n").unwrap();
+        let settings = Map::from_iter([("verifyCommand".to_owned(), json!("none"))]);
+        home.register_project(&locks, &holder(), project, prefix, &directory, settings)
+            .unwrap();
+        for number in 1..=2 {
+            let request = format!("Shared {number}");
+            let task = create_task(&home, &locks, project, &request);
+            fs::write(task.folder.join("intent.md"), APPROVED_INTENT).unwrap();
+        }
+    }
+
+    let mut processes: Vec<_> = (0..PROCESSES)
+        .map(|number| {
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "action_process", "--nocapture"])
+                .env(ROOT, &root)
+                .env(PROCESS, number.to_string())
+                .env(ACTIONS, actions.to_string())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    fs::write(root.join("start"), "").unwrap();
+    hook_load(&root, events);
+    let statuses: Vec<_> = processes.iter_mut().map(|p| p.wait().unwrap()).collect();
+    assert!(statuses.iter().all(|s| s.success()), "{statuses:?}");
+
+    let done: Vec<Value> = (0..PROCESSES)
+        .flat_map(|number| {
+            let content = fs::read(root.join(format!("done-{number}.json"))).unwrap();
+            serde_json::from_slice::<Vec<Value>>(&content).unwrap()
+        })
+        .collect();
+    let of = |kind: &'static str| {
+        done.iter()
+            .filter(move |entry| entry["kind"] == kind)
+            .map(|entry| (entry["task"].as_str().unwrap(), &entry["value"]))
+    };
+
+    // Task numbers are unique, and every task that was created is there.
+    let created: BTreeSet<&str> = of("created").map(|(task, _)| task).collect();
+    assert_eq!(created.len(), of("created").count(), "a number twice");
+    let mut tasks = Vec::new();
+    for project in ["web", "api"] {
+        for found in home.task_folders(project).unwrap() {
+            let prefix = project.to_uppercase();
+            let code = format!("{prefix}-{}", found.number.unwrap());
+            tasks.push(home.find_task(&code, None).unwrap());
+        }
+    }
+    let codes: BTreeSet<String> = tasks.iter().map(|task| task.code.to_string()).collect();
+    assert_eq!(codes.len(), created.len() + SHARED.len());
+    assert!(created.iter().all(|task| codes.contains(*task)));
+
+    // No history line is damaged, and nothing that was recorded is missing.
+    let mut histories = BTreeMap::new();
+    for task in &tasks {
+        lines(&task.folder.join("history.jsonl"));
+        let history = History::read(&task.folder).unwrap();
+        assert_eq!(history.skipped_lines, 0, "{}", task.code);
+        check_holders(&task.code.to_string(), &history);
+        histories.insert(task.code.to_string(), history);
+    }
+    let claim_entries = |task: &str, wanted: fn(ClaimAction) -> bool, session: &Value| {
+        histories[task].entries.iter().any(|entry| {
+            matches!(&entry.event, Event::Claim { action, session: found, .. }
+                if wanted(*action) && session == found.as_str())
+        })
+    };
+    for (task, session) in of("claimed") {
+        let taken = |action| action != ClaimAction::Release;
+        assert!(claim_entries(task, taken, session), "{task} {session}");
+    }
+    for (task, session) in of("released") {
+        let released = |action| action == ClaimAction::Release;
+        assert!(claim_entries(task, released, session), "{task} {session}");
+    }
+    let mut runs = BTreeSet::new();
+    for (task, run) in of("ran") {
+        let number = u32::try_from(run.as_u64().unwrap()).unwrap();
+        assert!(runs.insert((task, number)), "{task}: run {number} twice");
+        let entries = histories[task]
+            .entries
+            .iter()
+            .filter(|entry| matches!(&entry.event, Event::Run(record) if record.run.run == number));
+        assert_eq!(entries.count(), 1, "{task}: run {number}");
+    }
+    // Every part of the mix did happen.
+    for kind in [
+        "answered",
+        "cancelled",
+        "claimed",
+        "ran",
+        "released",
+        "event",
+    ] {
+        assert!(of(kind).next().is_some(), "{kind}");
+    }
+
+    // The event log holds every line of the actions, whole.
+    let mut written = 0;
+    for entry in fs::read_dir(home.events_folder()).unwrap() {
+        let found = lines(&entry.unwrap().path());
+        written += found
+            .iter()
+            .filter(|l| l["event"] == "concurrency-test")
+            .count();
+    }
+    assert_eq!(written, of("event").count());
+
+    // The ledger is whole, and the index is readable or can be rebuilt.
+    lines(&home.ledger_file());
+    let recorded = ledger::read(&home).unwrap();
+    assert_eq!(recorded.skipped_lines, 0);
+    let numbers: BTreeSet<String> = recorded
+        .task_numbers()
+        .map(|(prefix, _, number)| format!("{prefix}-{number}"))
+        .collect();
+    assert!(codes.iter().all(|code| numbers.contains(code)));
+    let summaries = recorded.tasks();
+    let summarized: BTreeSet<&str> = summaries.keys().map(|(_, task)| *task).collect();
+    for (task, _) in of("cancelled") {
+        assert!(summarized.contains(task), "{task}");
+    }
+    let lock = Lock::Task {
+        project: "web".to_owned(),
+        number: 1,
+    };
+    let guard = locks.acquire(&lock, &holder()).unwrap();
+    index::refresh(&home, &guard).unwrap();
+    drop(guard);
+    assert!(index::read(&home).is_some());
+
+    // With the actions over, the hooks have every claim of their sessions to write beside,
+    // and change none of the records.
+    for (session, code) in HOOK_SESSIONS.iter().zip(SHARED) {
+        let task = home.find_task(code, None).unwrap();
+        let lock = Lock::Task {
+            project: task.project.clone(),
+            number: task.code.number,
+        };
+        let guard = locks.acquire(&lock, &holder()).unwrap();
+        let request = StartRequest {
+            agent_session: Some((*session).to_owned()),
+            project_dir: None,
+            takeover: true,
+        };
+        let claim = home.task_claim(&task, &guard);
+        let started = claim.start(SystemTime::now(), &request).unwrap();
+        // The hooks keep the activity of a claim only while an agent of it runs.
+        let run = Step {
+            role: "builder".to_owned(),
+            agent: "argani:builder".to_owned(),
+            stage: "needs-build".to_owned(),
+            revision: 1,
+            ..Step::default()
+        };
+        claim
+            .start_run(
+                SystemTime::now(),
+                &started.claim.session,
+                run,
+                None,
+                Vec::new(),
+            )
+            .unwrap();
+    }
+    let kept = records(&home, &tasks);
+    hook_load(&root, events);
+    assert_eq!(records(&home, &tasks), kept);
+    for code in SHARED {
+        let task = home.find_task(code, None).unwrap();
+        let file = home.activity_file(&task.project, task.code.number);
+        serde_json::from_slice::<Value>(&fs::read(file).unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn keeps_the_home_whole_under_eight_processes() {
+    run(100, 20);
+}
+
+/// For the nightly suite.
+#[test]
+#[ignore = "the full load of NFR-BRD-003 takes minutes"]
+fn keeps_the_home_whole_under_the_full_load() {
+    run(1000, 200);
+}

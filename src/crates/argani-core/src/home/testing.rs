@@ -93,7 +93,12 @@ pub fn run_together(filter: &str, variable: &str, home: &ArganiHome, count: usiz
         .map(|index| {
             std::process::Command::new(std::env::current_exe().unwrap())
                 // Its panic goes to standard error, because its own test output is dropped.
-                .args([filter, "--test-threads=1", "--nocapture"])
+                .args([
+                    filter,
+                    "--test-threads=1",
+                    "--nocapture",
+                    "--include-ignored",
+                ])
                 .env(variable, home.root())
                 .env(PROCESS_INDEX, index.to_string())
                 .stdout(std::process::Stdio::null())

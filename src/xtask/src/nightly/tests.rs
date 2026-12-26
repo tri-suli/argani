@@ -12,7 +12,7 @@ const MODELS: &str =
     "cargo test --release --package argani --test stage_model --locked -- --nocapture";
 const CONFORMANCE: &str =
     "cargo test --release --package argani --test stage_conformance --locked -- --nocapture";
-const NOT_YET: [(&str, u8); 2] = [("concurrency", 3), ("office-load", 5)];
+const NOT_YET: [(&str, u8); 1] = [("office-load", 5)];
 
 const FUZZ_VERSION: &str = "cargo fuzz --version";
 const BUILD: &str = "rustup run nightly-2026-12-25 cargo fuzz build --fuzz-dir tests/server/fuzz ";
@@ -86,6 +86,20 @@ fn explores_the_model_up_to_three_human_steps_and_conforms_up_to_two() {
             "ARGANI_STAGE_MODEL_CONFORMANCE_STEPS=2",
             "ARGANI_STAGE_MODEL_REPORT=/repository/src/target/stage-model-failure.txt",
             "CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true",
+        ]
+    );
+}
+
+#[test]
+fn runs_the_full_loads_of_both_packages() {
+    let mut tools = Recorder::default();
+    let (code, text) = output(Path::new("/repository"), Some("concurrency"), &mut tools);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(
+        tools.commands,
+        [
+            "cargo test --locked --package argani --test concurrency -- --ignored",
+            "cargo test --locked --package argani-core --lib long_commands -- --ignored",
         ]
     );
 }

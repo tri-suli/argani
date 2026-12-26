@@ -91,6 +91,10 @@ name = "cli"
 path = "tests/server/feature/cli.rs"
 
 [[test]]
+name = "concurrency"
+path = "tests/server/feature/concurrency.rs"
+
+[[test]]
 name = "hook"
 path = "tests/server/feature/hook.rs"
 

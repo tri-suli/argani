@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use argani_platform::lock::ActionLocks;
 
@@ -12,7 +12,7 @@ use super::super::testing::{
     Fixture, finishes_in_child, fixture, fixture_with, in_child, now, refusal,
 };
 use super::*;
-use crate::actions::{Error, Via};
+use crate::actions::{Error, Target, Via};
 use crate::home::{self, testing::locks};
 use crate::stage::tests::Folder;
 
@@ -152,9 +152,15 @@ fn works_on_one_task_of_a_project_at_a_time() {
 #[test]
 fn takes_over_the_reservation_that_a_stopped_run_left() {
     let task = task();
+    let other = task.another("Second");
     reservation(&task, "WEB-1");
     let old = task.home.root().join("tmp/0123456789abcdef");
     fs::create_dir_all(&old).unwrap();
+    let meanwhile = refusal(task.actions().create_snapshot(&other, None));
+    assert!(
+        matches!(meanwhile, Refusal::NoDiffTaskActive { .. }),
+        "{meanwhile:?}"
+    );
     assert_eq!(create(&task).unwrap(), created());
     assert!(!old.exists());
     assert_eq!(left_behind(&task), Vec::<String>::new());
@@ -179,8 +185,9 @@ fn releases_the_reservation_when_the_work_fails() {
 #[test]
 fn does_not_remake_a_snapshot_once_the_build_of_the_revision_has_run() {
     let task = task();
-    task.put("revisions/1/revise-note.md", "x\n");
     create(&task).unwrap();
+    task.put("revisions/1/revise-note.md", "x\n");
+    assert_eq!(marker(&task).unwrap().revision, 0);
     let manifest = snapshot::snapshot_folder(&project_folder(&task)).join("manifest.json");
     fs::remove_file(manifest).unwrap();
     builder_runs(&task, 1);
@@ -231,7 +238,6 @@ fn makes_no_snapshot_for_a_project_with_a_diff_command_or_a_closed_task() {
     assert_eq!(marker(&closed), None);
 }
 
-// req: FR-ARC-005 AC 5
 #[test]
 fn releases_only_its_own_reservation() {
     let task = task();
@@ -243,6 +249,13 @@ fn releases_only_its_own_reservation() {
     };
     let actions = task.actions();
     actions.release(&task.task, &ours).unwrap();
+    assert_eq!(marker(&task), Some(other.clone()));
+    // Nor the reservation of another run of the same task.
+    let of_another_run = Marker {
+        work_dir: Some("fedcba9876543210".to_owned()),
+        ..other.clone()
+    };
+    actions.release(&task.task, &of_another_run).unwrap();
     assert_eq!(marker(&task), Some(other.clone()));
     actions.release(&task.task, &other).unwrap();
     assert_eq!(marker(&task), None);
@@ -273,18 +286,25 @@ fn replaces_an_entry_that_is_damaged_or_names_no_task() {
     }
 }
 
-#[test]
-fn reads_the_builds_of_the_history() {
-    let task = task();
+fn builder_history(task: &Fixture, revision: u32) {
     let run = json!({
         "ts": "2026-12-05T10:00:00.000Z", "schemaVersion": 1, "kind": "run", "run": 1,
         "role": "builder", "agent": "argani:builder", "mode": null, "paths": null,
         "scope": null, "criteria": null, "stage": "needs-build", "round": null,
-        "revision": 0, "model": null, "startedAt": "2026-12-05T10:00:00.000Z",
+        "revision": revision, "model": null, "startedAt": "2026-12-05T10:00:00.000Z",
         "session": "a".repeat(32), "endedAt": null, "durationMs": null, "tokens": null,
         "outcome": "ended", "invocationFailed": false,
     });
-    task.put("history.jsonl", &format!("{run}\n"));
+    let file = task.task.folder.join("history.jsonl");
+    let mut history = fs::read_to_string(&file).unwrap_or_default();
+    history.push_str(&format!("{run}\n"));
+    fs::write(file, history).unwrap();
+}
+
+#[test]
+fn reads_the_builds_of_the_history() {
+    let task = task();
+    builder_history(&task, 0);
     let result = create(&task);
     assert!(
         matches!(
@@ -454,6 +474,7 @@ fn creates_a_snapshot_in_a_child_process() {
     });
 }
 
+// req: FR-BRD-021 AC 9
 #[test]
 fn never_loses_the_warning_of_a_recreated_snapshot() {
     let child = "actions::snapshot::tests::creates_a_snapshot_in_a_child_process";
@@ -466,6 +487,10 @@ fn never_loses_the_warning_of_a_recreated_snapshot() {
         let ready = marker(&task)
             .is_some_and(|marker| marker.status == Status::Ready && marker.revision == 1);
         assert!(!ready || recreated_notices(&task) == 1, "after {operation}");
+        // A snapshot that says it is ready always has its folder.
+        let folder = snapshot::snapshot_folder(&project_folder(&task));
+        let says_ready = marker(&task).is_some_and(|marker| marker.status == Status::Ready);
+        assert!(!says_ready || folder.exists(), "after {operation}");
         create(&task).unwrap();
         assert_eq!(recreated_notices(&task), 1, "after {operation}");
     }
@@ -519,4 +544,165 @@ fn starts_again_when_the_snapshot_entry_changed_before_the_reservation() {
     let session = SessionId::parse(&session).unwrap();
     let outcome = actions.create_snapshot(&task.task, Some(&session));
     assert_eq!(outcome.unwrap(), SnapshotOutcome::Kept);
+}
+
+// req: FR-BRD-021 AC 3
+#[test]
+fn deletes_what_a_stop_left_when_the_next_task_gets_its_snapshot() {
+    let task = task();
+    let other = task.another("Second");
+    create(&task).unwrap();
+    // As after a stop between the rename to `.trash-*` and the removal.
+    task.actions().cancel(&task.task, None, Via::Cli).unwrap();
+    assert_eq!(left_behind(&task).len(), 1);
+    let actions = task.actions();
+    let outcome = actions.create_snapshot(&other, None).unwrap();
+    actions.after_output().unwrap();
+    assert_eq!(outcome, created());
+    assert_eq!(left_behind(&task), Vec::<String>::new());
+    assert_eq!(marker(&task).unwrap().task, "WEB-2");
+}
+
+// req: FR-BRD-021 AC 7
+#[test]
+fn lets_another_task_have_the_snapshot_after_one_was_too_large() {
+    let task = task();
+    let other = task.another("Second");
+    let large: Vec<PathBuf> = (0..11)
+        .map(|number| root(&task).join(format!("large-{number}")))
+        .collect();
+    for file in &large {
+        // Sparse: 48 MB each, together above the 500 MB limit.
+        fs::File::create(file).unwrap().set_len(48_000_000).unwrap();
+    }
+    let result = create(&task);
+    assert!(
+        matches!(
+            result,
+            Err(Error::Snapshot(snapshot::Error::TooLarge { .. }))
+        ),
+        "{result:?}"
+    );
+    for file in &large {
+        fs::remove_file(file).unwrap();
+    }
+    let outcome = task.actions().create_snapshot(&other, None).unwrap();
+    assert_eq!(outcome, created());
+}
+
+// req: FR-BRD-021 AC 9
+#[test]
+fn stops_on_a_damaged_snapshot_after_the_build_until_the_task_is_revised() {
+    for damaged in ["snapshot/manifest.json", "snapshot.json"] {
+        let task = task();
+        create(&task).unwrap();
+        builder_runs(&task, 0);
+        fs::remove_file(project_folder(&task).join(damaged)).unwrap();
+        let before = marker(&task);
+        let result = create(&task);
+        assert!(
+            matches!(
+                result,
+                Err(Error::Snapshot(snapshot::Error::Invalid { .. }))
+            ),
+            "{damaged}: {result:?}"
+        );
+        assert_eq!(marker(&task), before, "{damaged}");
+        fs::remove_file(task.home.claim_file("web", 1)).unwrap();
+        builder_history(&task, 0);
+        task.actions()
+            .revise(&task.task, Target::Spec, "again", Via::Cli)
+            .unwrap();
+        let actions = task.actions();
+        actions.create_snapshot(&task.task, None).unwrap();
+        // The old one is set aside and goes after the output.
+        assert_eq!(left_behind(&task).len(), 1, "{damaged}");
+        actions.after_output().unwrap();
+        assert_eq!(left_behind(&task), Vec::<String>::new());
+        let found = marker(&task).unwrap();
+        assert_eq!((found.revision, found.status), (1, Status::Ready));
+    }
+}
+
+#[test]
+fn keeps_the_snapshot_as_it_is_through_a_revision() {
+    let task = task();
+    create(&task).unwrap();
+    let folder = project_folder(&task);
+    let before = crate::home::testing::tree(&folder.join("snapshot"));
+    fs::write(root(&task).join("a.txt"), "changed\n").unwrap();
+    task.actions()
+        .revise(&task.task, Target::Spec, "again", Via::Cli)
+        .unwrap();
+    assert_eq!(create(&task).unwrap(), SnapshotOutcome::Kept);
+    assert_eq!(crate::home::testing::tree(&folder.join("snapshot")), before);
+}
+
+// req: FR-ARC-005 AC 3, FR-BRD-021 AC 4
+#[test]
+fn creates_a_task_while_a_snapshot_of_the_project_is_built() {
+    let task = task();
+    let took = Cell::new(Duration::MAX);
+    create_while(&task, Duration::from_secs(2), None, &|_| {
+        let started = Instant::now();
+        task.another("Second");
+        took.set(started.elapsed());
+    })
+    .unwrap();
+    assert!(took.get() < Duration::from_secs(1), "{:?}", took.get());
+}
+
+// req: FR-ARC-005 AC 5
+#[test]
+fn leaves_the_reservation_of_the_task_that_came_after_a_cancelled_one() {
+    let task = task();
+    more_files(&task);
+    let other = task.another("Second");
+    let own = locks(&task.home);
+    let result = create_while(&task, Duration::from_secs(2), None, &|_| {
+        let actions = elsewhere(&task, &own);
+        actions.cancel(&task.task, None, Via::Cli).unwrap();
+        actions.create_snapshot(&other, None).unwrap();
+    });
+    assert!(matches!(refusal(result), Refusal::TaskClosed { .. }));
+    let found = marker(&task).unwrap();
+    assert_eq!(
+        (found.task.as_str(), found.status),
+        ("WEB-2", Status::Ready)
+    );
+}
+
+#[test]
+fn keeps_no_snapshot_for_a_task_that_is_closed() {
+    let task = task();
+    create(&task).unwrap();
+    task.put("cancel.md", "x\n");
+    assert!(matches!(refusal(create(&task)), Refusal::TaskClosed { .. }));
+}
+
+#[test]
+fn takes_over_its_reservation_even_with_a_build_in_the_history() {
+    let task = task();
+    reservation(&task, "WEB-1");
+    builder_history(&task, 0);
+    assert_eq!(create(&task).unwrap(), created());
+}
+
+#[test]
+fn has_nothing_left_to_delete_after_a_failed_creation() {
+    let task = task();
+    create(&task).unwrap();
+    fs::remove_file(project_folder(&task).join("snapshot/manifest.json")).unwrap();
+    let secret = root(&task).join("b.txt");
+    fs::write(&secret, "b\n").unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+    let actions = task.actions();
+    actions.create_snapshot(&task.task, None).unwrap_err();
+    assert_eq!(left_behind(&task).len(), 1);
+    actions.after_output().unwrap();
+    assert_eq!(left_behind(&task), Vec::<String>::new());
+    assert_eq!(
+        fs::read_dir(task.home.root().join("tmp")).unwrap().count(),
+        0
+    );
 }

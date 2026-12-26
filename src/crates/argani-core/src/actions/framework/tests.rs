@@ -409,3 +409,93 @@ fn events(task: &Fixture) -> Vec<Event> {
     let entries = task.history().entries;
     entries.into_iter().map(|entry| entry.event).collect()
 }
+
+/// The sources of the crate that are not tests, without their inline test modules.
+fn sources(folder: &std::path::Path, found: &mut Vec<(String, String)>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            sources(&path, found);
+        } else if name.ends_with(".rs") && !["tests.rs", "testing.rs"].contains(&name.as_str()) {
+            let text = fs::read_to_string(&path).unwrap();
+            let code = text
+                .split("#[cfg(test)]\nmod tests {")
+                .next()
+                .unwrap()
+                .to_owned();
+            let relative = path
+                .to_string_lossy()
+                .split("/src/")
+                .last()
+                .unwrap()
+                .to_owned();
+            found.push((relative, code));
+        }
+    }
+}
+
+/// Every place that writes into a task folder. A new one has to go through the framework; the
+/// ones beside it are the writers that are not actions yet.
+#[test]
+fn writes_task_folders_only_from_the_known_places() {
+    let mut found = Vec::new();
+    sources(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut found,
+    );
+    let files_that = |calls: &[&str]| {
+        let mut files: Vec<&str> = found
+            .iter()
+            .filter(|(_, code)| calls.iter().any(|call| code.contains(call)))
+            .map(|(file, _)| file.as_str())
+            .collect();
+        files.sort_unstable();
+        files
+    };
+    assert_eq!(
+        files_that(&["History::append(", "History::record_stage(", "data.write("]),
+        [
+            "actions/framework.rs",
+            // The claim and time limit entries of factory steps.
+            "factory/claim/mod.rs",
+            "factory/time_limit/mod.rs",
+        ]
+    );
+    let writes = [
+        "file::write_atomic",
+        "file::create_file",
+        "file::create_directory",
+        "file::rename_directory",
+        "file::append_line",
+        "fs::write",
+        "fs::rename",
+        "fs::copy",
+        "File::create",
+        "OpenOptions",
+    ];
+    assert_eq!(
+        files_that(&writes),
+        [
+            "actions/framework.rs",
+            // Work folders under `tmp/`.
+            "actions/long.rs",
+            "events/hooks.rs",
+            "events/mod.rs",
+            "factory/claim/activity.rs",
+            "factory/claim/mod.rs",
+            "home/filesystem.rs",
+            "home/history/mod.rs",
+            "home/location.rs",
+            "home/registry/write.rs",
+            // A task folder that nobody sees yet.
+            "home/task/create.rs",
+            "home/task_data.rs",
+            "ledger/mod.rs",
+            // The output of a command, in a work folder.
+            "runner.rs",
+            "snapshot/create.rs",
+            "snapshot/store.rs",
+        ]
+    );
+}

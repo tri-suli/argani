@@ -1,9 +1,12 @@
 use std::fs;
 
-use super::super::testing::{Fixture, fixture, refusal};
+use argani_messages::Language;
+
+use super::super::testing::{Fixture, finishes_in_child, fixture, in_child, now, refusal};
 use super::*;
 use crate::actions::{Error, Refusal};
-use crate::home::{self, SplitAfter, SplitReason};
+use crate::board;
+use crate::home::{self, FoundTask, SplitAfter, SplitReason, TaskData};
 use crate::stage::tests::Folder;
 
 fn origin() -> Fixture {
@@ -124,4 +127,117 @@ fn stops_at_a_part_whose_name_a_cancelled_task_has() {
         matches!(result, Err(Error::Home(home::Error::TaskExists { .. }))),
         "{result:?}"
     );
+}
+
+/// The title, `splitFrom`, `splitIndex`, and `after` of a task.
+fn part_of(task: &FoundTask) -> (String, Option<String>, Option<u32>, Vec<String>) {
+    let data = TaskData::read(&task.folder, &task.code).unwrap();
+    (
+        task.title.clone(),
+        data.split_from,
+        data.split_index,
+        data.after,
+    )
+}
+
+// req: FR-BRD-011 AC 1
+#[test]
+fn links_the_parts_to_the_origin_and_in_their_order() {
+    let task = origin();
+    let parts = report(vec![part(2, "Export", &[]), part(3, "Import", &[2])]);
+    let created = task.actions().split_task(&task.task, None, &parts).unwrap();
+    let found: Vec<_> = created.tasks.iter().map(part_of).collect();
+    let from = Some("WEB-1".to_owned());
+    assert_eq!(
+        found,
+        [
+            ("Export".to_owned(), from.clone(), Some(2), Vec::new()),
+            ("Import".to_owned(), from, Some(3), vec!["WEB-2".to_owned()]),
+        ]
+    );
+    let board = board::compute(&task.home, now(), Language::En).unwrap();
+    let mut tasks = board.projects.iter().flat_map(|project| &project.tasks);
+    let shown = tasks.find(|found| found.code.as_deref() == Some("WEB-1"));
+    assert_eq!(shown.unwrap().split_into, ["WEB-2", "WEB-3"]);
+}
+
+/// In a child of the test below: the split that the crash interface stops.
+#[test]
+fn splits_in_a_child_process() {
+    in_child(|actions, task| {
+        let first = report(vec![part(2, "Export", &[]), part(3, "Import", &[2])]);
+        actions.split_task(task, None, &first).unwrap();
+    });
+}
+
+// req: FR-BRD-011 AC 2
+#[test]
+fn creates_only_the_missing_part_of_the_first_report_after_a_stop() {
+    let child = "actions::split::tests::splits_in_a_child_process";
+    let mut stopped_between = false;
+    for operation in 1.. {
+        let task = origin();
+        if finishes_in_child(&task, child, operation) {
+            break;
+        }
+        if task.home.task_folders("web").unwrap().len() != 2 {
+            continue;
+        }
+        stopped_between = true;
+        let other = report(vec![part(2, "Something else", &[])]);
+        let created = task.actions().split_task(&task.task, None, &other).unwrap();
+        assert_eq!(codes(&created), ["WEB-3"], "after {operation}");
+        assert_eq!(created.tasks[0].title, "Import");
+        break;
+    }
+    assert!(stopped_between);
+}
+
+// req: FR-BRD-011 AC 6
+#[test]
+fn goes_on_after_a_damaged_split_entry() {
+    let task = origin();
+    let actions = task.actions();
+    let first = report(vec![part(2, "Export", &[])]);
+    actions.split_task(&task.task, None, &first).unwrap();
+    let file = task.task.folder.join("history.jsonl");
+    let history = fs::read_to_string(&file).unwrap();
+    let damaged: String = history
+        .lines()
+        .map(|line| match line.contains("\"split\"") {
+            true => "damaged\n".to_owned(),
+            false => format!("{line}\n"),
+        })
+        .collect();
+    assert_ne!(damaged, history);
+    fs::write(file, damaged).unwrap();
+    let again = report(vec![part(2, "Export", &[]), part(3, "Import", &[])]);
+    let created = actions.split_task(&task.task, None, &again).unwrap();
+    assert_eq!(created.skipped_lines, 1);
+    let found: Vec<_> = created.tasks.iter().map(part_of).collect();
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].0.as_str(), found[0].2), ("Import", Some(3)));
+}
+
+#[test]
+fn takes_a_new_report_after_a_revision() {
+    let task = origin();
+    let actions = task.actions();
+    let first = report(vec![part(2, "Export", &[])]);
+    actions.split_task(&task.task, None, &first).unwrap();
+    task.put("revisions/1/revise-note.md", "x\n");
+    let next = report(vec![part(2, "Import", &[])]);
+    let created = actions.split_task(&task.task, None, &next).unwrap();
+    assert_eq!(codes(&created), ["WEB-3"]);
+}
+
+#[test]
+fn warns_when_the_index_cannot_follow_the_parts() {
+    let task = origin();
+    fs::create_dir_all(task.home.index_file()).unwrap();
+    let actions = task.actions();
+    let parts = report(vec![part(2, "Export", &[])]);
+    actions.split_task(&task.task, None, &parts).unwrap();
+    // One for the write on the origin, one for the part.
+    assert_eq!(actions.take_warnings().len(), 2);
 }

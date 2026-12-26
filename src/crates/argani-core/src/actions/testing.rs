@@ -10,7 +10,7 @@ use serde_json::json;
 use super::{Actions, Error, Refusal};
 use crate::checker::Environment;
 use crate::home::testing::{directory, holder, home, locks, register, tree};
-use crate::home::{ArganiHome, FoundTask, History, TaskCode, TaskSnapshot};
+use crate::home::{ArganiHome, FoundTask, History, NewLink, NewTask, TaskCode, TaskSnapshot};
 use crate::stage::tests::Folder;
 use crate::stage::{self, Stage};
 
@@ -76,6 +76,22 @@ pub(super) fn write(path: &Path, content: &[u8]) {
 }
 
 impl Fixture {
+    /// A further task of the project, created the way every task is.
+    pub fn another(&self, request: &str) -> FoundTask {
+        let root = self.home.project("web").unwrap().paths[0].clone();
+        let tasks = self
+            .home
+            .lock_tasks(&self.locks, &self.holder, "web")
+            .unwrap();
+        let new = NewTask {
+            request,
+            working_directory: &root,
+            project_root: &root,
+            link: NewLink::None,
+        };
+        tasks.prepare(&new).unwrap().publish().unwrap().0
+    }
+
     pub fn actions(&self) -> Actions<'_> {
         Actions {
             home: &self.home,

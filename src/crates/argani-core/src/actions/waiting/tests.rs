@@ -1004,3 +1004,52 @@ fn reports_a_cancelled_task_as_closed_for_another_visit_than_the_open_one() {
     let refused = refusal(task.actions().answer(&task.task, &reply, &environment()));
     assert!(matches!(refused, Refusal::TaskClosed { .. }), "{refused:?}");
 }
+
+// req: FR-BRD-021 AC 2
+#[test]
+fn removes_the_snapshot_when_a_done_answer_completes_the_task() {
+    let folder = step_entry("handover-uncertain", "needs-handover")
+        .with("decision.md", decision("APPROVE", 1));
+    let task = fixture(folder);
+    let project = task.home.project_folder("web");
+    std::fs::create_dir_all(project.join("snapshot/files")).unwrap();
+    let marker = serde_json::json!({
+        "schemaVersion": 1, "task": "WEB-1", "workTree": "/work", "revision": 0,
+        "status": "ready", "workDir": null, "createdAt": "2026-12-05T10:00:00.000Z",
+        "sizeBytes": 0,
+    });
+    std::fs::write(project.join("snapshot.json"), marker.to_string()).unwrap();
+    let actions = task.actions();
+    let done = Reply::Done {
+        link: None,
+        note: None,
+    };
+    let stage = actions
+        .answer(&task.task, &answer(done), &environment())
+        .unwrap();
+    assert_eq!(stage, Stage::Done);
+    actions.after_output().unwrap();
+    let left: Vec<_> = std::fs::read_dir(&project)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("snapshot") || name.starts_with(".trash-"))
+        .collect();
+    assert_eq!(left, Vec::<String>::new());
+}
+
+#[test]
+fn moves_the_unfinished_handover_into_the_revision() {
+    let folder = step_entry("handover-uncertain", "needs-handover")
+        .with("decision.md", decision("APPROVE", 1))
+        .with(
+            "handover.md",
+            "# Handover: a\n\nRound: 1\nMethod: steps\nVia: argani\n\n\
+             ## merge-request\nBy: argani\n",
+        );
+    let task = fixture(folder);
+    task.actions()
+        .revise(&task.task, Target::Spec, "again", Via::Cli)
+        .unwrap();
+    assert!(task.has("revisions/1/handover.md"));
+    assert!(!task.has("handover.md"));
+}

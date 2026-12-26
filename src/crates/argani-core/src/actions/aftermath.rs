@@ -22,7 +22,11 @@ pub(super) enum Discarded {
 }
 
 impl Actions<'_> {
-    /// The command line calls this after it has printed the output of its action.
+    /// The command line calls this after it has printed the output of its action, whether the
+    /// action succeeded or not: a failed one may have set folders aside before it failed, and
+    /// one that wrote nothing leaves nothing to do. It takes no lock that the action still
+    /// holds. An error is one of the event log cleanup; it is reported without changing the
+    /// outcome of the action, and the next first write of a day tries again.
     pub fn after_output(&self) -> Result<()> {
         for discarded in self.pending.discarded.take() {
             // Best effort: a later action finds what stays.

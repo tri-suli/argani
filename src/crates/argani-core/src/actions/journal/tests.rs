@@ -7,7 +7,7 @@ use super::super::testing::{Fixture, fixture, now};
 use crate::actions::framework::Plan;
 use crate::actions::{Error, Via};
 use crate::board;
-use crate::home::{self, FoundTask, NewLink, NewTask};
+use crate::home;
 use crate::index;
 use crate::ledger::{self, Entry, TaskSummary};
 use crate::stage::tests::{Folder, decision, handover};
@@ -98,22 +98,6 @@ fn board(task: &Fixture) -> Vec<u8> {
     serde_json::to_vec(&board).unwrap()
 }
 
-/// A second task of the project, created the way every task is.
-fn create(task: &Fixture, request: &str) -> FoundTask {
-    let root = task.home.project("web").unwrap().paths[0].clone();
-    let tasks = task
-        .home
-        .lock_tasks(task.actions().locks, task.actions().holder, "web")
-        .unwrap();
-    let new = NewTask {
-        request,
-        working_directory: &root,
-        project_root: &root,
-        link: NewLink::None,
-    };
-    tasks.prepare(&new).unwrap().publish().unwrap().0
-}
-
 fn marked_missing(task: &Fixture, code: &str) -> usize {
     let entries = ledger::read(&task.home).unwrap().entries;
     entries
@@ -139,7 +123,7 @@ fn reads_the_same_board_without_the_index_and_rebuilds_it_at_the_next_write() {
 #[test]
 fn marks_a_deleted_folder_missing_until_a_write_on_it_after_it_is_back() {
     let task = fixture(Folder::spec_approved());
-    let other = create(&task, "Second");
+    let other = task.another("Second");
     let actions = task.actions();
     actions.sync(&other, None).unwrap();
     let linking = task.home.project("web").unwrap().paths[0].clone();
@@ -164,7 +148,7 @@ fn marks_a_deleted_folder_missing_until_a_write_on_it_after_it_is_back() {
     };
     let away = task.home.root().join("away");
     fs::rename(&other.folder, &away).unwrap();
-    create(&task, "Third");
+    task.another("Third");
     assert_eq!(marked_missing(&task, "WEB-2"), 1);
     assert!(missing(&task));
     fs::rename(&away, &other.folder).unwrap();
@@ -184,12 +168,18 @@ fn brings_the_summary_of_a_stopped_handover_up_to_date_at_the_next_write_on_the_
         .with("decision.md", decision("APPROVE", 1))
         .with("handover.md", handover(1));
     let task = fixture(folder);
-    create(&task, "Second");
+    task.another("Second");
     let of_first = |task: &Fixture| {
         let found = summaries(task).into_iter();
         found.filter(|summary| summary.code == "WEB-1").count()
     };
     assert_eq!(of_first(&task), 0);
+    // A rebuilt index has the task with its folder, so its state is read from the folder.
+    fs::remove_file(task.home.index_file()).unwrap();
+    task.another("Third");
+    let rows = index::read(&task.home).unwrap();
+    let row = rows.iter().find(|row| row.code == "WEB-1").unwrap();
+    assert!(row.folder.is_some() && row.column.is_none(), "{row:?}");
     let shown = board::compute(&task.home, now(), Language::En).unwrap();
     let mut found = shown.projects.iter().flat_map(|project| &project.tasks);
     assert!(found.any(|found| found.code.as_deref() == Some("WEB-1") && found.column == "Done"));
@@ -207,4 +197,15 @@ fn counts_the_ledger_lines_that_the_index_skipped() {
     let actions = task.actions();
     actions.sync(&task.task, None).unwrap();
     assert_eq!(actions.skipped_lines(), 1);
+}
+
+#[test]
+fn marks_a_folder_that_is_gone_when_an_action_closes_a_task() {
+    let task = fixture(Folder::spec_approved());
+    let other = task.another("Second");
+    // Only a task that the ledger knows can be marked.
+    task.actions().sync(&other, None).unwrap();
+    fs::remove_dir_all(other.folder).unwrap();
+    task.actions().cancel(&task.task, None, Via::Cli).unwrap();
+    assert_eq!(marked_missing(&task, "WEB-2"), 1);
 }

@@ -1,9 +1,11 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::time::Duration;
 
 use argani_platform::lock::Lock;
 
-use super::super::testing::{Fixture, fixture};
-use crate::actions::Via;
+use super::super::testing::{Fixture, fixture, now};
+use crate::actions::{Actions, Via};
 use crate::home::testing::{holder, locks};
 use crate::ledger::{self, Entry};
 use crate::snapshot::{self, Marker, Status};
@@ -115,4 +117,49 @@ fn deletes_what_a_stopped_process_left_set_aside_at_the_next_write() {
     actions.sync(&task.task, None).unwrap();
     actions.after_output().unwrap();
     assert!(!left.exists());
+}
+
+/// A second action that passed the first check while the first one still cleans.
+#[test]
+fn looks_again_under_the_registry_lock_whether_the_day_is_cleaned() {
+    let task = fixture(Folder::built(&[]));
+    let file = old_events(&task);
+    let own = locks(&task.home);
+    let registry = own.acquire(&Lock::Registry, &holder()).unwrap();
+    std::thread::scope(|scope| {
+        let second = scope.spawn(|| {
+            let locks = locks(&task.home);
+            let holder = holder();
+            let actions = Actions {
+                home: &task.home,
+                locks: &locks,
+                holder: &holder,
+                clock: &now,
+                pending: Default::default(),
+            };
+            actions.sync(&task.task, None).unwrap();
+            actions.after_output().unwrap();
+        });
+        // Long enough for the second one to wait for the lock.
+        std::thread::sleep(Duration::from_millis(1500));
+        ledger::record_events_cleanup(&task.home, "2026-12-05", 0, &registry).unwrap();
+        drop(registry);
+        second.join().unwrap();
+    });
+    assert!(file.exists());
+    assert_eq!(cleanups(&task), [0]);
+}
+
+#[test]
+fn may_be_called_after_an_action_that_failed() {
+    let task = fixture(Folder::spec_approved());
+    let file = old_events(&task);
+    let ledger = task.home.ledger_file();
+    fs::write(&ledger, "").unwrap();
+    fs::set_permissions(&ledger, fs::Permissions::from_mode(0o400)).unwrap();
+    let actions = task.actions();
+    actions.cancel(&task.task, None, Via::Cli).unwrap_err();
+    // It wrote nothing, so it is not the first write of the day.
+    actions.after_output().unwrap();
+    assert!(file.exists());
 }

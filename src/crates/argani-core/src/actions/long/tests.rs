@@ -524,3 +524,22 @@ fn waits_a_minute_for_the_task_lock_before_it_gives_a_part_up() {
     assert!(!fixture.has("first.log"));
     assert_eq!(notices(&fixture), []);
 }
+
+#[test]
+fn reports_nothing_that_is_recorded_as_discarded() {
+    let fixture = fixture(Folder::spec_approved());
+    let result = fixture.actions().long_action(
+        &fixture.task,
+        &run(),
+        |_, _| Ok(()),
+        |running| {
+            running.effects = outside("AC-1");
+            running.apply_part("AC-1", |_| Ok(part("first")))?;
+            fixture.actions().cancel(&fixture.task, None, Via::Cli)?;
+            Ok(())
+        },
+        |_, ()| Ok(Plan::default()),
+    );
+    assert!(matches!(refusal(result), Refusal::TaskClosed { .. }));
+    assert_eq!(notices(&fixture), []);
+}

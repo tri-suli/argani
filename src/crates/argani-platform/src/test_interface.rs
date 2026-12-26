@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use crate::Operation;
 
@@ -52,7 +52,7 @@ pub(crate) fn clock_now() -> Option<SystemTime> {
     let file = std::env::var_os(CLOCK_FILE)?;
     let time = std::fs::read_to_string(&file)
         .ok()
-        .and_then(|text| parse_utc(text.trim()));
+        .and_then(|text| crate::clock::parse_rfc3339(text.trim()));
     // A test that falls back to the real clock would pass or fail at random.
     Some(time.unwrap_or_else(|| stop(&file)))
 }
@@ -87,61 +87,4 @@ fn replace(file: &Path, text: &str) -> std::io::Result<()> {
 fn stop(file: &std::ffi::OsStr) -> ! {
     eprintln!("cannot use the clock file {}", file.display());
     std::process::abort()
-}
-
-/// The UTC form of RFC 3339: `YYYY-MM-DDTHH:MM:SS[.fraction]Z`, from 1970 on.
-fn parse_utc(text: &str) -> Option<SystemTime> {
-    let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
-    let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
-    let numbers = |text: &str, separator| -> Option<Vec<u64>> {
-        text.split(separator)
-            .map(|part| part.parse().ok())
-            .collect()
-    };
-    let [year, month, day] = numbers(date, '-')?[..] else {
-        return None;
-    };
-    let [hour, minute, second] = numbers(time, ':')?[..] else {
-        return None;
-    };
-    if !(1970..=9999).contains(&year)
-        || !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || hour > 23
-        || minute > 59
-        || second > 59
-        || fraction.len() > 9
-    {
-        return None;
-    }
-    let nanoseconds = format!("{fraction:0<9}").parse().ok()?;
-    // Howard Hinnant, `days_from_civil`: years start in March.
-    let year = year - u64::from(month <= 2);
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let of_era = year % 400 * 365 + year % 400 / 4 - year % 400 / 100 + of_year;
-    let days = year / 400 * 146_097 + of_era - 719_468;
-    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
-    Some(UNIX_EPOCH + Duration::new(seconds, nanoseconds))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_back_what_the_clock_writes() {
-        for text in [
-            "1970-01-01T00:00:00.000Z",
-            "2000-02-29T12:34:56.007Z",
-            "2026-12-31T23:59:59.999Z",
-            "2027-03-01T00:00:00.000Z",
-        ] {
-            assert_eq!(
-                parse_utc(text).map(crate::clock::rfc3339).as_deref(),
-                Some(text)
-            );
-        }
-        assert_eq!(parse_utc("2026-12-12T09:30:00+07:00"), None);
-        assert_eq!(parse_utc("2026-13-12T09:30:00Z"), None);
-    }
 }

@@ -2,6 +2,10 @@
 //! It explores every state that a new task reaches and checks the properties, the regressions, and
 //! the mutants of PRD-14 section 10.4. It never calls the stage derivation of the product.
 
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
 #[path = "stage_model/explore.rs"]
 mod explore;
 #[path = "stage_model/properties.rs"]
@@ -29,6 +33,8 @@ use Stage::{
 /// Set by `cargo xtask stage-model --human-steps`.
 const HUMAN_STEPS_VARIABLE: &str = "ARGANI_STAGE_MODEL_HUMAN_STEPS";
 const DEFAULT_HUMAN_STEPS: u8 = 2;
+/// Set by `cargo xtask`: the file that receives why a run failed, for the issue of the nightly suite.
+const REPORT_VARIABLE: &str = "ARGANI_STAGE_MODEL_REPORT";
 
 /// Reference state counts of PRD-14 section 10.4.1, per human budget: without and with a
 /// `human-action` criterion.
@@ -38,7 +44,7 @@ const REFERENCE_TOTAL: usize = 1_907_845;
 /// that a change of it is made on purpose.
 const RECORDED_STATES_AT_THREE: [usize; 2] = [10_444_072, 14_920_018];
 
-// req: FR-QAS-006 AC 1, FR-ART-018 AC 12
+// req: FR-QAS-006 AC 1, FR-QAS-006 AC 2, FR-ART-018 AC 12, FR-FAC-036 AC 4
 #[test]
 fn every_exploration_holds_the_properties_and_the_reference_counts() {
     let requested = std::env::var(HUMAN_STEPS_VARIABLE).ok();
@@ -57,6 +63,7 @@ fn every_exploration_holds_the_properties_and_the_reference_counts() {
     println!(
         "bounds: {RETURN_BOUND} returns per gate, {ROUND_BOUND} live rounds, {budget} human steps"
     );
+    let started = Instant::now();
     let mut total = 0;
     for steps_left in 0..=budget {
         for (column, has_human_action) in [false, true].into_iter().enumerate() {
@@ -84,6 +91,69 @@ fn every_exploration_holds_the_properties_and_the_reference_counts() {
     if usize::from(budget) + 1 == REFERENCE_STATES.len() {
         assert_eq!(total, REFERENCE_TOTAL);
     }
+    // The limits are for the release build that `cargo xtask stage-model` runs, which always says
+    // the budget.
+    let (elapsed, peak) = (started.elapsed(), peak_memory());
+    let memory = peak.map_or_else(|| "not measured".to_owned(), |bytes| bytes.to_string());
+    println!(
+        "time: {:.1} s, peak memory in bytes: {memory}",
+        elapsed.as_secs_f64()
+    );
+    if requested.is_some() {
+        let excess = over_limits(budget, elapsed, peak);
+        if let Some(excess) = &excess {
+            report(excess);
+        }
+        assert_eq!(excess, None);
+    }
+}
+
+fn report(reason: &str) {
+    if let Some(file) = std::env::var_os(REPORT_VARIABLE) {
+        let file = Path::new(&file);
+        let written = file
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::write(file, reason));
+        if let Err(error) = written {
+            println!("the report was not written: {error}");
+        }
+    }
+}
+
+/// The largest resident memory of this process in bytes, where the system tells it (Linux).
+fn peak_memory() -> Option<u64> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    let line = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))?;
+    let kibibytes: u64 = line.split_whitespace().next()?.parse().ok()?;
+    Some(kibibytes * 1024)
+}
+
+/// NFR-QAS-003: what a run up to `budget` human steps exceeds.
+fn over_limits(budget: u8, elapsed: Duration, peak: Option<u64>) -> Option<String> {
+    let (minutes, gigabytes) = if budget < 3 { (5, 2) } else { (60, 8) };
+    let slow = elapsed > Duration::from_secs(minutes * 60);
+    let large = peak.is_some_and(|bytes| bytes > gigabytes * 1_000_000_000);
+    (slow || large).then(|| {
+        format!(
+            "NFR-QAS-003 exceeded up to {budget} human steps: {} s of {} s, {peak:?} bytes of {gigabytes} GB",
+            elapsed.as_secs(),
+            minutes * 60
+        )
+    })
+}
+
+#[test]
+fn a_run_over_its_time_or_memory_limit_fails() {
+    let minutes = |number: u64| Duration::from_secs(number * 60);
+    assert_eq!(over_limits(2, minutes(5), Some(2_000_000_000)), None);
+    assert!(over_limits(2, minutes(6), None).is_some());
+    assert!(over_limits(2, minutes(1), Some(2_000_000_001)).is_some());
+    assert_eq!(over_limits(3, minutes(60), Some(8_000_000_000)), None);
+    assert!(over_limits(3, minutes(61), None).is_some());
+    assert!(over_limits(3, minutes(1), Some(8_000_000_001)).is_some());
 }
 
 /// `DEPAN` of PRD-14 section 10.4.3: a new task up to `needs-build`.

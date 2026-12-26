@@ -164,3 +164,91 @@ fn may_be_called_after_an_action_that_failed() {
     actions.after_output().unwrap();
     assert!(file.exists());
 }
+
+/// One log file with every event of PRD-15 section 10.10, one unknown event, one damaged line
+/// and one empty line, cleaned by the first write of a day.
+// req: FR-RAI-015 AC 1
+// req: FR-RAI-015 AC 2
+#[test]
+fn keeps_only_the_numbers_of_a_log_file_that_it_removes() {
+    let task = fixture(Folder::built(&[]));
+    let file = old_events(&task);
+    const MARKER: &str = "marker-4417";
+    let lines = [
+        r#"{"event":"dropped"}"#.to_owned(),
+        r#"{"event":"agent-start"}"#.to_owned(),
+        format!(
+            r#"{{"event":"agent-stop","agent":"{MARKER}","run":null,"status":"completed",
+               "tokens":{{"input":3,"output":4,"cacheCreation":5,"cacheRead":6}}}}"#
+        ),
+        r#"{"event":"agent-stop","run":1,"status":"failed","tokens":null}"#.to_owned(),
+        r#"{"event":"agent-stop","run":2,"status":"unknown"}"#.to_owned(),
+        format!(
+            r#"{{"event":"command","command":"{MARKER}","cwd":"/{MARKER}","purpose":"diff",
+               "exitCode":0,"timedOut":false,"durationMs":7}}"#
+        ),
+        r#"{"event":"command","purpose":"acceptance","exitCode":1}"#.to_owned(),
+        r#"{"event":"command","purpose":"evidence","exitCode":null,"timedOut":true}"#.to_owned(),
+        r#"{"event":"command","purpose":"handover","exitCode":0}"#.to_owned(),
+        r#"{"event":"write-denied"}"#.to_owned(),
+        r#"{"event":"hook-error"}"#.to_owned(),
+        r#"{"event":"internal-error"}"#.to_owned(),
+        r#"{"event":"binary-copy-failed"}"#.to_owned(),
+        r#"{"event":"session-start"}"#.to_owned(),
+        "{damaged".to_owned(),
+        String::new(),
+    ];
+    let content: String = lines
+        .iter()
+        .map(|line| {
+            let line = line.replace('\n', " ");
+            let dated = line.replacen('{', r#"{"ts":"2026-08-01T00:00:00.000Z","#, 1);
+            // The damaged line stays as it is.
+            let line = if line == "{damaged" { line } else { dated };
+            format!("{line}\n")
+        })
+        .collect();
+    fs::write(&file, content).unwrap();
+    let actions = task.actions();
+
+    actions.sync(&task.task, None).unwrap();
+    actions.after_output().unwrap();
+
+    assert!(!file.exists());
+    let entries = ledger::read(&task.home).unwrap().entries;
+    let counts = entries.iter().find_map(|entry| match entry {
+        Entry::EventsSummary { date, counts, .. } if date == "2026-08-01" => Some(counts),
+        _ => None,
+    });
+    let expected = [
+        ("lines", 14),
+        ("damagedLines", 1),
+        ("dropped", 1),
+        ("otherEvents", 1),
+        ("agentStarts", 1),
+        ("agentStops", 3),
+        ("agentStopsUnbound", 1),
+        ("agentStopsCompleted", 1),
+        ("agentStopsFailed", 1),
+        ("agentStopsUnknown", 1),
+        ("tokensInput", 3),
+        ("tokensOutput", 4),
+        ("tokensCacheCreation", 5),
+        ("tokensCacheRead", 6),
+        ("commandsDiff", 1),
+        ("commandsAcceptance", 1),
+        ("commandsEvidence", 1),
+        ("commandsHandover", 1),
+        ("commandsFailed", 2),
+        ("commandsTimedOut", 1),
+        ("commandMilliseconds", 7),
+        ("writesDenied", 1),
+        ("hookErrors", 1),
+        ("internalErrors", 1),
+        ("binaryCopyFailures", 1),
+    ];
+    let expected = expected.map(|(name, count)| (name.to_owned(), count));
+    assert_eq!(counts.cloned(), Some(expected.into_iter().collect()));
+    let ledger_text = fs::read_to_string(task.home.ledger_file()).unwrap();
+    assert!(!ledger_text.contains(MARKER), "{ledger_text}");
+}

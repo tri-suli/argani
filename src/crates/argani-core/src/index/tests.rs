@@ -422,6 +422,27 @@ fn gives_nothing_while_the_task_folders_are_others_than_it_read() -> Result<()> 
 }
 
 #[test]
+fn gives_nothing_once_a_project_file_reads_otherwise_than_it_did() {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "First");
+    let file = home.project_file("web");
+    let written = fs::read_to_string(&file).unwrap();
+    let other = written.replace("\"WEB\"", "\"NEW\"");
+    for changed in [Some("{"), Some(other.as_str()), None] {
+        refreshed(&home).unwrap();
+        assert!(read(&home).is_some());
+
+        match changed {
+            Some(content) => fs::write(&file, content).unwrap(),
+            None => fs::remove_file(&file).unwrap(),
+        }
+
+        assert_eq!(read(&home), None, "{changed:?}");
+        fs::write(&file, &written).unwrap();
+    }
+}
+
+#[test]
 fn takes_a_link_that_leads_to_itself_for_nothing() {
     let (_folder, home, directory) = web();
     create(&home, &directory, "First");

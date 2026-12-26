@@ -82,8 +82,9 @@ pub struct IndexedTask {
     pub cancelled: Option<bool>,
 }
 
-/// The names of the task folders of each project.
-type Folders = BTreeMap<String, Vec<String>>;
+/// Of each project: its prefix, `None` when its file cannot be read or is not there, and the
+/// names of its task folders.
+type Folders = BTreeMap<String, (Option<String>, Vec<String>)>;
 
 fn names_of(folders: &[TaskFolder]) -> Vec<String> {
     folders.iter().map(|folder| folder.name.clone()).collect()
@@ -161,7 +162,10 @@ fn rows(home: &ArganiHome) -> Result<(Vec<IndexedTask>, Folders, u64, usize)> {
     }
     let folders = projects
         .into_iter()
-        .map(|(name, (_, folders))| (name.to_owned(), names_of(&folders)))
+        .map(|(name, (prefix, folders))| {
+            let prefix = prefix.map(str::to_owned);
+            (name.to_owned(), (prefix, names_of(&folders)))
+        })
         .collect();
     Ok((rows, folders, ledger.bytes, ledger.skipped_lines))
 }
@@ -263,8 +267,8 @@ pub fn refresh(home: &ArganiHome, action_lock: &LockGuard<'_>) -> Result<usize> 
     })
 }
 
-/// The tasks as one JSON value with the task folders, only from an index of this schema and of a ledger of this
-/// length. One statement, so that all of it is from one moment.
+/// The tasks as one JSON value with the task folders, only from an index of this schema and of
+/// a ledger of this length. One statement, so that all of it is from one moment.
 const CURRENT_TASKS: &str = "SELECT (
     SELECT json_group_array(json_object('code', code, 'project', project, 'folder', folder,
         'title', title, 'continuesCode', continues_code, 'continuesKind', continues_kind,
@@ -274,8 +278,8 @@ const CURRENT_TASKS: &str = "SELECT (
 FROM pragma_user_version, source
 WHERE user_version = ?1 AND ledger_bytes = ?2";
 
-/// Whether every project has the task folders that the index was filled from.
-fn has_the_folders(home: &ArganiHome, stored: &Folders) -> Option<bool> {
+/// Whether every project has the prefix and the task folders that the index was filled from.
+fn is_as_filled(home: &ArganiHome, stored: &Folders) -> Option<bool> {
     let registered = home.projects().ok()?;
     let names: BTreeSet<&str> = registered
         .iter()
@@ -283,10 +287,16 @@ fn has_the_folders(home: &ArganiHome, stored: &Folders) -> Option<bool> {
         .chain(stored.keys().map(String::as_str))
         .collect();
     for name in names {
-        let found = names_of(&home.task_folders(name).ok()?);
+        let prefix = registered
+            .iter()
+            .find(|file| file.folder == name)
+            .and_then(|file| file.project.as_ref().ok())
+            .map(|project| project.prefix.clone());
+        let found = (prefix, names_of(&home.task_folders(name).ok()?));
+        // A project without task folders that the index does not know adds no row.
         if stored
             .get(name)
-            .map_or(!found.is_empty(), |kept| *kept != found)
+            .map_or(!found.1.is_empty(), |kept| *kept != found)
         {
             return Some(false);
         }
@@ -295,9 +305,10 @@ fn has_the_folders(home: &ArganiHome, stored: &Folders) -> Option<bool> {
 }
 
 /// The tasks of the index, or `None` when it is not current: missing, damaged, of another
-/// schema, older than the ledger, or filled from other task folders than there are. The caller
-/// then reads the folders and the ledger itself. Takes no lock and writes nothing. A title or a
-/// link that was changed by hand does not show here.
+/// schema, older than the ledger, or filled from other prefixes or task folders than there are.
+/// The caller then reads the folders and the ledger itself. Takes no lock and writes nothing.
+/// Limit: a title or a `continues` link that was changed by hand in the files of a task does not
+/// show here until the next write action.
 pub fn read(home: &ArganiHome) -> Option<Vec<IndexedTask>> {
     let ledger_bytes = fs::metadata(home.ledger_file()).map_or(0, |found| found.len());
     // No ledger is longer than an i64 counts.
@@ -313,6 +324,6 @@ pub fn read(home: &ArganiHome) -> Option<Vec<IndexedTask>> {
         })
         .ok()?;
     let folders = serde_json::from_str(&folders).ok()?;
-    has_the_folders(home, &folders)?.then_some(())?;
+    is_as_filled(home, &folders)?.then_some(())?;
     serde_json::from_str(&tasks).ok()
 }

@@ -88,7 +88,19 @@ fn creates_the_next_task_with_its_files() -> Result<()> {
         fs::create_dir_all(folder_of(&home, &format!("{number:02}-done-{number}"))).unwrap();
     }
 
-    let task = create(&home, &directory, "Tambah  halaman\nkontak")?;
+    // The task is created below the registered directory.
+    let working = directory.join("sub");
+    fs::create_dir(&working).unwrap();
+    let root = home.resolve(&working)?.root;
+    let text = "Tambah  halaman\nkontak";
+    let locks = patient_locks(&home);
+    let tasks = home.lock_tasks(&locks, &holder(), "web")?;
+    let new = NewTask {
+        project_root: &root,
+        ..request(text, &working, NewLink::None)
+    };
+    let (task, _) = tasks.prepare(&new)?.publish()?;
+    drop(tasks);
 
     assert_eq!(task.code.to_string(), "WEB-12");
     assert_eq!(task.slug, "tambah-halaman-kontak");
@@ -100,17 +112,15 @@ fn creates_the_next_task_with_its_files() -> Result<()> {
             .as_deref(),
         Some("Tambah  halaman\nkontak")
     );
-    let data = TaskData::read(&task.folder, &task.code)?;
-    let real = directory.display().to_string();
+    let data: Value =
+        serde_json::from_slice(&fs::read(task.folder.join("task.json")).unwrap()).unwrap();
     assert_eq!(
-        (
-            data.working_directory,
-            data.project_root,
-            data.continues,
-            data.after
-        ),
-        (real.clone(), real, None, Vec::new())
+        data["workingDirectory"],
+        json!(working.display().to_string())
     );
+    assert_eq!(data["projectRoot"], json!(directory.display().to_string()));
+    assert_eq!(data.get("continues"), Some(&Value::Null));
+    assert_eq!(data["after"], json!([]));
     let entry = &ledger(&home)[0];
     assert_eq!(
         (

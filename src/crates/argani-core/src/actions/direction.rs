@@ -84,6 +84,31 @@ pub(super) fn open(task: &FoundTask, current: &Current) -> Result<()> {
     Ok(())
 }
 
+/// `wanted`, or the next name like it that holds nothing: what a stopped revision moved is not
+/// written over.
+fn free_name(current: &Current, wanted: &str) -> String {
+    let taken = |name: &str| {
+        let inside = format!("{name}/");
+        current.snapshot.files.contains_key(name)
+            || current.snapshot.folders.contains(name)
+            || current
+                .snapshot
+                .files
+                .keys()
+                .any(|file| file.starts_with(&inside))
+    };
+    let (stem, extension) = wanted
+        .strip_suffix(".md")
+        .map_or((wanted, ""), |stem| (stem, ".md"));
+    let mut name = wanted.to_owned();
+    let mut number = 1;
+    while taken(&name) {
+        number += 1;
+        name = format!("{stem}-{number}{extension}");
+    }
+    name
+}
+
 /// The note as one line; an empty one is refused.
 fn one_line(note: &str) -> Result<String> {
     let line = note.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -252,28 +277,39 @@ impl Actions<'_> {
         if files.keys().any(|name| name.starts_with("returns/")) {
             writes.push(Write::Folder(format!("{folder}/returns")));
         }
-        writes.extend(moved.map(|name| Write::Move {
-            from: name.to_owned(),
-            to: format!("{folder}/{name}"),
-        }));
-        // The open entry is the last one. It may have moved already.
+        let mut archived_as = None;
+        for name in moved {
+            let to = free_name(current, &format!("{folder}/{name}"));
+            if name == "needs-human.md" {
+                archived_as = Some(to.clone());
+            }
+            writes.push(Write::Move {
+                from: name.to_owned(),
+                to,
+            });
+        }
+        // The open entry is the last one of its file. A copy may have moved already.
         let archived = format!("{folder}/needs-human.md");
-        let entries = files
-            .get("needs-human.md")
-            .or_else(|| files.get(&archived))
-            .and_then(|content| content.as_deref())
-            .and_then(|content| std::str::from_utf8(content).ok());
-        if let Some(entries) = entries
-            && reading::visits(entries)
-                .last()
-                .is_some_and(|visit| !visit.answered)
-        {
-            let mark = format!("Superseded: revision {number}\n");
-            if !entries.ends_with(&mark) {
-                writes.push(Write::File {
-                    name: archived,
-                    content: format!("{}\n{mark}", entries.trim_end()).into_bytes(),
-                });
+        let copies = [
+            (Some(archived.clone()), files.get(&archived)),
+            (archived_as, files.get("needs-human.md")),
+        ];
+        for (name, content) in copies {
+            let entries = content
+                .and_then(|content| content.as_deref())
+                .and_then(|content| std::str::from_utf8(content).ok());
+            if let (Some(name), Some(entries)) = (name, entries)
+                && reading::visits(entries)
+                    .last()
+                    .is_some_and(|visit| !visit.answered)
+            {
+                let mark = format!("Superseded: revision {number}\n");
+                if !entries.ends_with(&mark) {
+                    writes.push(Write::File {
+                        name,
+                        content: format!("{}\n{mark}", entries.trim_end()).into_bytes(),
+                    });
+                }
             }
         }
         // Written last: it says that the revision is finished.

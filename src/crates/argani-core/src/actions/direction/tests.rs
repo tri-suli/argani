@@ -516,3 +516,35 @@ fn visit_of(reason: &str) -> String {
          Asked: 2026-12-03T10:15:00Z\nSource: argani\nQuestion: a?\nContext: b.\n"
     )
 }
+
+#[test]
+fn keeps_what_a_stopped_revision_moved_and_stores_what_came_later_beside_it() {
+    let entry = |note: &str| visit_of("agent-failed").replace("Context: b.", note);
+    let folder = Folder::spec_approved()
+        .with("needs-human.md", entry("Context: later."))
+        .with("review/round-1/change.diff", "later\n")
+        .with("revisions/1/spec.md", "old spec\n")
+        .with("revisions/1/review/round-1/change.diff", "old\n")
+        .with("revisions/1/needs-human.md", entry("Context: old."));
+    let task = fixture(folder);
+    let later = task.read("spec.md");
+    task.actions()
+        .revise(&task.task, Target::Spec, "note", Via::Cli)
+        .unwrap();
+    assert_eq!(task.read("revisions/1/spec.md"), "old spec\n");
+    assert_eq!(task.read("revisions/1/spec-2.md"), later);
+    assert_eq!(task.read("revisions/1/review/round-1/change.diff"), "old\n");
+    assert_eq!(
+        task.read("revisions/1/review-2/round-1/change.diff"),
+        "later\n"
+    );
+    for (name, note) in [
+        ("revisions/1/needs-human.md", "Context: old."),
+        ("revisions/1/needs-human-2.md", "Context: later."),
+    ] {
+        let content = task.read(name);
+        assert!(content.contains(note), "{content}");
+        assert!(content.ends_with("Superseded: revision 1\n"), "{content}");
+    }
+    assert!(!task.has("spec.md") && !task.has("review"));
+}

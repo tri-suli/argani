@@ -7,7 +7,7 @@ use crate::actions::{Error, Refusal};
 use crate::factory::SessionId;
 use crate::home;
 use crate::stage::tests::{
-    ANSWERED, Folder, QUESTION, decision, human_round, intent, intent_with, returned, visit,
+    ANSWERED, Folder, QUESTION, decision, handover, human_round, intent, intent_with, returned, visit,
 };
 use crate::stage::{Finding, Stage, TaskProblem, Waiting};
 
@@ -657,6 +657,24 @@ fn refuses_every_answer_of_a_task_that_cannot_be_read_and_writes_nothing() {
                 problem: TaskProblem::ConfigUnreadable,
             },
             "{reply:?}"
+        );
+        assert_eq!(task.tree(), before, "{reply:?}");
+    }
+}
+
+#[test]
+fn lets_only_done_finish_a_done_answer_that_stopped_before_its_entry() {
+    let folder = step_entry("handover-uncertain", "needs-handover")
+        .with("decision.md", decision("APPROVE", 1))
+        .with("handover.md", handover(1));
+    for reply in [Reply::Cancel, Reply::Retry] {
+        let task = fixture(folder.clone());
+        assert_eq!(task.stage(), Stage::Done);
+        let before = task.tree();
+        let refused = refusal(task.actions().answer(&task.task, &answer(reply.clone())));
+        assert!(
+            matches!(refused, Refusal::TaskClosed { .. }),
+            "{reply:?}: {refused:?}"
         );
         assert_eq!(task.tree(), before, "{reply:?}");
     }

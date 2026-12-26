@@ -346,9 +346,10 @@ impl Actions<'_> {
                 .pop()
                 .filter(|visit| !visit.answered);
             // A `DONE` answer that stopped after `handover.md` still has its entry to write.
-            let finishing = entry
-                .as_ref()
-                .is_some_and(|visit| visit.reason == "handover-uncertain")
+            let finishing = matches!(answer.reply, Reply::Done { .. })
+                && entry
+                    .as_ref()
+                    .is_some_and(|visit| visit.reason == "handover-uncertain")
                 && !current.snapshot.files.contains_key("cancel.md");
             if !finishing {
                 open(task, current)?;

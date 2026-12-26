@@ -159,3 +159,29 @@ fn has_no_input_when_the_first_user_message_has_no_text() {
         assert_eq!(stop["round"], 1, "{stop}");
     }
 }
+
+// req: FR-HOK-012 AC 1
+#[test]
+fn counts_the_last_report_of_a_message() {
+    let fixture = Fixture::new();
+    let report = |id: &str, input: u64| {
+        json!({"message": {"id": id, "usage": {"input_tokens": input}}}).to_string()
+    };
+    let path = fixture.root.join("usage.jsonl");
+    let lines = [
+        report("m1", 1),
+        report("m2", 10),
+        report("m3", 100),
+        report("m2", 20),
+    ];
+    fs::write(&path, lines.join("\n")).unwrap();
+
+    let input = agent_input(&fixture, BUILDER, Some(&path.display().to_string()));
+    fixture.hook("agent-stop", &input);
+
+    let tokens = &fixture.named("agent-stop")[0]["tokens"];
+    assert_eq!(
+        (&tokens["input"], &tokens["total"]),
+        (&json!(121), &json!(121))
+    );
+}

@@ -1,10 +1,10 @@
 //! The files of the Argani home: its layout, the project registry, tasks, and the task read model.
 
 mod config;
-mod error;
+pub(crate) mod error;
 mod filesystem;
 mod history;
-mod jsonl;
+pub(crate) mod jsonl;
 mod location;
 mod names;
 mod number;
@@ -15,7 +15,7 @@ mod split;
 mod task;
 mod task_data;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 mod time;

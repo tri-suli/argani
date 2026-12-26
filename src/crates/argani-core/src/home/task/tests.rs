@@ -10,7 +10,9 @@ use argani_platform::test_interface::record;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::home::testing::{directory, holder, home, locks, register, tree};
+use crate::home::testing::{
+    directory, holder, home, locks, register, run_together, tree, wait_for_start,
+};
 use crate::home::{
     CheckedOrigin, DetectedBy, Error, Link, LinkKind, RegistryProblem, SplitReason, TaskData,
 };
@@ -225,44 +227,14 @@ fn gives_eight_processes_eight_numbers_without_a_gap() {
         let home = ArganiHome::locate(Some(&root), None).unwrap();
         let directory = home.project("web").unwrap().paths[0].clone();
         let process = std::process::id();
-        let signals = home.root().parent().unwrap().to_owned();
-        fs::write(signals.join(format!("ready-{process}")), "").unwrap();
-        while !signals.join("start").exists() {
-            std::thread::yield_now();
-        }
+        wait_for_start(&home);
         for task in 0..EACH {
             create(&home, &directory, &format!("task {process} {task}")).unwrap();
         }
         return;
     }
     let (_folder, home, _directory) = web();
-    let signals = home.root().parent().unwrap().to_owned();
-    let mut children: Vec<_> = (0..8)
-        .map(|_| {
-            Command::new(std::env::current_exe().unwrap())
-                .args(["gives_eight_processes_eight_numbers", "--test-threads=1"])
-                .env(HOME, home.root())
-                .stdout(std::process::Stdio::null())
-                .spawn()
-                .unwrap()
-        })
-        .collect();
-    let ready = || {
-        let names = fs::read_dir(&signals).unwrap().flatten();
-        names
-            .filter(|entry| entry.file_name().to_string_lossy().starts_with("ready-"))
-            .count()
-    };
-    while ready() < children.len() {
-        for child in &mut children {
-            assert_eq!(child.try_wait().unwrap(), None);
-        }
-        std::thread::yield_now();
-    }
-    fs::write(signals.join("start"), "").unwrap();
-    for mut child in children {
-        assert!(child.wait().unwrap().success());
-    }
+    run_together("gives_eight_processes_eight_numbers", HOME, &home, 8);
 
     let mut numbers: Vec<_> = home
         .task_folders("web")

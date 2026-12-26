@@ -153,7 +153,7 @@ pub(super) fn utf8(path: &Path) -> Result<String> {
 }
 
 /// Puts the path on an I/O error, for `map_err`.
-pub(super) fn at(path: &Path) -> impl FnOnce(io::Error) -> Error {
+pub(crate) fn at(path: &Path) -> impl FnOnce(io::Error) -> Error {
     let path = path.to_owned();
     move |source| Error::Io { path, source }
 }

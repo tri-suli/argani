@@ -65,3 +65,50 @@ pub fn register(
     settings.extend(extra.as_object().cloned().unwrap_or_default());
     home.register_project(&locks(home), &holder(), name, prefix, directory, settings)
 }
+
+/// Tells which of the processes of `run_together` this one is.
+pub const PROCESS_INDEX: &str = "ARGANI_CORE_TEST_PROCESS_INDEX";
+const START: &str = "start";
+const READY: &str = "ready-";
+
+/// In a child of `run_together`: reports ready and waits until all of them are.
+pub fn wait_for_start(home: &ArganiHome) {
+    let signals = home.root().parent().unwrap();
+    fs::write(signals.join(format!("{READY}{}", std::process::id())), "").unwrap();
+    while !signals.join(START).exists() {
+        std::thread::yield_now();
+    }
+}
+
+/// Runs the test `filter` in `count` processes that start their work at the same time, each with
+/// the root of `home` in `variable`.
+pub fn run_together(filter: &str, variable: &str, home: &ArganiHome, count: usize) {
+    let signals = home.root().parent().unwrap();
+    let mut children: Vec<_> = (0..count)
+        .map(|index| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([filter, "--test-threads=1"])
+                .env(variable, home.root())
+                .env(PROCESS_INDEX, index.to_string())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let ready = || {
+        let names = fs::read_dir(signals).unwrap().flatten();
+        names
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(READY))
+            .count()
+    };
+    while ready() < count {
+        for child in &mut children {
+            assert_eq!(child.try_wait().unwrap(), None);
+        }
+        std::thread::yield_now();
+    }
+    fs::write(signals.join(START), "").unwrap();
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+}

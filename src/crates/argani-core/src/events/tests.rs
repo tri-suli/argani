@@ -213,6 +213,7 @@ fn reads_the_days_from_a_time_to_now_even_when_the_clock_went_back() {
     assert_eq!(count(now(), now() - day * 3), 1);
 }
 
+// req: FR-BRD-016 AC 10
 #[test]
 fn writes_nothing_into_a_home_without_a_known_home_file() {
     let (folder, home) = home();
@@ -224,10 +225,14 @@ fn writes_nothing_into_a_home_without_a_known_home_file() {
     fs::write(home.root().join("office.json"), "{}").unwrap();
     let before = tree(folder.path());
     assert!(!write().unwrap());
+    let error = home.write_event(now(), &envelope("hook-error"), Map::new());
+    assert!(!error.unwrap());
+    assert_eq!(tree(folder.path()), before);
+    // What `/argani:init` does first: the folder is not taken for old data.
+    home.ensure().unwrap();
+    assert!(home.root().join("home.json").is_file());
     fs::write(home.root().join("home.json"), "{\"schemaVersion\":2}").unwrap();
     assert!(!write().unwrap());
-    fs::remove_file(home.root().join("home.json")).unwrap();
-    assert_eq!(tree(folder.path()), before);
 }
 
 #[test]

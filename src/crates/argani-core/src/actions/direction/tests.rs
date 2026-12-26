@@ -840,3 +840,21 @@ fn takes_away_the_snapshot_that_a_cancelled_task_still_has() {
 
     assert!(!project.join("snapshot.json").exists());
 }
+
+#[test]
+fn takes_a_task_back_to_the_intake_while_a_question_about_the_spec_is_open() {
+    let asked = visit("").replace("Source: build.md", "Source: spec.md");
+    let fixture = fixture(Folder::spec_approved().with("needs-human.md", asked));
+
+    let after = fixture
+        .actions()
+        .revise(&fixture.task, Target::Intent, "note", Via::Cli)
+        .unwrap();
+
+    assert_eq!(after.stage.name(), "needs-intake");
+    let archived = fixture.read("revisions/1/needs-human.md");
+    assert!(
+        archived.ends_with("Context: b.\nSuperseded: revision 1\n"),
+        "{archived}"
+    );
+}

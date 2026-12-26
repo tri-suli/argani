@@ -772,3 +772,21 @@ fn has_nothing_left_to_delete_after_a_failed_creation() {
         0
     );
 }
+
+#[test]
+fn compares_with_the_first_snapshot_after_a_revision() {
+    let task = task();
+    assert_eq!(create(&task).unwrap(), created());
+    fs::write(root(&task).join("a.txt"), "changed before\n").unwrap();
+    task.actions()
+        .revise(&task.task, Target::Spec, "note", Via::Cli)
+        .unwrap();
+    fs::write(root(&task).join("b.txt"), "added after\n").unwrap();
+    create(&task).unwrap();
+
+    let folder = snapshot::snapshot_folder(&project_folder(&task));
+    let patch = snapshot::diff(&folder, &root(&task), &[], Duration::from_secs(60)).unwrap();
+    let patch = String::from_utf8(patch).unwrap();
+    assert!(patch.contains("+changed before"), "{patch}");
+    assert!(patch.contains("+added after"), "{patch}");
+}

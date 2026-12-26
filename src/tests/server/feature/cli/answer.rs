@@ -315,14 +315,9 @@ fn takes_a_marker_that_does_not_start_a_single_answer_as_part_of_it() {
     }
 }
 
-/// The second case of FR-TEC-007 AC 5: the shell ends the text at the first marker line.
-#[test]
-fn receives_only_the_text_before_a_marker_line() {
-    let fixture = waiting("returns-used-up", "- problem");
-    let script = "\"$0\" task command --from-skill <<'ARGANI_TEXT'\nanswer WEB-12 satu\n\
-                  ARGANI_TEXT\necho sisa\n";
-    let mut shell = std::process::Command::new("/bin/sh");
-    shell
+/// `script` in `sh`, with the binary as `$0`.
+fn shell(fixture: &Fixture, script: &str) -> std::process::Output {
+    std::process::Command::new("/bin/sh")
         .args(["-c", script, env!("CARGO_BIN_EXE_argani")])
         .env_clear()
         .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|path| ("LLVM_PROFILE_FILE", path)))
@@ -332,9 +327,19 @@ fn receives_only_the_text_before_a_marker_line() {
                 .iter()
                 .map(|(name, value)| (name, value)),
         )
-        .current_dir(fixture.root.join("web"));
+        .current_dir(fixture.root.join("web"))
+        .output()
+        .unwrap()
+}
 
-    let output = shell.output().unwrap();
+/// The second case of FR-TEC-007 AC 5: the shell ends the text at the first marker line.
+#[test]
+fn receives_only_the_text_before_a_marker_line() {
+    let fixture = waiting("returns-used-up", "- problem");
+    let script = "\"$0\" task command --from-skill <<'ARGANI_TEXT'\nanswer WEB-12 satu\n\
+                  ARGANI_TEXT\necho sisa\n";
+
+    let output = shell(&fixture, script);
 
     let shown = String::from_utf8_lossy(&output.stdout);
     assert!(shown.contains("sisa"), "{shown}");
@@ -369,5 +374,59 @@ fn stops_at_an_open_entry_that_does_not_say_what_is_asked() {
         // It can still be cancelled.
         let (_, value) = fixture.json(&["task", "command", "--from-skill"], "cancel WEB-12");
         assert_eq!(key(&value), "task-cancelled", "{entry}: {value}");
+    }
+}
+
+#[test]
+fn records_the_entry_of_a_condition_that_had_none_and_refuses_the_answer() {
+    let fixture = task_fixture();
+    let intent = fixture_file("intent/valid-three-questions.md");
+    put(&fixture, "intent.md", &intent);
+
+    let (exit, value) = answer(&fixture, "2");
+
+    assert_eq!((exit, key(&value)), (1, "task-not-waiting"), "{value}");
+    let entry = read(&fixture, "needs-human.md");
+    assert!(entry.contains("## Visit 1\n"), "{entry}");
+    assert!(!entry.contains("Answer"), "{entry}");
+}
+
+#[test]
+fn records_one_cancellation_before_the_end_of_an_entry_with_two_questions() {
+    let questions = "Question: a?\nContext: b.\n\nQuestion: c?\nContext: d.";
+    let fixture = waiting("agent-question", questions);
+
+    let (exit, value) = answer(&fixture, "CANCEL");
+
+    assert_eq!((exit, key(&value)), (0, "task-cancelled"), "{value}");
+    let entry = read(&fixture, "needs-human.md");
+    assert_eq!(entry.matches("Answer:").count(), 1, "{entry}");
+    let end = "Context: d.\nAnswer: CANCEL\nAnswered: ";
+    assert!(entry.contains(end), "{entry}");
+    assert!(fixture.task().join("cancel.md").exists());
+}
+
+/// The shell passes the text of the skill on; nothing of it runs.
+#[test]
+fn stores_texts_that_look_like_shell_code_exactly() {
+    for text in [
+        "pakai $(touch x-sentinel) saja",
+        "pakai `touch x-sentinel` saja",
+        "tanda \"kutip\" dan 'satu",
+        "baris satu\nbaris dua",
+        "garis\\miring \\n $HOME",
+    ] {
+        let fixture = waiting("returns-used-up", "- problem");
+        let script = format!(
+            "\"$0\" task command --from-skill <<'ARGANI_TEXT'\nanswer WEB-12 {text}\nARGANI_TEXT\n"
+        );
+
+        let output = shell(&fixture, &script);
+
+        assert!(output.status.success(), "{text}: {output:?}");
+        let entry = read(&fixture, "needs-human.md");
+        let kept = format!("~~~text\n{text}\n~~~");
+        assert!(entry.contains(&kept), "{text:?}: {entry}");
+        assert!(!fixture.root.join("web/x-sentinel").exists(), "{text}");
     }
 }

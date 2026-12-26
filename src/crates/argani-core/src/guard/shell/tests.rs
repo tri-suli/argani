@@ -300,6 +300,17 @@ fn does_not_read_the_text_of_a_standard_skill_call() {
     assert_eq!(fixture.judge(HOLDER, other), "shell-touches-home");
 }
 
+#[test]
+fn allows_a_report_whose_text_names_artifacts_by_their_file_name() {
+    let fixture = Fixture::new();
+    let report = "argani factory report-run WEB-12 --run 1 <<'ARGANI_TEXT'\n\
+                  Wrote spec.md, build.md, and needs-human.md.\nARGANI_TEXT";
+
+    for (caller, held) in CALLERS {
+        assert_eq!(fixture.judge((caller, held), report), "none", "{caller:?}");
+    }
+}
+
 // req: FR-HOK-017 AC 1
 #[test]
 fn allows_a_standard_skill_call_without_a_home() {

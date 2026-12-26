@@ -13,6 +13,9 @@ jobs:
   check:
     name: check (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
+    env:
+      # musl-tools on arm64 has no aarch64-linux-musl-gcc, which is the name Cargo looks for.
+      CC_aarch64_unknown_linux_musl: musl-gcc
     strategy:
       # Every platform reports its own result.
       fail-fast: false
@@ -36,6 +39,9 @@ jobs:
           node-version: "24.14"
       - run: rustup toolchain install
       - run: rustup target add ${{ matrix.target }}
+      # The bundled SQLite is C code, compiled for the musl targets by this compiler.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
       # These versions must match src/xtask/data/tool-versions.toml; `cargo xtask check` compares them.
       - run: cargo install --locked cargo-deny --version 0.22.3
       - run: cargo install --locked cargo-llvm-cov --version 0.9.4
@@ -61,6 +67,8 @@ jobs:
           node-version: "24.14"
       - run: rustup toolchain install
       - run: rustup target add ${{ env.TARGET }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
       - run: cargo xtask benchmark
       - if: ${{ always() }}
         uses: actions/upload-artifact@v7

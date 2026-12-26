@@ -2,6 +2,10 @@
 
 ## Building and checking
 
+The bundled SQLite is compiled from C, so a C compiler is needed. On Linux the release binary is built for a
+musl target, which also needs `musl-gcc` (package `musl-tools` on Debian and Ubuntu). On arm64 Linux, set
+`CC_aarch64_unknown_linux_musl=musl-gcc`, because that package has no `aarch64-linux-musl-gcc`.
+
 | Command | What it does |
 |---------|--------------|
 | `cargo xtask build` | Builds the frontend and the release binary, and copies them into the plugin |

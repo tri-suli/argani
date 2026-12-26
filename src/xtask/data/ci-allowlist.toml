@@ -13,6 +13,8 @@ run = [
     "cargo install --locked cargo-fuzz",
     "rustup target add",
     "rustup toolchain install",
+    "sudo apt-get update",
+    "sudo apt-get install --yes musl-tools",
     "npm ci",
     "npx playwright install --with-deps --only-shell chromium",
     "npm install --global @anthropic-ai/claude-code@",

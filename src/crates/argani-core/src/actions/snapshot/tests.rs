@@ -490,3 +490,33 @@ fn reserves_nothing_when_the_ledger_cannot_be_added_to() {
     assert!(!snapshot::snapshot_folder(&project_folder(&task)).exists());
     assert_eq!(task.tree(), before);
 }
+
+#[test]
+fn starts_again_when_the_snapshot_entry_changed_before_the_reservation() {
+    let task = task();
+    create(&task).unwrap();
+    let folder = project_folder(&task);
+    let manifest = snapshot::snapshot_folder(&folder).join("manifest.json");
+    let kept = fs::read(&manifest).unwrap();
+    fs::remove_file(&manifest).unwrap();
+    let session = "a".repeat(32);
+    task.claim(&session);
+    let finished = Cell::new(false);
+    // Meanwhile another run of the same task finishes the snapshot.
+    let clock = || {
+        if !finished.replace(true) {
+            fs::write(&manifest, &kept).unwrap();
+            let mut entry = marker(&task).unwrap();
+            entry.created_at = "2026-12-05T10:00:01.000Z".to_owned();
+            entry.write(&folder).unwrap();
+        }
+        now()
+    };
+    let actions = Actions {
+        clock: &clock,
+        ..task.actions()
+    };
+    let session = SessionId::parse(&session).unwrap();
+    let outcome = actions.create_snapshot(&task.task, Some(&session));
+    assert_eq!(outcome.unwrap(), SnapshotOutcome::Kept);
+}

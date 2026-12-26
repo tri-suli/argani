@@ -17,6 +17,9 @@ use super::patch::{self, Time, quoted};
 use super::rules::{path_of, walk};
 use super::*;
 
+/// The name of the work folder of a reservation, of the form that the binary makes.
+const WORK: &str = "0123456789abcdef";
+
 /// A project and the folder of its snapshot, both temporary.
 struct Fixture {
     folder: tempfile::TempDir,
@@ -37,7 +40,7 @@ impl Fixture {
     }
 
     fn copy(&self) -> PathBuf {
-        self.folder.path().join("snapshot")
+        self.folder.path().join(WORK)
     }
 
     /// A path outside the project.
@@ -673,8 +676,8 @@ fn everything_is_on_disk_before_the_snapshot_moves_into_place() {
     let fixture = Fixture::new();
     fixture.write("a.txt", "one\n");
     fixture.write("sub/deep/b.txt", "two\n");
-    let work = fixture.outside("work");
-    fs::create_dir(&work).unwrap();
+    let work = fixture.copy();
+    fs::create_dir_all(&work).unwrap();
     let project_folder = fixture.outside("argani-project");
     fs::create_dir(&project_folder).unwrap();
     self::marker(&fixture, Status::Reserved)
@@ -968,7 +971,7 @@ fn marker(fixture: &Fixture, status: Status) -> Marker {
         work_tree: fixture.project(),
         revision: 0,
         status,
-        work_dir: None,
+        work_dir: (status == Status::Reserved).then(|| WORK.to_owned()),
         created_at: "2026-12-04T09:30:00.000Z".to_owned(),
         size_bytes: Some(4),
         other: serde_json::Map::new(),
@@ -1014,8 +1017,8 @@ fn publishes_replaces_and_removes_the_snapshot_of_a_project() {
     let ready = marker(&fixture, Status::Ready);
     for _ in 0..2 {
         reserved.write(&project_folder).unwrap();
-        let work = fixture.outside("work");
-        fs::create_dir(&work).unwrap();
+        let work = fixture.copy();
+        fs::create_dir_all(&work).unwrap();
         create(&fixture.project(), &[], &work, &mut || false).unwrap();
         locked(&fixture, |lock| {
             publish(&work, &project_folder, &ready, lock)
@@ -1076,7 +1079,7 @@ fn reports_a_project_folder_that_refuses_changes() {
             publish(&work, &project_folder, &ready, lock)
         })
     };
-    io_error(publish_from(fixture.outside("missing")));
+    io_error(publish_from(fixture.outside("missing").join(WORK)));
     marker(&fixture, Status::Reserved)
         .write(&project_folder)
         .unwrap();
@@ -1490,5 +1493,31 @@ fn stops_a_copy_at_the_next_entry_or_block() {
         assert!(matches!(result, Err(Error::Io { .. })), "{result:?}");
         assert!(asked < total);
         let _ = fs::remove_dir_all(&copy);
+    }
+}
+
+#[test]
+fn publishes_only_over_the_reservation_of_the_same_task_and_work_folder() {
+    let fixture = Fixture::new();
+    let project_folder = fixture.outside("argani-project");
+    fs::create_dir(&project_folder).unwrap();
+    let ready = marker(&fixture, Status::Ready);
+    let own = marker(&fixture, Status::Reserved);
+    let of_another_task = Marker {
+        task: "DOC-4".to_owned(),
+        ..own.clone()
+    };
+    let of_another_run = Marker {
+        work_dir: Some("fedcba9876543210".to_owned()),
+        ..own
+    };
+    for found in [of_another_task, of_another_run] {
+        found.write(&project_folder).unwrap();
+        let result = locked(&fixture, |lock| {
+            publish(&fixture.copy(), &project_folder, &ready, lock)
+        });
+        assert!(matches!(result, Err(Error::Invalid { .. })), "{result:?}");
+        assert_eq!(Marker::read(&project_folder).unwrap(), Some(found));
+        assert!(!snapshot_folder(&project_folder).exists());
     }
 }

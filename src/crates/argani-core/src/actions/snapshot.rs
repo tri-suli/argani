@@ -48,11 +48,26 @@ impl Actions<'_> {
         task: &FoundTask,
         session: Option<&SessionId>,
     ) -> Result<SnapshotOutcome> {
+        loop {
+            if let Some(outcome) = self.try_create_snapshot(task, session)? {
+                return Ok(outcome);
+            }
+        }
+    }
+
+    /// `None` when `snapshot.json` changed between the check without a lock and the
+    /// reservation, so that everything has to be looked at again.
+    fn try_create_snapshot(
+        &self,
+        task: &FoundTask,
+        session: Option<&SessionId>,
+    ) -> Result<Option<SnapshotOutcome>> {
         self.home.ensure()?;
         let project_folder = self.home.project_folder(&task.project);
         let data = TaskData::read(&task.folder, &task.code)?;
         let root = Path::new(&data.project_root);
         let code = task.code.to_string();
+        let seen = entry(&project_folder)?;
         // Checked without a lock: reading every copy may take long.
         if Marker::check_usable(&project_folder, &code, root).is_ok() {
             let task_lock = self.acquire(&self.task_lock_of(task))?;
@@ -61,12 +76,13 @@ impl Actions<'_> {
                 claim.check(self.now(), session)?;
             }
             open(task, &self.current(task)?)?;
-            return Ok(SnapshotOutcome::Kept);
+            return Ok(Some(SnapshotOutcome::Kept));
         }
         let project = self.home.project(&task.project)?;
         let ignore = texts(&project, "snapshotIgnore");
         let reserved = RefCell::new(None);
         let mut recreated = false;
+        let mut changed = false;
         let action = LongAction {
             name: "create-snapshot",
             session,
@@ -79,6 +95,12 @@ impl Actions<'_> {
                 let work_dir = work
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned());
+                if entry(&project_folder)? != seen {
+                    changed = true;
+                    // Any refusal ends the run; the caller starts over.
+                    let task = task.code.clone();
+                    return Err(Refusal::ActionRunning { task }.into());
+                }
                 let marker = self.reserve(task, current, &project, root, work_dir)?;
                 reserved.replace(Some(marker));
                 Ok(())
@@ -121,7 +143,8 @@ impl Actions<'_> {
             },
         );
         match done {
-            Ok(_) => Ok(SnapshotOutcome::Created { recreated }),
+            _ if changed => Ok(None),
+            Ok(_) => Ok(Some(SnapshotOutcome::Created { recreated })),
             Err(error) => {
                 // A failure of the release leaves what a stopped process leaves: a
                 // reservation that the next run takes over.
@@ -154,11 +177,7 @@ impl Actions<'_> {
         let project_folder = self.home.project_folder(&task.project);
         let project_lock = self.project_lock(task)?;
         let code = task.code.to_string();
-        let found = match Marker::read(&project_folder) {
-            // A damaged one names no task and may be replaced.
-            Err(snapshot::Error::Invalid { .. }) => None,
-            found => found?,
-        };
+        let found = entry(&project_folder)?;
         if let Some(other) = found.as_ref().filter(|marker| marker.task != code) {
             if let Some((active, title)) = self.active_task(project, &other.task)? {
                 return Err(Refusal::NoDiffTaskActive {
@@ -277,6 +296,14 @@ impl Actions<'_> {
             earlier_ran: builder(&|of| of < revision),
             warned,
         })
+    }
+}
+
+/// `snapshot.json`; a damaged one names no task and may be replaced.
+fn entry(project_folder: &Path) -> Result<Option<Marker>> {
+    match Marker::read(project_folder) {
+        Err(snapshot::Error::Invalid { .. }) => Ok(None),
+        found => Ok(found?),
     }
 }
 

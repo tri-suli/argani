@@ -98,15 +98,19 @@ impl Marker {
 }
 
 /// Moves the finished folder `work` into place and then writes `marker`. The marker on disk must
-/// still say `reserved`, so that no reader takes the moment without a folder for damage.
+/// still be the reservation of that task for `work`, so that no reader takes the moment without a
+/// folder for damage and no run publishes over the reservation of another.
 pub fn publish(
     work: &Path,
     project_folder: &Path,
     marker: &Marker,
     _project_lock: &LockGuard,
 ) -> Result<()> {
-    let reserved =
-        Marker::read(project_folder)?.is_some_and(|found| found.status == Status::Reserved);
+    let reserved = Marker::read(project_folder)?.is_some_and(|found| {
+        found.status == Status::Reserved
+            && found.task == marker.task
+            && found.work_dir.as_deref() == work.file_name().and_then(|name| name.to_str())
+    });
     if !reserved {
         return Err(invalid(&project_folder.join(MARKER_FILE)));
     }

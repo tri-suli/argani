@@ -352,6 +352,12 @@ fn gives_no_decision_for_an_input_it_cannot_read() {
             let errors = fixture.named("hook-error");
             assert_eq!(errors.len(), 1, "{event}: {broken}");
             assert_eq!(errors[0]["hookEvent"], *event);
+            let part = if event.starts_with("before-") {
+                "guard"
+            } else {
+                "recorder"
+            };
+            assert_eq!(errors[0]["part"], part, "{event}");
             assert_eq!(errors[0]["session"].as_str(), session);
             assert!(!errors[0].to_string().contains(".argani"));
         }
@@ -838,6 +844,10 @@ fn refuses_inside_the_home_only_when_the_guard_fails() {
     let free = fixture.decision("before-write", &outside);
 
     set_mode(&fixture.claim_file(), 0o600);
+    // The refusal is the guard's answer; only the activity of the claim failed to be recorded.
+    let errors = fixture.named("hook-error");
+    assert!(!errors.is_empty());
+    assert!(errors.iter().all(|error| error["part"] == "recorder"));
     assert!(reason.contains("guard Argani mengalami galat"), "{reason}");
     assert_eq!(free, None);
 }

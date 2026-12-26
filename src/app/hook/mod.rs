@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::SystemTime;
 
-use argani_core::events::{EventTask, record_hook_error, record_session_activity};
+use argani_core::events::{EventTask, Part, record_hook_error, record_session_activity};
 use argani_core::home::ArganiHome;
 use argani_platform::clock;
 
@@ -70,12 +70,23 @@ impl Context {
         found
     }
 
-    /// One line on standard error, and a `hook-error` event where one can be written.
+    /// A failure of what the event is for: judging for the three events before a tool, and
+    /// recording for the others.
     pub fn failed(&self, session: Option<&str>, task: Option<&EventTask>, message: &str) {
+        let part = if self.event.starts_with("before-") {
+            Part::Guard
+        } else {
+            Part::Recorder
+        };
+        self.report(session, task, part, message);
+    }
+
+    /// One line on standard error, and a `hook-error` event where one can be written.
+    fn report(&self, session: Option<&str>, task: Option<&EventTask>, part: Part, message: &str) {
         diagnose(message);
         if let Some(home) = &self.home
             && self.event != SESSION_START
-            && record_hook_error(home, self.now, session, task, self.event, message).is_err()
+            && record_hook_error(home, self.now, session, task, self.event, part, message).is_err()
         {
             diagnose("the event log cannot be written");
         }
@@ -95,7 +106,7 @@ impl Context {
             || action(home),
         );
         if let Err(error) = outcome {
-            self.failed(session, None, &error.to_string());
+            self.report(session, None, Part::Recorder, &error.to_string());
         }
     }
 

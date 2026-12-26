@@ -105,6 +105,24 @@ pub fn record_denial(
     write(home, now, "write-denied", session, task, fields.into())
 }
 
+/// Which work of a hook failed. Only a failure of the guard says that a decision may be missing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Judging a write, a read, or a command.
+    Guard,
+    /// Recording, which includes the activity of claims.
+    Recorder,
+}
+
+impl Part {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Guard => "guard",
+            Self::Recorder => "recorder",
+        }
+    }
+}
+
 /// The `hook-error` event. `error` never holds anything of the input.
 pub fn record_hook_error(
     home: &ArganiHome,
@@ -112,9 +130,13 @@ pub fn record_hook_error(
     session: Option<&str>,
     task: Option<&EventTask>,
     hook_event: &str,
+    part: Part,
     error: &str,
 ) -> io::Result<()> {
-    let mut fields = Map::from_iter([("hookEvent".to_owned(), json!(hook_event))]);
+    let mut fields = Map::from_iter([
+        ("hookEvent".to_owned(), json!(hook_event)),
+        ("part".to_owned(), json!(part.name())),
+    ]);
     limited(&mut fields, "error", error, MOST_ERROR_CHARACTERS);
     write(home, now, "hook-error", session, task, fields.into())
 }

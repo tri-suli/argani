@@ -6,7 +6,7 @@ mod hooks;
 mod tests;
 
 pub use hooks::{
-    AgentEnd, AgentEvent, EventTask, export_session, record_agent_start, record_agent_stop,
+    AgentEnd, AgentEvent, EventTask, Part, export_session, record_agent_start, record_agent_stop,
     record_denial, record_hook_error, record_session_activity,
 };
 

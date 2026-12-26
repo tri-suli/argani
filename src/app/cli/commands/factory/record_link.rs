@@ -10,6 +10,7 @@ use crate::cli::agent_input::{self, LinkReport as Reported};
 use crate::cli::answer::Answer;
 use crate::cli::call::Call;
 use crate::cli::refusal::Refused;
+use crate::cli::report::one_line;
 use crate::cli::result::{ResultKind, Role};
 use crate::cli::write::write;
 
@@ -72,7 +73,7 @@ fn recorded(
         ("task", &*task.code.to_string()),
         ("kind", &kind),
         ("origin", &origin.to_string()),
-        ("reason", reason),
+        ("reason", &one_line(reason)),
         ("otherKind", other),
     ];
     answer.add(language, key::TASK_LINK_DETECTED, &values);
@@ -83,7 +84,8 @@ fn recorded(
 fn rejected(call: &Call, task: &FoundTask, report: &Reported) -> Answer {
     let code = task.code.to_string();
     // The catalog has no words for what is wrong, so the reported origin stands for it.
-    let values = [("task", code.as_str()), ("problem", &report.code)];
+    let origin = one_line(&report.code);
+    let values = [("task", code.as_str()), ("problem", &origin)];
     let mut answer = Answer::report(
         call.language,
         key::TASK_LINK_REJECTED,

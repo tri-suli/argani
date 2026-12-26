@@ -15,6 +15,7 @@ use crate::cli::call::Call;
 use crate::cli::environment::with_environment;
 use crate::cli::grammar::{self, Link, Text};
 use crate::cli::refusal::Refused;
+use crate::cli::report::one_line;
 use crate::cli::result::{ResultKind, Role};
 use crate::cli::write::write;
 
@@ -198,10 +199,7 @@ fn invalid(call: &Call, question: u32, problem: AnswerProblem, asked: &Asked) ->
 /// `task-cancelled`.
 fn cancelled(call: &Call, task: &FoundTask, reason: Option<&str>) -> Answer {
     let none = label(call.language, key::TASK_CANCELLED_REASON_NONE, &[]);
-    let shown = reason.map_or_else(
-        || none.unwrap_or_default(),
-        |reason| reason.split_whitespace().collect::<Vec<_>>().join(" "),
-    );
+    let shown = reason.map_or_else(|| none.unwrap_or_default(), one_line);
     let about = About::new(task);
     let values = about.values(&[("reason", &shown)]);
     success(call, key::TASK_CANCELLED, &values)

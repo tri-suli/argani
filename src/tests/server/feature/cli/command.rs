@@ -431,3 +431,44 @@ fn revises_the_intent_when_the_target_is_the_intent() {
     assert!(message(&value).contains("intent.md"), "{value}");
     assert!(!fixture.task().join("intent.md").exists());
 }
+
+#[test]
+fn keeps_the_lines_of_a_link_reason_out_of_its_message() {
+    let fixture = task_fixture();
+    done_task(&fixture, "07-old");
+    let report = r#"{"code":"WEB-7","kind":"fix","reason":"a\n# b"}"#;
+    let record = ["factory", "record-link", "WEB-12", "--session", SESSION];
+
+    let (exit, value) = fixture.json(&record, report);
+
+    assert_eq!((exit, key(&value)), (0, "task-link-detected"), "{value}");
+    let shown = message(&value);
+    // The reason keeps to the line of the cause; the next step is the second line.
+    let lines: Vec<&str> = shown.lines().collect();
+    assert!(
+        lines.len() == 2 && lines[0].ends_with("(a # b)."),
+        "{shown}"
+    );
+    assert_eq!(task_data(&fixture)["continues"]["reason"], "a\n# b");
+}
+
+// req: FR-ART-002 AC 3
+#[test]
+fn leaves_the_folder_of_the_notes_of_the_human_alone() {
+    let fixture = task_fixture();
+    specified(&fixture, true);
+    put(&fixture, "notes/ide.md", "mine\n");
+    for name in ["notes/ide.md", "notes/baru.md"] {
+        let input = json!({"session_id": "s1", "cwd": fixture.root, "agent_type": "argani:builder",
+            "agent_id": "instance-1", "tool_name": "Write", "tool_input":
+            {"file_path": fixture.task().join(name), "content": "theirs"}});
+        let output = fixture.call(&["hook", "before-write"], input.to_string().as_bytes());
+        let answer = String::from_utf8_lossy(&output.stdout);
+        assert!(answer.contains("\"deny\""), "{name}: {answer}");
+    }
+
+    assert_eq!(revise(&fixture, "intent", "lebih singkat").0, 0);
+
+    assert_eq!(read(&fixture, "notes/ide.md"), "mine\n");
+    assert!(!fixture.task().join("notes/baru.md").exists());
+}

@@ -178,8 +178,13 @@ pub fn core(
     }
 }
 
+/// `text` on one line, for a message that the PRD words as one.
+pub(crate) fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Every violation of one project in one line, separated by `; ` (FR-BRD-006). `false` without one.
-fn add_violations(
+pub(crate) fn add_violations(
     answer: &mut Answer,
     language: Language,
     project: &str,
@@ -194,10 +199,13 @@ fn add_violations(
     for other in others {
         suggestion = format!("{suggestion}; {}", other.text(language));
     }
+    // A key of the file may hold a line break.
+    let (name, problem) = (one_line(&first.key), first.problem_text(language));
+    let (problem, suggestion) = (one_line(&problem), one_line(&suggestion));
     let values = [
         ("project", project),
-        ("key", &first.key),
-        ("problem", &first.problem_text(language)),
+        ("key", &name),
+        ("problem", &problem),
         ("suggestion", &suggestion),
         ("file", &file.display().to_string()),
     ];

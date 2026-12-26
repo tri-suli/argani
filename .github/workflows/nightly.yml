@@ -36,9 +36,16 @@ jobs:
       - if: ${{ !cancelled() }}
         run: cargo xtask nightly --part models --report-failures
 
-  # A job of its own: 15 minutes for each target take most of the time one job may run.
+  # 15 minutes for each target do not fit in the 6 hours of one runner, so the groups of this matrix
+  # share the targets. `cargo xtask` takes their number from the matrix.
   fuzzing:
     runs-on: ubuntu-24.04
+    # Below the limit of the runner, so that the run is cancelled and the upload still happens.
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,12 +54,12 @@ jobs:
       # These versions must match src/xtask/data/tool-versions.toml.
       - run: rustup toolchain install nightly-2026-12-25 --profile minimal
       - run: cargo install --locked cargo-fuzz --version 0.13.2
-      - run: cargo xtask nightly --part fuzzing --report-failures
+      - run: cargo xtask nightly --part fuzzing --group ${{ matrix.group }}/${{ strategy.job-total }} --report-failures
       # The inputs that broke a target, to be kept as regression cases.
-      - if: ${{ failure() }}
+      - if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: fuzz-failures
+          name: fuzz-failures-${{ matrix.group }}
           path: src/tests/server/fuzz/artifacts/
 
   windows-build:

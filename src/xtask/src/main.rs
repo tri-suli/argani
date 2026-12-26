@@ -17,7 +17,7 @@ mod traceability;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask check [--stage <stage>] | requirements-trace | build | release-build | stage-model --human-steps <n> | benchmark [--gate <target>=<first>,<second>...] | nightly [--part <name> [--report-failures]]";
+const USAGE: &str = "usage: cargo xtask check [--stage <stage>] | requirements-trace | build | release-build | stage-model --human-steps <n> | benchmark [--gate <target>=<first>,<second>...] | nightly [--part <name> [--group <n>/<of>] [--report-failures]]";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -50,13 +50,24 @@ fn main() -> ExitCode {
             &mut std::io::stdout(),
         ),
         ["benchmark", "--gate", results @ ..] => benchmark::gate(results, &mut std::io::stdout()),
-        ["nightly"] => nightly::run(root, None, None, tools, &mut std::io::stdout()),
-        ["nightly", "--part", part] => {
-            nightly::run(root, Some(part), None, tools, &mut std::io::stdout())
-        }
-        ["nightly", "--part", part, "--report-failures"] => {
+        ["nightly"] => nightly::run(root, None, None, None, tools, &mut std::io::stdout()),
+        ["nightly", "--part", part, options @ ..] => {
+            let (group, options) = match options {
+                ["--group", group, rest @ ..] => (Some(*group), rest),
+                rest => (None, rest),
+            };
             let log = std::env::var("NIGHTLY_LOG").unwrap_or_else(|_| "not given".into());
-            nightly::run(root, Some(part), Some(&log), tools, &mut std::io::stdout())
+            let log = match options {
+                [] => Some(None),
+                ["--report-failures"] => Some(Some(log.as_str())),
+                _ => None,
+            };
+            if let Some(log) = log {
+                nightly::run(root, Some(part), group, log, tools, &mut std::io::stdout())
+            } else {
+                eprintln!("{USAGE}");
+                check::EXIT_CANNOT_RUN
+            }
         }
         _ => {
             eprintln!("{USAGE}");

@@ -23,6 +23,9 @@ pub(crate) struct Failure {
     pub cause: Option<String>,
 }
 
+/// Takes a failure as soon as it is known, so that a run that is cancelled later has reported it.
+pub(crate) type Report<'a> = dyn FnMut(Failure, &mut dyn Toolbox, &mut dyn Write) + 'a;
+
 #[derive(Clone, Copy)]
 enum Part {
     DependencyAudit,
@@ -47,9 +50,11 @@ const NOT_YET: [(&str, u8, &str); 3] = [
 ];
 
 /// `issues` turns on the issue of each failed part, and names the log that the issue links to.
+/// `group`, such as `2/3`, runs only that share of the fuzz targets.
 pub fn run(
     root: &Path,
     only: Option<&str>,
+    group: Option<&str>,
     issues: Option<&str>,
     tools: &mut dyn Toolbox,
     out: &mut dyn Write,
@@ -84,20 +89,19 @@ pub fn run(
     if selected.is_empty() {
         return EXIT_CANNOT_RUN;
     }
+    let Some(group) = group.map_or(Some(fuzzing::EVERY_TARGET), fuzzing::group) else {
+        let _ = writeln!(
+            out,
+            "nightly: give '--group <n>/<of>' with n from 1 to the number of groups"
+        );
+        return EXIT_CANNOT_RUN;
+    };
     // Every part runs, so that one failure does not hide the result of another.
     let mut code = EXIT_PASSED;
     for (name, part) in selected {
-        let failures = run_part(root, part, tools, out);
-        let result = if failures.is_empty() {
-            "passed"
-        } else {
-            "failed"
-        };
-        let _ = writeln!(out, "nightly: {name}: {result}");
-        if !failures.is_empty() {
-            code = EXIT_FAILED;
-        }
-        for failure in failures {
+        let mut passed = true;
+        let mut failed = |failure: Failure, tools: &mut dyn Toolbox, out: &mut dyn Write| {
+            passed = false;
             if let Some(log) = issues
                 && file_issue(root, name, &failure, log, tools).is_none()
             {
@@ -107,6 +111,12 @@ pub fn run(
                     failure.subject
                 );
             }
+        };
+        run_part(root, part, group, tools, out, &mut failed);
+        let result = if passed { "passed" } else { "failed" };
+        let _ = writeln!(out, "nightly: {name}: {result}");
+        if !passed {
+            code = EXIT_FAILED;
         }
     }
     code
@@ -159,7 +169,14 @@ fn file_issue(
     tools.run(root, &command).then_some(())
 }
 
-fn run_part(root: &Path, part: Part, tools: &mut dyn Toolbox, out: &mut dyn Write) -> Vec<Failure> {
+fn run_part(
+    root: &Path,
+    part: Part,
+    group: (usize, usize),
+    tools: &mut dyn Toolbox,
+    out: &mut dyn Write,
+    failed: &mut Report,
+) {
     let source = root.join("src");
     let (subject, passed) = match part {
         // Advisories appear without any change of the code, so the stage runs again every night.
@@ -202,19 +219,26 @@ fn run_part(root: &Path, part: Part, tools: &mut dyn Toolbox, out: &mut dyn Writ
         }
         Part::Models => {
             let passed = stage_model::run(root, &["--human-steps", "3"], tools, out) == EXIT_PASSED;
-            let failure = (!passed).then(|| Failure {
-                subject: "models".to_owned(),
-                cause: fs::read_to_string(root.join(stage_model::REPORT)).ok(),
-            });
-            return failure.into_iter().collect();
+            if !passed {
+                let failure = Failure {
+                    subject: "models".to_owned(),
+                    cause: fs::read_to_string(root.join(stage_model::REPORT)).ok(),
+                };
+                failed(failure, tools, out);
+            }
+            return;
         }
-        Part::Fuzzing => return fuzzing::run(root, &nightly_toolchain(), tools, out),
+        Part::Fuzzing => {
+            return fuzzing::run(root, &nightly_toolchain(), group, tools, out, failed);
+        }
     };
-    let failure = (!passed).then(|| Failure {
-        subject: subject.to_owned(),
-        cause: None,
-    });
-    failure.into_iter().collect()
+    if !passed {
+        let failure = Failure {
+            subject: subject.to_owned(),
+            cause: None,
+        };
+        failed(failure, tools, out);
+    }
 }
 
 /// The toolchain name; an unreadable data file leaves a name that `rustup` rejects.

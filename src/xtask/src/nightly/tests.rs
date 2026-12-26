@@ -13,6 +13,7 @@ const MODELS: &str =
 const NOT_YET: [(&str, u8); 3] = [("conformance", 3), ("concurrency", 3), ("office-load", 5)];
 
 const FUZZ_VERSION: &str = "cargo fuzz --version";
+const BUILD: &str = "rustup run nightly-2026-12-25 cargo fuzz build --fuzz-dir tests/server/fuzz ";
 const RUN_INTENT: &str = "rustup run nightly-2026-12-25 cargo fuzz run --fuzz-dir \
     tests/server/fuzz intent_parser tests/server/fuzz/corpus/intent_parser \
     tests/server/fixtures/intent -- -max_total_time=900 -timeout=1 -rss_limit_mb=512";
@@ -35,12 +36,17 @@ fn fuzzed(version: &str, failing: Option<&str>) -> (TempDir, Recorder) {
     };
     let version = format!("cargo-fuzz {version}\n");
     tools.outputs.insert(FUZZ_VERSION.into(), version);
+    for target in ["intent_parser", "spec_check_parser"] {
+        tools
+            .outputs
+            .insert(format!("{BUILD}{target}"), String::new());
+    }
     (root, tools)
 }
 
 fn output(root: &Path, part: Option<&str>, tools: &mut Recorder) -> (u8, String) {
     let mut out = Vec::new();
-    let code = run(root, part, None, tools, &mut out);
+    let code = run(root, part, None, None, tools, &mut out);
     (code, String::from_utf8(out).unwrap())
 }
 
@@ -87,6 +93,7 @@ fn fuzzes_every_target_for_15_minutes_from_its_fixtures() {
     let [first, second] = tools.commands.as_slice() else {
         panic!("{:?}", tools.commands);
     };
+    assert!(text.contains("no target before release phase 5"), "{text}");
     assert_eq!(first, RUN_INTENT);
     assert!(
         second.contains("spec_check_parser tests/server/fuzz/corpus/spec_check_parser tests/server/fixtures/spec-check -- "),
@@ -211,6 +218,7 @@ fn reported(part: &str, issues: Option<&str>, failing: &str) -> (u8, String, Vec
     let code = run(
         Path::new("/repository"),
         Some(part),
+        None,
         Some(LOG),
         &mut tools,
         &mut out,
@@ -282,7 +290,7 @@ fn created(root: &Path, part: &str, tools: &mut Recorder) -> Vec<String> {
         tools.outputs.insert(command.into(), answer.into());
     }
     let mut out = Vec::new();
-    run(root, Some(part), Some(LOG), tools, &mut out);
+    run(root, Some(part), None, Some(LOG), tools, &mut out);
     let commands = tools.commands.iter();
     commands
         .filter(|line| line.starts_with("gh issue create "))
@@ -322,4 +330,77 @@ fn the_issue_of_the_models_holds_what_the_run_reported() {
         panic!("{:?}", tools.commands);
     };
     assert!(create.contains("P-4 broken after: intake"), "{create}");
+}
+
+#[test]
+fn files_the_issue_of_a_target_before_the_next_one_runs() {
+    let (root, mut tools) = fuzzed("0.13.2", Some("intent_parser"));
+    created(root.path(), "fuzzing", &mut tools);
+    let order: Vec<bool> = tools
+        .commands
+        .iter()
+        .map(|line| line.starts_with("gh issue create "))
+        .collect();
+    assert_eq!(order, [false, true, false], "{:?}", tools.commands);
+}
+
+#[test]
+fn every_target_is_in_exactly_one_group() {
+    for (group, target) in [("1/2", "intent_parser "), ("2/2", "spec_check_parser ")] {
+        let (root, mut tools) = fuzzed("0.13.2", None);
+        let mut out = Vec::new();
+        let code = run(
+            root.path(),
+            Some("fuzzing"),
+            Some(group),
+            None,
+            &mut tools,
+            &mut out,
+        );
+        assert_eq!(code, 0);
+        let [only] = tools.commands.as_slice() else {
+            panic!("{:?}", tools.commands);
+        };
+        assert!(only.contains(target), "{group}: {only}");
+    }
+}
+
+#[test]
+fn refuses_a_group_that_does_not_exist() {
+    for group in ["0/3", "4/3", "1", "a/b"] {
+        let mut tools = Recorder::default();
+        let mut out = Vec::new();
+        let code = run(
+            Path::new("/repository"),
+            Some("fuzzing"),
+            Some(group),
+            None,
+            &mut tools,
+            &mut out,
+        );
+        assert_eq!(code, 2, "{group}");
+        assert!(tools.commands.is_empty());
+    }
+}
+
+#[test]
+fn a_target_that_does_not_build_says_so_and_is_not_run() {
+    let (root, mut tools) = fuzzed("0.13.2", None);
+    tools.results.insert(
+        format!("{BUILD}intent_parser"),
+        (101, String::new(), "error[E0425]: cannot find value".into()),
+    );
+    let [create] = &created(root.path(), "fuzzing", &mut tools)[..] else {
+        panic!("{:?}", tools.commands);
+    };
+    assert!(create.contains("did not build"), "{create}");
+    assert!(create.contains("error[E0425]"), "{create}");
+    assert!(!create.contains("Input "), "{create}");
+    let runs = tools.commands.iter();
+    assert_eq!(
+        runs.filter(|line| line.contains("fuzz run")).count(),
+        1,
+        "{:?}",
+        tools.commands
+    );
 }

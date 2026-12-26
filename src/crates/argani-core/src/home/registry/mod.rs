@@ -1,0 +1,146 @@
+//! The projects of the Argani home: reading, registering, and finding the project of a directory
+//! (FR-BRD-002 to FR-BRD-004, FR-BRD-025).
+
+mod resolve;
+#[cfg(test)]
+mod tests;
+mod write;
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use argani_messages::key;
+
+use super::ArganiHome;
+use super::config::{self, Project, Unreadable};
+use super::error::{Error, RegistryProblem, Result, at};
+use super::violation::Violation;
+pub use resolve::Resolution;
+
+const PROJECT_FILE: &str = "project.json";
+
+/// One folder of `projects/` that has a `project.json`.
+#[derive(Debug)]
+pub struct ProjectFile {
+    pub folder: String,
+    pub file: PathBuf,
+    pub project: std::result::Result<Project, Unreadable>,
+}
+
+impl ArganiHome {
+    pub fn projects_folder(&self) -> PathBuf {
+        self.root().join("projects")
+    }
+
+    pub fn project_folder(&self, name: &str) -> PathBuf {
+        self.projects_folder().join(name)
+    }
+
+    pub fn project_file(&self, name: &str) -> PathBuf {
+        self.project_folder(name).join(PROJECT_FILE)
+    }
+
+    pub fn ledger_file(&self) -> PathBuf {
+        self.root().join("ledger.jsonl")
+    }
+
+    /// The home with symlinks resolved, to compare it with real paths.
+    fn real_root(&self) -> PathBuf {
+        self.root()
+            .canonicalize()
+            .unwrap_or_else(|_| self.root().to_owned())
+    }
+
+    /// Every project, sorted by folder name. Takes no lock and writes nothing.
+    pub fn projects(&self) -> Result<Vec<ProjectFile>> {
+        let home = self.real_root();
+        let mut projects = Vec::new();
+        for folder in folder_names(&self.projects_folder())? {
+            let file = self.project_file(&folder);
+            let project = match fs::read(&file) {
+                Ok(content) => config::parse(&content, &folder, &home, false),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => Err(Unreadable::Invalid(vec![
+                    Violation::new(
+                        "(file)",
+                        key::PROJECT_CONFIG_INVALID_PROBLEM_UNREADABLE_FILE,
+                    )
+                    .with("path", file.display()),
+                ])),
+            };
+            projects.push(ProjectFile {
+                folder,
+                file,
+                project,
+            });
+        }
+        Ok(projects)
+    }
+
+    /// The project called `name`, when its identity can be read.
+    pub fn project(&self, name: &str) -> Result<Project> {
+        let found = self
+            .projects()?
+            .into_iter()
+            .find(|entry| entry.folder == name);
+        let Some(entry) = found else {
+            return Err(Error::ProjectNotRegistered {
+                directory: self.project_folder(name),
+                unreadable: Vec::new(),
+            });
+        };
+        entry.project.map_err(|reason| match reason {
+            Unreadable::Newer { found } => Error::HomeSchemaNewer {
+                file: entry.file,
+                found,
+            },
+            Unreadable::Invalid(violations) => Error::ConfigInvalid {
+                project: entry.folder,
+                file: entry.file,
+                violations,
+            },
+        })
+    }
+
+    pub(super) fn inconsistent(&self, problem: RegistryProblem) -> Error {
+        Error::RegistryInconsistent {
+            home: self.root().to_owned(),
+            problem,
+        }
+    }
+
+    /// The `relatedProjects` of `project` that are not registered: a warning, not a refusal.
+    pub fn unregistered_related(&self, project: &Project) -> Result<Vec<String>> {
+        let registered = self.projects()?;
+        Ok(project
+            .setting("relatedProjects")
+            .and_then(|value| value.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str())
+            .filter(|name| !registered.iter().any(|entry| entry.folder == *name))
+            .map(str::to_owned)
+            .collect())
+    }
+}
+
+/// Names of the folders in `folder` that do not start with a dot, sorted; none when `folder` is
+/// not there.
+pub(super) fn folder_names(folder: &Path) -> Result<Vec<String>> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(at(folder)(error)),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(at(folder))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with('.') && entry.path().is_dir() {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}

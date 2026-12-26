@@ -11,6 +11,9 @@ mod system;
 #[cfg(debug_assertions)]
 pub mod test_interface;
 
+/// Whether the file system of this platform compares names without regard to letter case.
+pub const PATHS_IGNORE_CASE: bool = cfg!(target_os = "macos");
+
 /// A file operation that changes the disk; the test interface counts and records them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {

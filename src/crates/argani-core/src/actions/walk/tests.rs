@@ -30,7 +30,9 @@ const MOVERS: [(&str, &str); 13] = [
 #[track_caller]
 fn at(task: &Fixture, expected: &str) {
     // A finished task refuses the action; either way the second call changes nothing.
-    let _ = task.actions().sync(&task.task, None);
+    let first = task.actions().sync(&task.task, None);
+    let finished = matches!(expected, "done" | "cancelled");
+    assert!(finished || first.is_ok(), "{expected}: {first:?}");
     let written = task.tree();
     let _ = task.actions().sync(&task.task, None);
     assert_eq!(task.tree(), written, "{expected}");

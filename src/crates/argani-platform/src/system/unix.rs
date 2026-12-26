@@ -3,6 +3,7 @@
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::Path;
 
 /// A builder for folders that only their owner can open.
 pub fn private_directory() -> DirBuilder {
@@ -19,4 +20,26 @@ pub fn private_file(options: &mut OpenOptions) {
 /// Plain `fsync`. `File::sync_all` is `F_FULLFSYNC` on macOS, which is too costly (FR-ARC-007).
 pub fn sync_to_disk(file: &File) -> io::Result<()> {
     Ok(rustix::fs::fsync(file)?)
+}
+
+/// Whether `path` is on a network or FUSE file system, by the type that `statfs` reports.
+#[cfg(target_os = "linux")]
+pub fn is_network_file_system(path: &Path) -> io::Result<bool> {
+    /// NFS, SMB, SMB2, CIFS, and FUSE.
+    const MAGIC: [u32; 5] = [0x6969, 0x517B, 0xFE53_4D42, 0xFF53_4D42, 0x6573_5546];
+    // The width of the field differs between architectures; every magic number fits 32 bits.
+    Ok(MAGIC.contains(&(rustix::fs::statfs(path)?.f_type as u32)))
+}
+
+/// Whether `path` is on a network or FUSE file system, by the type name that `statfs` reports.
+#[cfg(not(target_os = "linux"))]
+pub fn is_network_file_system(path: &Path) -> io::Result<bool> {
+    let name: Vec<u8> = rustix::fs::statfs(path)?
+        .f_fstypename
+        .iter()
+        .take_while(|c| **c != 0)
+        .map(|c| *c as u8)
+        .collect();
+    let name = String::from_utf8_lossy(&name);
+    Ok(["nfs", "smbfs", "afpfs", "webdav"].contains(&&*name) || name.contains("fuse"))
 }

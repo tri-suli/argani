@@ -5,6 +5,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+pub use crate::system::is_network_file_system;
 use crate::system::{private_directory, private_file, sync_to_disk};
 use crate::{Operation, clock, completed};
 
@@ -369,6 +370,15 @@ mod tests {
         assert_eq!(operations, [Rename, SyncDirectory]);
         assert!(rename_directory(&fresh, &target).is_err());
         assert_ne!(random_number()?, random_number()?);
+        Ok(())
+    }
+
+    #[test]
+    fn tells_a_local_folder_from_a_network_one() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+
+        assert!(!is_network_file_system(folder.path())?);
+        assert!(is_network_file_system(&folder.path().join("missing")).is_err());
         Ok(())
     }
 

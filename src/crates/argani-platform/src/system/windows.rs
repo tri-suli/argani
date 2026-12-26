@@ -3,6 +3,7 @@
 
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io;
+use std::path::Path;
 
 pub fn private_directory() -> DirBuilder {
     DirBuilder::new()
@@ -12,4 +13,8 @@ pub fn private_file(_options: &mut OpenOptions) {}
 
 pub fn sync_to_disk(file: &File) -> io::Result<()> {
     file.sync_all()
+}
+
+pub fn is_network_file_system(_path: &Path) -> io::Result<bool> {
+    Ok(false)
 }

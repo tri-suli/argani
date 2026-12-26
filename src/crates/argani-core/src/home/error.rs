@@ -7,6 +7,7 @@ use argani_messages::{Key, key};
 use argani_platform::lock::LockError;
 
 use super::task::TaskCode;
+use super::time::Timestamp;
 use super::violation::Violation;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -86,6 +87,26 @@ pub enum Error {
         slug: String,
         parts: [u32; 2],
     },
+    /// Another session holds the claim.
+    TaskBusy {
+        task: TaskCode,
+        claimed_at: Timestamp,
+        last_activity: Timestamp,
+    },
+    /// Another session took the claim of this one over.
+    TaskTakenOver {
+        task: TaskCode,
+        time: Timestamp,
+    },
+    /// A bug in the caller: a change that needs a claim its session does not hold.
+    TaskNotClaimed {
+        task: TaskCode,
+    },
+    /// An agent run was returned as often as allowed and never reported.
+    SubagentLimitReached {
+        run: u32,
+        count: u32,
+    },
     LedgerUnwritable {
         file: PathBuf,
         source: io::Error,
@@ -136,11 +157,15 @@ impl Error {
             Error::TaskLinkRejected { .. } => Some(key::TASK_LINK_REJECTED),
             Error::SplitOrderCycle { .. } => Some(key::SPLIT_ORDER_CYCLE),
             Error::LedgerUnwritable { .. } => Some(key::LEDGER_UNWRITABLE),
+            Error::TaskBusy { .. } => Some(key::TASK_BUSY),
+            Error::TaskTakenOver { .. } => Some(key::TASK_TAKEN_OVER),
+            Error::SubagentLimitReached { .. } => Some(key::SUBAGENT_LIMIT_REACHED),
             // The lock layer and the caller report these.
             Error::Lock(_)
             | Error::Io { .. }
             | Error::SplitReportInvalid { .. }
-            | Error::SplitSlugShared { .. } => None,
+            | Error::SplitSlugShared { .. }
+            | Error::TaskNotClaimed { .. } => None,
         }
     }
 }

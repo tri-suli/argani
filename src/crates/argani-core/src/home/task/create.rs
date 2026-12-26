@@ -51,7 +51,7 @@ pub struct NewTask<'a> {
 pub struct ProjectTasks<'run> {
     pub(crate) home: &'run ArganiHome,
     pub(crate) project: Project,
-    _lock: LockGuard<'run>,
+    pub(crate) lock: LockGuard<'run>,
 }
 
 /// A task that has its number and files but is not visible yet. A claim is written now.
@@ -60,8 +60,8 @@ pub struct PreparedTask<'tasks> {
     /// Damaged ledger lines that were skipped (`data-line-skipped`).
     pub skipped_lines: usize,
     slug: String,
-    staging: PathBuf,
-    tasks: &'tasks ProjectTasks<'tasks>,
+    pub(crate) staging: PathBuf,
+    pub(crate) tasks: &'tasks ProjectTasks<'tasks>,
 }
 
 impl ArganiHome {
@@ -85,7 +85,7 @@ impl ArganiHome {
         Ok(ProjectTasks {
             home: self,
             project,
-            _lock: guard,
+            lock: guard,
         })
     }
 
@@ -149,6 +149,9 @@ impl<'run> ProjectTasks<'run> {
         }
         let now = clock::now();
         let data = task_data(new, now)?;
+        let numbers: Vec<_> = folders.iter().filter_map(|folder| folder.number).collect();
+        // A claim without a folder is what a stopped creation or a removed task left behind.
+        home.remove_orphan_claims(&project.name, &numbers);
         let (recorded, skipped_lines) = task_numbers(home)?;
         let last = recorded
             .iter()

@@ -422,6 +422,31 @@ fn names_the_catalog_entry_of_every_error() {
             None,
         ),
         (at(&path)(io()), None),
+        (
+            Error::TaskBusy {
+                task: code_of("WEB-1"),
+                claimed_at: std::time::UNIX_EPOCH.into(),
+                last_activity: std::time::UNIX_EPOCH.into(),
+            },
+            Some(key::TASK_BUSY),
+        ),
+        (
+            Error::TaskTakenOver {
+                task: code_of("WEB-1"),
+                time: std::time::UNIX_EPOCH.into(),
+            },
+            Some(key::TASK_TAKEN_OVER),
+        ),
+        (
+            Error::TaskNotClaimed {
+                task: code_of("WEB-1"),
+            },
+            None,
+        ),
+        (
+            Error::SubagentLimitReached { run: 1, count: 3 },
+            Some(key::SUBAGENT_LIMIT_REACHED),
+        ),
     ];
 
     for (error, expected) in cases {
@@ -795,4 +820,8 @@ fn refuses_a_directory_that_holds_the_argani_home_under_another_unicode_form() {
     );
     let inside = home.resolve(&home.root().join("projects"));
     assert!(matches!(inside, Err(Error::ProjectNotRegistered { .. })));
+}
+
+fn code_of(text: &str) -> TaskCode {
+    TaskCode::parse(text).unwrap()
 }

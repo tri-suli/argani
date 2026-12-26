@@ -236,8 +236,9 @@ impl History {
             ts: now.into(),
             event,
         };
-        let line = serde_json::to_string(&entry)?;
-        file::append_line(&folder.join(HISTORY_FILE), &line, true)
+        serde_json::to_string(&entry)
+            .map_err(io::Error::from)
+            .and_then(|line| file::append_line(&folder.join(HISTORY_FILE), &line, true))
     }
 
     /// Adds a `stage` entry when the stage, column, or reason differs from the last one;

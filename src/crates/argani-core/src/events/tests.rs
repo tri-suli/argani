@@ -191,6 +191,23 @@ fn reads_past_a_cut_off_line_and_lines_that_are_not_events() {
 }
 
 #[test]
+fn reads_the_days_from_a_time_to_now_even_when_the_clock_went_back() {
+    let (_folder, home) = ready();
+    let day = Duration::from_secs(DAY);
+    for days in [3, 2, 0] {
+        let time = now() - day * days;
+        home.write_event(time, &envelope("agent-start"), Map::new())
+            .unwrap();
+    }
+
+    let count = |from, to| home.events_between(from, to).unwrap().0.len();
+
+    assert_eq!(count(now() - day * 2, now()), 2);
+    assert_eq!(count(now() - day * 3, now() - day * 3), 1);
+    assert_eq!(count(now(), now() - day * 3), 1);
+}
+
+#[test]
 fn writes_nothing_into_a_home_without_a_known_home_file() {
     let (folder, home) = home();
     let write = || home.write_event(now(), &envelope("write-denied"), Map::new());
@@ -223,6 +240,10 @@ fn reports_an_event_folder_that_cannot_be_used() {
         home.read_events(&days_ago(0)),
         Err(Error::Io { .. })
     ));
+    assert!(matches!(
+        home.events_between(now(), now()),
+        Err(Error::Io { .. })
+    ));
     fs::remove_dir_all(&events).unwrap();
     fs::write(&events, "").unwrap();
     assert!(
@@ -230,7 +251,7 @@ fn reports_an_event_folder_that_cannot_be_used() {
             .is_err()
     );
     assert!(matches!(
-        home.clean_event_log(now(), |_, _| Ok(())),
+        home.clean_event_log(now(), &mut |_, _| Ok(())),
         Err(Error::Io { .. })
     ));
 }
@@ -255,7 +276,7 @@ fn dates(home: &ArganiHome) -> Vec<String> {
 }
 
 fn cleaned(home: &ArganiHome) -> Vec<String> {
-    home.clean_event_log(now(), |date, path| {
+    home.clean_event_log(now(), &mut |date, path| {
         assert!(path.ends_with(format!("{date}.jsonl")) && path.exists());
         Ok(())
     })
@@ -304,7 +325,7 @@ fn keeps_a_file_whose_summary_cannot_be_written_or_that_cannot_be_removed() {
     let (_folder, home) = ready();
     let expired = log(&home, 91, 1);
 
-    let refused = home.clean_event_log(now(), |_, path| {
+    let refused = home.clean_event_log(now(), &mut |_, path| {
         Err(Error::LedgerUnwritable {
             file: path.to_owned(),
             source: std::io::ErrorKind::PermissionDenied.into(),
@@ -316,7 +337,7 @@ fn keeps_a_file_whose_summary_cannot_be_written_or_that_cannot_be_removed() {
 
     let events = home.root().join("events");
     fs::set_permissions(&events, fs::Permissions::from_mode(0o500)).unwrap();
-    let kept = home.clean_event_log(now(), |_, _| Ok(()));
+    let kept = home.clean_event_log(now(), &mut |_, _| Ok(()));
     fs::set_permissions(&events, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(matches!(kept, Err(Error::Io { .. })));
 }

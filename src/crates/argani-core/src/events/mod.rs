@@ -1,13 +1,14 @@
 //! The event log, `events/<date>.jsonl` (FR-BRD-016): one JSON object per line, written with one
 //! call and no lock, without file content or command output.
 
+mod activity;
 #[cfg(test)]
 mod tests;
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use argani_platform::{clock, file};
 use serde::{Deserialize, Serialize};
@@ -124,10 +125,7 @@ impl ArganiHome {
         task: Option<&str>,
         run: &CommandRun,
     ) -> io::Result<bool> {
-        let mut fields = match json!(run) {
-            Value::Object(fields) => fields,
-            _ => Map::new(),
-        };
+        let mut fields: Map<String, Value> = serde_json::from_value(json!(run)).unwrap_or_default();
         if let Some((end, _)) = run.command.char_indices().nth(MAXIMUM_COMMAND) {
             fields.insert("command".to_owned(), json!(&run.command[..end]));
             fields.insert(TRUNCATED.to_owned(), json!(true));
@@ -148,6 +146,28 @@ impl ArganiHome {
         jsonl::read(&path).map_err(at(&path))
     }
 
+    /// The events of the dates from `from` to `now`; only the date of `from` when the clock
+    /// went back.
+    pub(crate) fn events_between(
+        &self,
+        from: SystemTime,
+        now: SystemTime,
+    ) -> Result<(Vec<LoggedEvent>, usize)> {
+        let day = |time: SystemTime| {
+            let since_epoch = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+            u32::try_from(since_epoch.as_secs() / DAY.as_secs()).unwrap_or(u32::MAX)
+        };
+        let mut events = Vec::new();
+        let mut skipped = 0;
+        for number in day(from)..=day(now).max(day(from)) {
+            let date = Timestamp::from(UNIX_EPOCH + DAY * number).date();
+            let (found, damaged) = self.read_events(&date)?;
+            events.extend(found);
+            skipped += damaged;
+        }
+        Ok((events, skipped))
+    }
+
     /// Removes the oldest files until none is older than 90 days and the folder holds at most
     /// 200 MB; the files of today and yesterday stay. `summarize` gets each date and file before
     /// it is removed, and its error keeps the file. Returns the removed dates. The caller holds
@@ -155,7 +175,7 @@ impl ArganiHome {
     pub fn clean_event_log(
         &self,
         now: SystemTime,
-        mut summarize: impl FnMut(&str, &Path) -> Result<()>,
+        summarize: &mut dyn FnMut(&str, &Path) -> Result<()>,
     ) -> Result<Vec<String>> {
         let mut files = self.dated_files()?;
         files.sort();
@@ -185,13 +205,15 @@ impl ArganiHome {
             Err(error) => return Err(at(&folder)(error)),
         };
         let dated = entries.map(|entry| {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let date = name
-                .strip_suffix(EXTENSION)
-                .filter(|date| clock::parse_rfc3339(&format!("{date}T00:00:00Z")).is_some());
-            date.map(|date| Ok((date.to_owned(), entry.metadata()?.len())))
-                .transpose()
+            entry.and_then(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let date = name
+                    .strip_suffix(EXTENSION)
+                    .filter(|date| clock::parse_rfc3339(&format!("{date}T00:00:00Z")).is_some());
+                entry
+                    .metadata()
+                    .map(|metadata| date.map(|date| (date.to_owned(), metadata.len())))
+            })
         });
         dated
             .filter_map(io::Result::transpose)

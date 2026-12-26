@@ -2,4 +2,5 @@
 
 pub mod checker;
 pub mod events;
+pub mod factory;
 pub mod home;

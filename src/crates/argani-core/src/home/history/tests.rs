@@ -119,6 +119,7 @@ fn skips_and_counts_damaged_lines_and_takes_newer_fields() {
         r#"{"ts":"yesterday","kind":"build-started"}"#,
         r#"{"kind":"build-started"}"#,
         r#"{"ts":"2026-12-04T09:00:00.000Z","kind":"claim","action":"lend","session":"s"}"#,
+        r#"{"ts":"2026-12-04T09:00:00.000Z","kind":"split","revision":0,"parts":[{"index":2,"description":"a","reason":"ac-limit","after":["start"]}]}"#,
     ];
     let mut content = format!("{good}\n\n{}\n", damaged.join("\n")).into_bytes();
     content.extend(b"\xff\xfe\n");
@@ -219,5 +220,12 @@ fn reports_a_history_that_cannot_be_written() {
     let recorded = History::record_stage(folder.path(), &lock, at(1), "done", Column::Done, None);
 
     assert!(matches!(appended, Err(Error::Io { .. })));
+    assert!(matches!(recorded, Err(Error::Io { .. })));
+
+    let history = folder.path().join(HISTORY_FILE);
+    fs::remove_dir(&history).unwrap();
+    fs::write(&history, "").unwrap();
+    fs::set_permissions(&history, fs::Permissions::from_mode(0o400)).unwrap();
+    let recorded = History::record_stage(folder.path(), &lock, at(1), "done", Column::Done, None);
     assert!(matches!(recorded, Err(Error::Io { .. })));
 }

@@ -7,6 +7,7 @@ pub mod factory;
 pub mod guard;
 pub mod home;
 pub mod index;
+pub mod input;
 pub mod ledger;
 pub mod runner;
 pub mod snapshot;

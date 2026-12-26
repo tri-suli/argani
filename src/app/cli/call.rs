@@ -164,9 +164,7 @@ impl Call {
     fn refused(&self, refusal: input::Refusal) -> Answer {
         match refusal {
             input::Refusal::Invalid => self.usage(),
-            input::Refusal::Io { file, source } => {
-                report::io_error(self.language, &file.display().to_string(), &source)
-            }
+            input::Refusal::Failed(error) => self.failed(&error),
         }
     }
 

@@ -192,3 +192,18 @@ fn keeps_flow_targets_enabled() {
         "structure: the test target 'task_code' in src/Cargo.toml must not set test = false",
     );
 }
+
+// The only reader of hook input is a module of 'argani', which the core cannot reach.
+// req: FR-HOK-001 AC 3
+#[test]
+fn keeps_the_core_away_from_the_crate_that_reads_hook_input() {
+    let repository = TestRepository::new();
+    repository.write(
+        "src/crates/argani-core/Cargo.toml",
+        &crate_manifest(
+            "argani-core",
+            "[dev-dependencies]\nargani = { path = \"../..\" }\n",
+        ),
+    );
+    repository.reports("structure: crate 'argani-core' must not depend on 'argani'");
+}

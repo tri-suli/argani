@@ -223,3 +223,54 @@ fn removes_only_the_old_folders_that_no_reservation_names() {
     assert!(recent.exists());
     assert!(reserved.exists());
 }
+
+#[test]
+fn never_applies_the_result_of_work_that_was_told_to_stop() {
+    let fixture = fixture(Folder::spec_approved());
+    let refused = refusal(fixture.actions().long_action(
+        &fixture.task,
+        "run",
+        Effects::None,
+        |_| Ok(()),
+        |_, changed| {
+            fixture.put("cancel.md", "x\n");
+            assert!(changed());
+            // Back as it was, after the work has already given up.
+            fs::remove_file(fixture.task.folder.join("cancel.md")).unwrap();
+            Ok(())
+        },
+        |_, ()| Ok(note("half")),
+    ));
+    assert!(matches!(refused, Refusal::NotAllowed { .. }), "{refused:?}");
+    assert!(!fixture.has("notes/result.log"));
+}
+
+#[cfg(unix)]
+#[test]
+fn does_not_take_a_task_that_cannot_be_read_for_a_changed_one() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = fixture(Folder::spec_approved());
+    let mode = |mode| {
+        let permissions = fs::Permissions::from_mode(mode);
+        fs::set_permissions(&fixture.task.folder, permissions).unwrap();
+    };
+    fixture
+        .actions()
+        .long_action(
+            &fixture.task,
+            "run",
+            Effects::None,
+            |_| Ok(()),
+            |_, changed| {
+                mode(0o000);
+                let stop = changed();
+                mode(0o755);
+                assert!(!stop);
+                Ok(())
+            },
+            |_, ()| Ok(note("done")),
+        )
+        .unwrap();
+    assert!(fixture.has("notes/result.log"));
+}

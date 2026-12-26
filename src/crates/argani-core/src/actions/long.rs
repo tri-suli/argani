@@ -76,15 +76,24 @@ impl Actions<'_> {
         let folder = self.work_folder()?;
         drop(task_lock);
 
-        let mut changed = || {
+        let mut stopped = false;
+        let mut should_stop = || {
             // Keeps the folder from being taken for one that a killed process left.
             let _ = file::refresh_modified(&folder);
-            self.current(task)
-                .map_or(true, |current| fingerprint(&current) != before)
+            // A read that fails for a moment says nothing about a change.
+            stopped |= self
+                .current(task)
+                .is_ok_and(|current| fingerprint(&current) != before);
+            stopped
         };
-        let applied = work(&folder, &mut changed).and_then(|result| {
+        let done = work(&folder, &mut should_stop);
+        let applied = done.and_then(|result| {
+            // What was told to stop is half done, so there is nothing to apply.
+            let result = (!stopped).then_some(result);
             self.write_task(task, |current| {
-                if fingerprint(current) == before {
+                if let Some(result) = result
+                    && fingerprint(current) == before
+                {
                     return apply(current, result);
                 }
                 let writes = match effects {

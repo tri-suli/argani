@@ -79,7 +79,36 @@ fn deny_check(directory: &Path, check: &str) -> (bool, String) {
     real(directory, &command)
 }
 
-// req: FR-TEC-005 AC 1
+// The table of PRD-10 section 10.2.
+// req: FR-TEC-007 AC 1
+#[test]
+fn allows_the_product_no_other_crate_than_the_specified_ones() {
+    let allowed: toml::Table = toml::from_str(ALLOWED).unwrap();
+
+    let runtime = allowed_list(&allowed, "crates", "runtime");
+
+    let specified = [
+        "axum",
+        "clap",
+        "globset",
+        "httparse",
+        "ignore",
+        "jiff",
+        "pulldown-cmark",
+        "rusqlite",
+        "rust-embed",
+        "rustix",
+        "serde",
+        "serde_json",
+        "sha2",
+        "similar",
+        "tokio",
+        "unicode-normalization",
+    ];
+    assert_eq!(runtime, BTreeSet::from(specified));
+}
+
+// req: FR-TEC-005 AC 1, FR-TEC-007 AC 1
 #[test]
 fn reports_an_unlisted_dependency_of_the_workspace_and_of_the_fuzz_workspace() {
     let root = TempDir::new().unwrap();

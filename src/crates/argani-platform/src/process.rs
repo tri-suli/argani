@@ -3,9 +3,7 @@
 use std::io;
 use std::process::{Child, Command};
 
-pub use crate::system::{
-    exit_code, group_is_alive, kill_group, shell_command, terminate_group,
-};
+pub use crate::system::{exit_code, group_is_alive, kill_group, shell_command, terminate_group};
 
 /// Starts `command` as the leader of a new process group.
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
@@ -37,7 +35,10 @@ mod tests {
         let run = |log: &std::path::Path| {
             let mut again = Command::new(std::env::current_exe()?);
             again
-                .args(["--exact", "process::tests::records_a_started_program_for_the_process_recorder"])
+                .args([
+                    "--exact",
+                    "process::tests::records_a_started_program_for_the_process_recorder",
+                ])
                 .env(INSIDE, folder.path())
                 .env("ARGANI_TEST_RUNNER_LOG", log)
                 .output()

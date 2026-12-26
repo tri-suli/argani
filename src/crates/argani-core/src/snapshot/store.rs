@@ -1,0 +1,126 @@
+//! Where the snapshot of a project lives, `snapshot.json`, and how the folder is replaced and
+//! removed (FR-BRD-021). The caller holds the task lock and the project lock.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use argani_platform::file;
+use serde::{Deserialize, Serialize};
+
+use super::{Result, at, compare::verify, invalid};
+
+/// The layout version of `snapshot.json` and `manifest.json`.
+pub const SCHEMA_VERSION: u32 = 1;
+const MARKER_FILE: &str = "snapshot.json";
+const SNAPSHOT_FOLDER: &str = "snapshot";
+/// A snapshot on its way out; readers of the project folder ignore it.
+const TRASH_PREFIX: &str = ".trash-";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Reserved,
+    Ready,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Marker {
+    pub schema_version: u32,
+    /// The code of the task, for example `DOC-3`.
+    pub task: String,
+    pub work_tree: PathBuf,
+    pub revision: u32,
+    pub status: Status,
+    /// The name of the folder under `tmp/` while the snapshot is being built.
+    pub work_dir: Option<String>,
+    pub created_at: String,
+    pub size_bytes: Option<u64>,
+}
+
+pub fn snapshot_folder(project_folder: &Path) -> PathBuf {
+    project_folder.join(SNAPSHOT_FOLDER)
+}
+
+impl Marker {
+    /// `None` when the project has no `snapshot.json`.
+    pub fn read(project_folder: &Path) -> Result<Option<Self>> {
+        let file = project_folder.join(MARKER_FILE);
+        let text = match fs::read(&file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(at(&file)(error)),
+        };
+        serde_json::from_slice::<Self>(&text)
+            .ok()
+            .filter(|marker| marker.schema_version == SCHEMA_VERSION)
+            .map(Some)
+            .ok_or_else(|| invalid(&file))
+    }
+
+    pub fn write(&self, project_folder: &Path) -> Result<()> {
+        let file = project_folder.join(MARKER_FILE);
+        serde_json::to_vec(self)
+            .map_err(io::Error::from)
+            .and_then(|text| file::write_atomic(&file, &text, true))
+            .map_err(at(&file))
+    }
+
+    /// Fails with `snapshot-invalid` unless the snapshot of this project can serve `task`.
+    pub fn check_usable(project_folder: &Path, task: &str, project_root: &Path) -> Result<()> {
+        let marker = Self::read(project_folder)?
+            .filter(|marker| marker.task == task && marker.work_tree == project_root)
+            .ok_or_else(|| invalid(&project_folder.join(MARKER_FILE)))?;
+        match marker.status {
+            Status::Reserved => Ok(()),
+            Status::Ready => verify(&snapshot_folder(project_folder)),
+        }
+    }
+}
+
+/// Moves the finished folder `work` into place and then writes `marker`. The marker on disk must
+/// still say `reserved`, so that no reader takes the moment without a folder for damage.
+pub fn publish(work: &Path, project_folder: &Path, marker: &Marker) -> Result<()> {
+    discard(project_folder)?;
+    let folder = snapshot_folder(project_folder);
+    file::rename_directory(work, &folder).map_err(at(&folder))?;
+    marker.write(project_folder)
+}
+
+/// Takes the snapshot away. `empty_trash` frees its space after the locks are released.
+pub fn remove(project_folder: &Path) -> Result<()> {
+    discard(project_folder)?;
+    let file = project_folder.join(MARKER_FILE);
+    match fs::remove_file(&file) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at(&file)(error)),
+        _ => Ok(()),
+    }
+}
+
+fn discard(project_folder: &Path) -> Result<()> {
+    let folder = snapshot_folder(project_folder);
+    if fs::symlink_metadata(&folder).is_err() {
+        return Ok(());
+    }
+    file::random_number()
+        .and_then(|number| {
+            let trash = project_folder.join(format!("{TRASH_PREFIX}{number:016x}"));
+            file::rename_directory(&folder, &trash)
+        })
+        .map_err(at(&folder))
+}
+
+/// Deletes what `remove` and `publish` set aside, and what a killed process left of it. Best
+/// effort: the next action of the project tries again.
+pub fn empty_trash(project_folder: &Path) {
+    for entry in fs::read_dir(project_folder).into_iter().flatten().flatten() {
+        if entry
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(TRASH_PREFIX.as_bytes())
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}

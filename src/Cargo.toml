@@ -18,6 +18,10 @@ unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
 
+# Snapshot tests hash hundreds of megabytes.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release]
 strip = true
 

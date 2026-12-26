@@ -361,6 +361,12 @@ impl Actions<'_> {
     /// Running it twice writes nothing the second time.
     pub fn sync(&self, task: &FoundTask, session: Option<&SessionId>) -> Result<Stage> {
         self.write_task_of(session, task, |current| {
+            if self.cancel_stopped(task, current)? {
+                return Ok(Plan {
+                    closes_task: true,
+                    ..Plan::default()
+                });
+            }
             open(task, current)?;
             let writes = match missing_entry(self, task, current) {
                 Some(entry) => vec![entry],

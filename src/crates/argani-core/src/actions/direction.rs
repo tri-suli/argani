@@ -2,7 +2,9 @@
 //! FR-ART-022).
 
 use crate::checker::{reading, round_file};
-use crate::home::{FoundTask, Timestamp};
+use crate::home::{Event, FoundTask, History, Timestamp};
+use crate::ledger;
+use crate::snapshot;
 use crate::stage::{self, Stage};
 
 use super::framework::{Actions, Current, Plan, Refusal, Result, Write, fenced, text};
@@ -167,9 +169,44 @@ pub(super) fn human_review(round: u32, note: &str) -> Write {
 }
 
 impl Actions<'_> {
-    /// Writes `cancel.md` and takes the snapshot of the task away.
+    /// Whether a cancellation stopped after `cancel.md`: the history, the ledger, or the
+    /// snapshot still says that the task goes on.
+    pub(super) fn cancel_stopped(&self, task: &FoundTask, current: &Current) -> Result<bool> {
+        if current.stage != Stage::Cancelled {
+            return Ok(false);
+        }
+        let history = History::read(&task.folder)?;
+        let recorded = history
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match &entry.event {
+                Event::Stage { stage, .. } => Some(stage.as_str()),
+                _ => None,
+            });
+        let code = task.code.to_string();
+        let ledger = ledger::read(self.home)?;
+        let summarized = ledger
+            .tasks()
+            .get(&(task.project.as_str(), code.as_str()))
+            .and_then(|state| state.summary)
+            .is_some_and(|summary| summary.cancelled);
+        let project_folder = self.home.project_folder(&task.project);
+        Ok(recorded != Some(current.stage.name())
+            || !summarized
+            || snapshot::owned_by(&project_folder, &code)?.is_some())
+    }
+
+    /// Writes `cancel.md` and takes the snapshot of the task away. Run again after a stop, it
+    /// does only what is left, and leaves `cancel.md` as it is.
     pub fn cancel(&self, task: &FoundTask, reason: Option<&str>, via: Via) -> Result<Stage> {
         self.write_task(task, |current| {
+            if self.cancel_stopped(task, current)? {
+                return Ok(Plan {
+                    closes_task: true,
+                    ..Plan::default()
+                });
+            }
             open(task, current)?;
             Ok(Plan {
                 writes: vec![cancellation(task, Timestamp::from(self.now()), reason, via)],

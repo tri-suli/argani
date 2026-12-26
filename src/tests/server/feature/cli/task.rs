@@ -126,6 +126,10 @@ fn refuses_to_sync_a_task_that_is_closed_claimed_or_locked() {
     drop(held);
 
     put(&fixture, "cancel.md", "# Cancelled: x\n");
+    // The first call records what a cancellation that stopped here left out.
+    let (exit, value) = sync(&fixture);
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(read(&fixture, "cancel.md"), "# Cancelled: x\n");
     let (exit, value) = sync(&fixture);
     assert_eq!((exit, key(&value)), (1, "task-closed"), "{value}");
     assert!(message(&value).contains("Dibatalkan"), "{value}");

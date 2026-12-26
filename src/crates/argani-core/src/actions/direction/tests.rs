@@ -97,10 +97,11 @@ fn keeps_the_snapshot_of_another_task() {
 
 #[test]
 fn refuses_to_change_a_cancelled_task() {
-    let fixture = fixture(Folder::spec_approved().with("cancel.md", "x\n"));
-    let before = fixture.tree();
+    let fixture = fixture(Folder::spec_approved());
     let actions = fixture.actions();
     let task = &fixture.task;
+    actions.cancel(task, None, Via::Cli).unwrap();
+    let before = fixture.tree();
     assert_eq!(refusal(actions.cancel(task, None, Via::Cli)), closed(true));
     assert_eq!(refusal(actions.rework(task, "again")), closed(true));
     assert_eq!(
@@ -741,4 +742,89 @@ fn reports_the_target_and_the_number_of_the_revision_that_it_made() {
         assert_eq!((revised.target, revised.number), expected);
         assert_eq!(revised.stage, task.stage());
     }
+}
+
+/// The task in Build, with its snapshot.
+fn building() -> Fixture {
+    let task = fixture(Folder::spec_approved());
+    snapshot_of(&task, "WEB-1");
+    task
+}
+
+#[test]
+fn cancels_in_a_child_process() {
+    in_child(|actions, task| {
+        actions.cancel(task, Some("tidak jadi"), Via::Cli).unwrap();
+    });
+}
+
+/// What a cancellation leaves, without the times: the files of the task, the events of its
+/// history and of the ledger, and whether the snapshot is there.
+fn left(task: &Fixture) -> (Vec<String>, Vec<Event>, Vec<String>, bool) {
+    let artifacts = task.artifacts().into_iter();
+    let files = artifacts
+        .map(|(path, content)| {
+            let name = path.strip_prefix(&task.task.folder).unwrap().display();
+            format!("{name}: {}", String::from_utf8_lossy(&content))
+        })
+        .collect();
+    let history = task.history().entries.into_iter();
+    let events = history.map(|entry| entry.event).collect();
+    let ledger = crate::ledger::read(&task.home).unwrap().entries;
+    let ledger = ledger.iter().map(|entry| format!("{entry:?}")).collect();
+    let project = task.home.project_folder("web");
+    let snapshot =
+        project.join("snapshot.json").exists() || snapshot::snapshot_folder(&project).exists();
+    (files, events, ledger, snapshot)
+}
+
+#[test]
+fn finishes_a_stopped_cancellation_once() {
+    let child = "actions::direction::tests::cancels_in_a_child_process";
+    let whole = building();
+    whole
+        .actions()
+        .cancel(&whole.task, Some("tidak jadi"), Via::Cli)
+        .unwrap();
+    let mut expected = left(&whole);
+    // The times of the two runs differ.
+    expected.2 = expected.2.iter().map(|entry| timeless(entry)).collect();
+    for again in ["cancel", "sync"] {
+        let mut finished = 0;
+        for operation in 1.. {
+            let task = building();
+            if finishes_in_child(&task, child, operation) {
+                break;
+            }
+            if !task.has("cancel.md") {
+                continue;
+            }
+            let written = task.read("cancel.md");
+            let retry = || match again {
+                "cancel" => task.actions().cancel(&task.task, Some("lain"), Via::Office),
+                _ => task.actions().sync(&task.task, None),
+            };
+            finished += usize::from(retry().is_ok());
+            assert_eq!(task.read("cancel.md"), written, "{again} {operation}");
+            let mut found = left(&task);
+            found.2 = found.2.iter().map(|entry| timeless(entry)).collect();
+            assert_eq!(found, expected, "{again} {operation}");
+
+            let before = (task.tree(), left(&task));
+            assert_eq!(refusal(retry()), closed(true), "{again} {operation}");
+            assert_eq!((task.tree(), left(&task)), before, "{again} {operation}");
+        }
+        assert!(finished > 0, "{again}");
+    }
+}
+
+/// `text` with every time of the form `2026-12-05T10:00:00.000Z` blanked.
+fn timeless(text: &str) -> String {
+    let mut words: Vec<&str> = text.split('"').collect();
+    for word in &mut words {
+        if word.len() == 24 && word.ends_with('Z') && word.as_bytes()[10] == b'T' {
+            *word = "";
+        }
+    }
+    words.join("\"")
 }

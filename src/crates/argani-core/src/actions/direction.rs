@@ -3,7 +3,7 @@
 
 use crate::checker::{reading, round_file};
 use crate::home::{FoundTask, Timestamp};
-use crate::stage::{self, Column, Stage};
+use crate::stage::{self, Stage};
 
 use super::framework::{Actions, Current, Plan, Refusal, Result, Write, fenced, text};
 
@@ -142,14 +142,6 @@ impl Actions<'_> {
         self.write_task(task, |current| {
             let note = one_line(note)?;
             open(task, current)?;
-            let column = current.stage.column();
-            if !matches!(column, Column::Build | Column::Review | Column::Approve) {
-                return Err(Refusal::NotAllowed {
-                    task: task.code.clone(),
-                    column,
-                }
-                .into());
-            }
             let rounds = current
                 .project
                 .as_ref()
@@ -162,6 +154,21 @@ impl Actions<'_> {
             if !rounds.reviewed && !checked {
                 return Err(Refusal::ReworkNoReview {
                     task: task.code.clone(),
+                }
+                .into());
+            }
+            // FR-FAC-031: the review is asked for first, then the stage.
+            if !matches!(
+                current.stage,
+                Stage::NeedsSpecCheck { .. }
+                    | Stage::NeedsRework { .. }
+                    | Stage::NeedsReview { .. }
+                    | Stage::NeedsDecision { .. }
+                    | Stage::NeedsHandover { .. }
+            ) {
+                return Err(Refusal::NotAllowed {
+                    task: task.code.clone(),
+                    column: current.stage.column(),
                 }
                 .into());
             }

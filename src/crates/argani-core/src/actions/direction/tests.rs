@@ -8,8 +8,8 @@ use crate::actions::{Error, Refusal};
 use crate::home::Event;
 use crate::home::testing::holder;
 use crate::snapshot::{self, Marker, Status};
-use crate::stage::TaskProblem;
 use crate::stage::tests::{Folder, decision, handover};
+use crate::stage::{Column, TaskProblem};
 
 const RETURN: &str = "# Spec return: a\n\nReturn: 1\n\n## Problems\n\
     - spec.md AC-1 - Problem: vague Why: cannot plan\n\n=== END OF RETURN ===\n";
@@ -221,13 +221,9 @@ fn accepts_a_second_note_before_the_first_is_handled() {
 }
 
 #[test]
-fn refuses_rework_outside_build_review_and_approve_and_empty_notes() {
+fn refuses_empty_notes() {
     let fixture = fixture(Folder::intent_approved());
     let actions = fixture.actions();
-    assert_eq!(
-        refusal(actions.rework(&fixture.task, "again")),
-        not_allowed(Column::Spec)
-    );
     assert_eq!(
         refusal(actions.rework(&fixture.task, " \n ")),
         Refusal::NoteMissing
@@ -487,4 +483,36 @@ fn resumes_a_stopped_revision_that_another_problem_hides() {
     );
     assert!(fixture.has("intent.md"));
     assert!(!fixture.has("revisions/2"));
+}
+
+// req: FR-FAC-031 AC 1
+#[test]
+fn asks_for_a_review_before_it_looks_at_the_stage_of_a_rework() {
+    // `needs-build` without any round.
+    let task = fixture(Folder::spec_approved());
+    let refused = refusal(task.actions().rework(&task.task, "note"));
+    assert!(
+        matches!(refused, Refusal::ReworkNoReview { .. }),
+        "{refused:?}"
+    );
+    let task = fixture(Folder::intent_approved());
+    let refused = refusal(task.actions().rework(&task.task, "note"));
+    assert!(
+        matches!(refused, Refusal::ReworkNoReview { .. }),
+        "{refused:?}"
+    );
+    // An open entry of a factory step, with round 1 complete.
+    let entry = visit_of("agent-failed");
+    let task = fixture(Folder::clean().with("needs-human.md", entry));
+    let before = task.tree();
+    let refused = refusal(task.actions().rework(&task.task, "note"));
+    assert!(matches!(refused, Refusal::NotAllowed { .. }), "{refused:?}");
+    assert_eq!(task.tree(), before);
+}
+
+fn visit_of(reason: &str) -> String {
+    format!(
+        "# Needs human: a\n\n## Visit 1\nReason: {reason}\nStage: needs-build\n\
+         Asked: 2026-12-03T10:15:00Z\nSource: argani\nQuestion: a?\nContext: b.\n"
+    )
 }

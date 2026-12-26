@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use argani_messages::{Key, Language, key};
 
 use crate::checker::{
-    Artifact, Context, Environment, EvidenceFile, HumanAnswer, Moment, Source, Violation, check,
-    time_limit, unknown_files,
+    Artifact, Context, Environment, EvidenceFile, HumanAnswer, Moment, Redacted, Source, Violation,
+    check, time_limit, unknown_files,
 };
 
 pub(in crate::checker) fn fixtures() -> PathBuf {
@@ -410,7 +410,7 @@ fn run(fixture: &str, moment: char) -> Vec<Violation> {
             return check(
                 &Artifact::Plan,
                 Source::Missing,
-                &Context::default(),
+                &Context::EMPTY,
                 Moment::Stage,
             );
         }
@@ -477,16 +477,16 @@ fn run(fixture: &str, moment: char) -> Vec<Violation> {
     let screenshot = EvidenceFile {
         path: "evidence/ac-2-halaman-kontak.png",
         size: 9,
-        content: PNG,
+        content: Some(PNG),
     };
     let log = EvidenceFile {
         path: "evidence/ac-1-output.log",
         size: 3,
-        content: b"ok\n",
+        content: Some(b"ok\n"),
     };
     let evidence: Vec<EvidenceFile<'_>> = match () {
         () if has("evidence-content") => vec![EvidenceFile {
-            content: b"GIF89a",
+            content: Some(b"GIF89a"),
             ..screenshot
         }],
         () if has("too-large") => vec![EvidenceFile {
@@ -538,7 +538,7 @@ fn run(fixture: &str, moment: char) -> Vec<Violation> {
         task_files,
         evidence: &evidence,
         answers,
-        ..Context::default()
+        ..Context::EMPTY
     };
     // The rules that stage and audit apply only to a draft spec.
     let context = if folder == "verification" {
@@ -554,7 +554,9 @@ fn run(fixture: &str, moment: char) -> Vec<Violation> {
         program_exists: &|program| ["npm", "pytest"].contains(&program),
         screenshot_tool: !has("without-tool"),
         recorded_criteria: &[2],
-        working_file: &|path| (path == "src/pages/contact.html").then(|| QUOTED.to_owned()),
+        working_file: &|path| {
+            (path == "src/pages/contact.html").then(|| Redacted(QUOTED.to_owned()))
+        },
     };
     let moment = match moment {
         'W' => Moment::Write(&environment),

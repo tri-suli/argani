@@ -26,25 +26,33 @@ const ROUND_FILES: [&str; 5] = [
 ];
 
 /// A leftover `.tmp-<pid>-<random>` of an atomic write.
-fn is_temporary(path: &str) -> bool {
+pub(super) fn is_temporary(path: &str) -> bool {
     path.rsplit('/')
         .next()
         .and_then(|name| name.strip_prefix(".tmp-")?.split_once('-'))
         .is_some_and(|(process, random)| positive(process).is_some() && !random.is_empty())
 }
 
+/// What `revise` moves into `revisions/<n>/`, and the note it writes there.
+fn is_moved(path: &str) -> bool {
+    matches!(path, "needs-human.md" | "handover.md" | "revise-note.md")
+        || Artifact::from_path(path).is_some()
+        || is_round_file(path)
+        || is_temporary(path)
+}
+
+fn is_round_file(path: &str) -> bool {
+    round_file(path)
+        .is_some_and(|(_, file)| ROUND_FILES.contains(&file) || file.starts_with("evidence/"))
+}
+
 fn is_known(path: &str) -> bool {
-    let in_round = round_file(path)
-        .is_some_and(|(_, file)| ROUND_FILES.contains(&file) || file.starts_with("evidence/"));
     // A revision holds the documents it moved, under their own names, and its note.
     let in_revision = path
         .strip_prefix("revisions/")
         .and_then(|rest| rest.split_once('/'))
-        .is_some_and(|(number, rest)| {
-            positive(number).is_some()
-                && (rest == "revise-note.md" || !rest.starts_with("revisions/") && is_known(rest))
-        });
-    in_round
+        .is_some_and(|(number, rest)| positive(number).is_some() && is_moved(rest));
+    is_round_file(path)
         || in_revision
         || path.starts_with("notes/")
         || OTHER_FILES.contains(&path)

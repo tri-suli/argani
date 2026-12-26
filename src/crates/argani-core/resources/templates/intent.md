@@ -17,7 +17,7 @@ Date: <YYYY-MM-DD>
 - <batasan>
 
 ## Acceptance criteria
-1. [ ] <klaim>
+1. [ ] <klaim yang bisa diverifikasi>
 
 ## Out of scope
 - <yang tidak dikerjakan>

@@ -8,9 +8,11 @@ use super::violation::Report;
 use super::{Context, Moment};
 
 const CHANGES: &str = "Changes";
+/// The files that a spec check may change.
+const COPIED: [&str; 2] = ["spec.md", "verification.md"];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Cause {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cause {
     Spec,
     Implementation,
 }
@@ -23,16 +25,14 @@ pub(super) fn check(
     report: &mut Report,
 ) {
     let round = round.to_string();
-    if !matches!(document.head_values("Round").as_slice(), [(_, value)] if *value == round) {
+    let written = document.head_values("Round");
+    if !matches!(written.as_slice(), [(_, value)] if *value == round) {
         report
             .add(key::ROUND_LINE_INVALID)
+            .line(written.last().map(|(line, _)| *line))
             .value("round", round.clone());
     }
-    let cause = match document.head_values("Cause").as_slice() {
-        [(_, "spec")] => Some(Cause::Spec),
-        [(_, "implementation")] => Some(Cause::Implementation),
-        _ => None,
-    };
+    let cause = cause(document);
     let changed = cause.and_then(|cause| changed_files(cause, document));
     let writing = matches!(moment, Moment::Write(_));
     for problem in problems(cause, changed.as_deref(), document, context, writing) {
@@ -49,6 +49,14 @@ pub(super) fn check(
     }
 }
 
+pub(super) fn cause(document: &Document) -> Option<Cause> {
+    match document.head_values("Cause")[..] {
+        [(_, "spec")] => Some(Cause::Spec),
+        [(_, "implementation")] => Some(Cause::Implementation),
+        _ => None,
+    }
+}
+
 /// The files that a lawful `Changed:` names for `cause`.
 fn changed_files(cause: Cause, document: &Document) -> Option<Vec<&str>> {
     let [(_, value)] = document.head_values("Changed")[..] else {
@@ -60,9 +68,7 @@ fn changed_files(cause: Cause, document: &Document) -> Option<Vec<&str>> {
     let mut files: Vec<&str> = value.split(',').map(str::trim).collect();
     files.sort_unstable();
     let repeated = files.windows(2).any(|pair| pair[0] == pair[1]);
-    let known = files
-        .iter()
-        .all(|file| matches!(*file, "spec.md" | "verification.md"));
+    let known = files.iter().all(|file| COPIED.contains(file));
     (known && !repeated).then_some(files)
 }
 
@@ -74,10 +80,12 @@ fn changes_match(cause: Cause, document: &Document) -> bool {
         .collect();
     match cause {
         Cause::Spec => {
-            !lines.is_empty()
-                && lines
+            // Other lines introduce the items or continue one.
+            let changes: Vec<&str> = lines.iter().filter_map(|line| item(&line.text)).collect();
+            !changes.iter().any(|change| is_filler(change))
+                && changes
                     .iter()
-                    .all(|line| item(&line.text).is_some_and(|change| !is_filler(change)))
+                    .any(|change| COPIED.iter().any(|file| change.contains(file)))
         }
         Cause::Implementation => {
             matches!(lines.as_slice(), [only] if only.text.trim() == "None")
@@ -116,11 +124,15 @@ fn problems(
     .collect()
 }
 
-/// The content without its `Status:` line, which a rewrite of the spec resets.
+/// The content without the `Status:` line of its head, which a rewrite of the spec resets.
 fn without_status(content: &str) -> Vec<&str> {
+    let mut head = true;
     content
         .lines()
-        .filter(|line| field(line, "Status").is_none())
+        .filter(|line| {
+            head &= !line.starts_with("## ");
+            !(head && field(line, "Status").is_some())
+        })
         .collect()
 }
 

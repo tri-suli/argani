@@ -29,7 +29,7 @@ const HUMAN_PHRASES: [&str; 10] = [
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Method {
+pub(crate) enum Method {
     Command,
     AgentCheck,
     HumanAction,
@@ -98,13 +98,19 @@ pub(super) fn collapsed(claim: &str) -> String {
     claim.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The number and claim of an `AC-n: <claim>` heading.
+fn numbered_entry(name: &str) -> Option<(u32, &str)> {
+    let (number, claim) = name.strip_prefix("AC-")?.split_once(':')?;
+    Some((positive(number)?, claim))
+}
+
 pub(super) fn entries(document: &Document) -> Vec<Entry<'_>> {
     document
         .sections()
         .filter_map(|(heading, name, body)| {
-            let (number, claim) = name.strip_prefix("AC-")?.split_once(':')?;
+            let (number, claim) = numbered_entry(name)?;
             Some(Entry {
-                number: positive(number)?,
+                number,
                 claim: collapsed(claim),
                 line: heading.number,
                 body,
@@ -115,14 +121,22 @@ pub(super) fn entries(document: &Document) -> Vec<Entry<'_>> {
 
 pub(super) fn check(
     document: &Document,
+    spec: &Document,
     context: &Context<'_>,
     moment: Moment<'_>,
     report: &mut Report,
 ) {
     let entries = entries(document);
     match_intent(&entries, &Document::read(context.intent), report);
-    let spec = Document::read(context.spec);
-    let listed = listed_paths(&spec);
+    for (heading, name, _) in document.sections() {
+        if name.starts_with("AC-") && numbered_entry(name).is_none() {
+            report
+                .add(key::VERIFICATION_ENTRY_MISSING)
+                .line(heading.number)
+                .value("problem", name);
+        }
+    }
+    let listed = listed_paths(spec);
     for entry in &entries {
         reasoning(entry, report);
         verification(entry, context, moment, &listed, report);
@@ -158,9 +172,11 @@ fn match_intent(entries: &[Entry<'_>], intent: &Document, report: &mut Report) {
         }
     }
     for (number, count) in counts {
+        let last = entries.iter().rev().find(|entry| entry.number == number);
         if count != 1 || !claims.contains_key(&number) {
             report
                 .add(key::VERIFICATION_ENTRY_MISSING)
+                .line(last.map(|entry| entry.line))
                 .ac(number)
                 .value("problem", format!("AC-{number}"));
         }
@@ -317,7 +333,7 @@ fn command_entry(
 
 /// The phrase as whole words, in any case.
 fn human_phrase(check: &str) -> Option<&'static str> {
-    let check = check.to_lowercase();
+    let check = collapsed(check).to_lowercase();
     HUMAN_PHRASES.into_iter().find(|phrase| {
         check.match_indices(phrase).any(|(start, _)| {
             let outside = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
@@ -380,6 +396,7 @@ fn human_action(entry: &Entry<'_>, context: &Context<'_>, report: &mut Report) {
 fn listed_paths(spec: &Document) -> BTreeSet<&str> {
     spec.section("Affected areas")
         .into_iter()
+        .filter(|line| !line.code)
         .filter_map(|line| {
             let item = super::shape::item(&line.text)?;
             let path = match item.strip_prefix('`') {

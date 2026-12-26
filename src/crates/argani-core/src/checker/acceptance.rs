@@ -7,9 +7,10 @@ use argani_messages::key;
 use super::artifact::positive;
 use super::document::{CodeBlock, Document, Line, field};
 use super::shape::{is_filler, item};
+use super::task_folder::is_temporary;
 use super::verification::{self, EVIDENCE_KINDS, Method, collapsed, values};
 use super::violation::Report;
-use super::{Context, EvidenceFile, Moment};
+use super::{Context, EvidenceFile, Moment, Redacted};
 
 const DEVIATIONS: &str = "Request deviations";
 const MOST_FILE_BYTES: u64 = 5 * 1024 * 1024;
@@ -100,6 +101,8 @@ struct Recorded<'a> {
     line: usize,
     body: &'a [Line],
     proofs: Vec<Proof<'a>>,
+    /// The kinds of the `Evidence:` lines that name no whole evidence.
+    broken: Vec<&'a str>,
 }
 
 impl<'a> Recorded<'a> {
@@ -120,9 +123,11 @@ pub(super) fn check(
     report: &mut Report,
 ) {
     let round = round.to_string();
-    if !matches!(document.head_values("Round").as_slice(), [(_, value)] if *value == round) {
+    let written = document.head_values("Round");
+    if !matches!(written.as_slice(), [(_, value)] if *value == round) {
         report
             .add(key::ROUND_LINE_INVALID)
+            .line(written.last().map(|(line, _)| *line))
             .value("round", round.clone());
     }
     let verification = Document::read(context.verification);
@@ -156,11 +161,17 @@ pub(super) fn check(
     }
     for (number, count) in counts {
         if count != 1 {
-            report.add(key::ACCEPTANCE_ENTRY_MISSING).ac(number);
+            let last = entries.iter().rev().find(|entry| entry.criterion == number);
+            report
+                .add(key::ACCEPTANCE_ENTRY_MISSING)
+                .line(last.map(|entry| entry.line))
+                .ac(number);
         }
     }
+    stray_headings(document, report);
 
     let mut references = References::new();
+    let mut read = BTreeMap::new();
     for entry in &entries {
         let expected = expected.get(&entry.criterion);
         claim_and_result(entry, expected, report);
@@ -177,7 +188,7 @@ pub(super) fn check(
                 _ => {}
             }
         }
-        quotes(entry, moment, report);
+        quotes(entry, moment, &mut read, report);
         human(entry, expected, context, report);
     }
     files(context.evidence, &references, report);
@@ -189,21 +200,56 @@ fn recorded(document: &Document) -> Vec<Recorded<'_>> {
         .sections()
         .filter_map(|(heading, name, body)| {
             let criterion = positive(name.strip_prefix("AC-")?)?;
-            let proofs = body
-                .iter()
-                .filter(|line| !line.code)
-                .filter_map(|line| {
-                    let value = field(&line.text, "Evidence")?;
-                    proof(value, document.block_after(line.number))
-                })
-                .collect();
+            let mut proofs = Vec::new();
+            let mut broken = Vec::new();
+            for line in body.iter().filter(|line| !line.code) {
+                let Some(value) = field(&line.text, "Evidence") else {
+                    continue;
+                };
+                match proof(value, document.block_after(line.number)) {
+                    Some(proof) => proofs.push(proof),
+                    None => broken.push(value.split_once(' ').map_or(value, |(kind, _)| kind)),
+                }
+            }
             Some(Recorded {
                 criterion,
                 line: heading.number,
                 body,
                 proofs,
+                broken,
             })
         })
+        .collect()
+}
+
+/// Headings that start like an entry but name no criterion.
+fn stray_headings(document: &Document, report: &mut Report) {
+    for (heading, name, _) in document.sections() {
+        if name
+            .strip_prefix("AC-")
+            .is_some_and(|number| positive(number).is_none())
+        {
+            report
+                .add(key::ACCEPTANCE_ENTRY_MISSING)
+                .line(heading.number)
+                .value("ac", name);
+        }
+    }
+}
+
+/// Whether a `Result:` says that the criterion passed.
+fn passed(value: Option<&str>) -> Option<bool> {
+    match value? {
+        "PASS" => Some(true),
+        "FAIL" => Some(false),
+        _ => None,
+    }
+}
+
+pub(super) fn results(document: &Document) -> BTreeMap<u32, bool> {
+    recorded(document)
+        .iter()
+        .filter_map(|entry| Some((entry.criterion, passed(entry.only("Result"))?)))
         .collect()
 }
 
@@ -224,7 +270,7 @@ fn claim_and_result(entry: &Recorded<'_>, expected: Option<&Expected<'_>>, repor
             .is_ok_and(|code| code == 0 || result != Some("PASS")),
         _ => false,
     };
-    if !matches!(result, Some("PASS" | "FAIL")) || !exit_is_lawful {
+    if passed(result).is_none() || !exit_is_lawful {
         report
             .add(key::ACCEPTANCE_RESULT_INVALID)
             .line(entry.line)
@@ -252,16 +298,18 @@ fn missing_evidence(entry: &Recorded<'_>, expected: Option<&Expected<'_>>, repor
         && entry
             .only("Explanation")
             .is_some_and(|text| !text.is_empty());
-    if explained {
-        return;
-    }
-    let required = required(expected);
-    let mut missing: Vec<&str> = required
-        .iter()
-        .copied()
-        .filter(|kind| !entry.proofs.iter().any(|proof| proof.kind() == *kind))
+    let mut missing: Vec<&str> = required(expected)
+        .into_iter()
+        .filter(|kind| !explained && !entry.proofs.iter().any(|proof| proof.kind() == *kind))
         .collect();
-    if entry.proofs.is_empty() && missing.is_empty() {
+    missing.extend(
+        entry
+            .broken
+            .iter()
+            .filter(|kind| !missing.contains(kind))
+            .collect::<Vec<_>>(),
+    );
+    if !explained && entry.proofs.is_empty() && missing.is_empty() {
         missing = EVIDENCE_KINDS.to_vec();
     }
     if !missing.is_empty() {
@@ -293,8 +341,13 @@ fn large_output(entry: &Recorded<'_>, report: &mut Report) {
     }
 }
 
-/// Compares the quotes being recorded with the working directory.
-fn quotes(entry: &Recorded<'_>, moment: Moment<'_>, report: &mut Report) {
+/// Compares the quotes being recorded with the working directory, reading each file once.
+fn quotes<'a>(
+    entry: &Recorded<'a>,
+    moment: Moment<'_>,
+    read: &mut BTreeMap<&'a str, Option<Redacted>>,
+    report: &mut Report,
+) {
     let Moment::Write(environment) = moment else {
         return;
     };
@@ -311,8 +364,12 @@ fn quotes(entry: &Recorded<'_>, moment: Moment<'_>, report: &mut Report) {
         else {
             continue;
         };
-        let matches = (environment.working_file)(path).is_some_and(|file| {
+        let file = read
+            .entry(path)
+            .or_insert_with(|| (environment.working_file)(path));
+        let matches = file.as_ref().is_some_and(|file| {
             let lines: Vec<&str> = file
+                .0
                 .lines()
                 .skip(first - 1)
                 .take(last - first + 1)
@@ -400,8 +457,11 @@ fn is_named_for(path: &str, references: &[Reference]) -> bool {
 }
 
 fn files(evidence: &[EvidenceFile<'_>], references: &References<'_>, report: &mut Report) {
-    let present: BTreeMap<&str, &EvidenceFile<'_>> =
-        evidence.iter().map(|file| (file.path, file)).collect();
+    let present: BTreeMap<&str, &EvidenceFile<'_>> = evidence
+        .iter()
+        .filter(|file| !is_temporary(file.path))
+        .map(|file| (file.path, file))
+        .collect();
     for (path, referred) in references {
         if !present.contains_key(path) {
             for reference in referred {
@@ -430,11 +490,13 @@ fn files(evidence: &[EvidenceFile<'_>], references: &References<'_>, report: &mu
             report.add(key::EVIDENCE_FILE_ORPHAN).value("path", path);
         }
         for reference in referred {
+            // A file the caller could not read is not lawful.
             let (lawful, kind) = if reference.screenshot {
-                let image = file.content.starts_with(PNG) || file.content.starts_with(JPEG);
-                (image, "screenshot")
+                let image = |content: &[u8]| content.starts_with(PNG) || content.starts_with(JPEG);
+                (file.content.is_some_and(image), "screenshot")
             } else {
-                (std::str::from_utf8(file.content).is_ok(), "log")
+                let text = |content| std::str::from_utf8(content).is_ok();
+                (file.content.is_some_and(text), "log")
             };
             if !lawful {
                 report
@@ -463,6 +525,7 @@ fn deviations(document: &Document, round: &str, report: &mut Report) {
         let problem = wrong.map_or_else(|| format!("## {DEVIATIONS}"), |line| line.text.clone());
         report
             .add(key::ACCEPTANCE_DEVIATION_INVALID)
+            .line(wrong.map(|line| line.number))
             .value("round", round)
             .value("problem", problem);
     }

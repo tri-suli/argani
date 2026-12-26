@@ -19,7 +19,7 @@ fn found(content: &str, intent: &str, reasons: &[&str]) -> Vec<Violation> {
     let context = Context {
         intent,
         human_reasons: reasons,
-        ..Context::default()
+        ..Context::EMPTY
     };
     let environment = Environment {
         program_exists: &|program| program == "npm",
@@ -30,6 +30,7 @@ fn found(content: &str, intent: &str, reasons: &[&str]) -> Vec<Violation> {
     let mut report = Report::new("verification.md".to_owned());
     check(
         &Document::read(content),
+        &Document::read(context.spec),
         &context,
         Moment::Write(&environment),
         &mut report,
@@ -77,7 +78,7 @@ fn reports_missing_double_and_unknown_entries() {
     let problems = found(&content, INTENT, &[]);
     assert_eq!(
         keys(&problems),
-        [1, 2, 3, 4].map(|n| ("verification-entry-missing", Some(n)))
+        [Some(1), Some(2), Some(3), Some(4), None, None].map(|n| ("verification-entry-missing", n))
     );
 }
 
@@ -235,7 +236,7 @@ fn finds_the_program_without_running_it() {
         let context = Context {
             intent: "## Acceptance criteria\n1. [ ] One\n2. [ ] Two\n",
             spec: &spec,
-            ..Context::default()
+            ..Context::EMPTY
         };
         let environment = Environment {
             program_exists: &|program| program == "npm",
@@ -248,6 +249,7 @@ fn finds_the_program_without_running_it() {
         let mut report = Report::new("verification.md".to_owned());
         check(
             &Document::read(&content),
+            &Document::read(context.spec),
             &context,
             Moment::Action(&environment),
             &mut report,
@@ -292,5 +294,79 @@ fn wants_the_entries_in_the_order_of_the_criteria() {
     assert_eq!(
         keys(&found(&content, intent, &[])),
         [("verification-order-invalid", Some(1))]
+    );
+}
+
+#[test]
+fn reports_a_heading_that_is_no_entry() {
+    for heading in ["## AC-9", "## AC-03: c", "## AC-0: c", "## AC-x: c"] {
+        let content = entry("AC-1: One", "Method: command\nRun: npm test") + heading + "\n";
+        let found = found(&content, "## Acceptance criteria\n1. [ ] One\n", &[]);
+        assert_eq!(found.len(), 1, "{heading}");
+        assert_eq!(found[0].key.name(), "verification-entry-missing");
+        assert!(
+            found[0]
+                .message(argani_messages::Language::En)
+                .contains(&heading[3..])
+        );
+    }
+}
+
+#[test]
+fn finds_a_phrase_across_double_spaces() {
+    let body = "Method: agent-check\nCheck: diuji secara  manual\nEvidence: log";
+    assert_eq!(of(body), [("ac-check-names-human", Some(1))]);
+}
+
+#[test]
+fn lists_no_path_from_a_code_block() {
+    let context = Context {
+        intent: "## Acceptance criteria\n1. [ ] One\n",
+        spec: "## Affected areas\n```\n- tools/x.sh\n```\n",
+        ..Context::EMPTY
+    };
+    let environment = Environment {
+        program_exists: &|_| false,
+        screenshot_tool: true,
+        recorded_criteria: &[],
+        working_file: &|_| None,
+    };
+    let content = entry("AC-1: One", "Method: command\nRun: tools/x.sh");
+    let mut report = Report::new("verification.md".to_owned());
+    check(
+        &Document::read(&content),
+        &Document::read(context.spec),
+        &context,
+        Moment::Action(&environment),
+        &mut report,
+    );
+    assert_eq!(keys(&report.found), [("ac-command-not-found", Some(1))]);
+}
+
+#[test]
+fn knows_all_ten_phrases_and_wants_steps() {
+    for phrase in [
+        "oleh Manusia",
+        "Manusia memeriksa",
+        "Manusia menguji",
+        "secara manual",
+        "diperiksa manual",
+        "by a human",
+        "a human checks",
+        "human verifies",
+        "manually",
+        "by hand",
+    ] {
+        let body = format!("Method: agent-check\nCheck: {phrase}\nEvidence: log");
+        assert_eq!(of(&body), [("ac-check-names-human", Some(1))], "{phrase}");
+    }
+    let empty = HUMAN.replace(
+        "Steps: jalankan sudo systemctl restart app, lalu buka /health",
+        "Steps:",
+    );
+    assert_eq!(of(&empty), [("ac-human-action-invalid", Some(1))]);
+    assert_eq!(
+        of(&HUMAN.replace("privileged-access", "external-device")),
+        []
     );
 }

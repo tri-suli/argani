@@ -24,7 +24,10 @@ pub(super) fn decision(document: &Document, report: &mut Report) {
         ([(line, value)], Some(second)) if *line == second.number && positive(value).is_some()
     );
     if !lawful {
-        report.add(key::ROUND_LINE_INVALID).value("round", "<N>");
+        report
+            .add(key::ROUND_LINE_INVALID)
+            .line(second.map(|line| line.number))
+            .value("round", "<N>");
     }
     if questions::check(document, report) == 0 && escalated {
         report.add(key::ESCALATE_QUESTION_MISSING);

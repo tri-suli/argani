@@ -1,5 +1,5 @@
 use super::{Context, Document, EvidenceFile, JPEG, Moment, PNG, Report, check};
-use crate::checker::{Environment, HumanAnswer, Violation};
+use crate::checker::{Environment, HumanAnswer, Redacted, Violation};
 
 const VERIFICATION: &str = "## AC-1: One\n### Verification\nMethod: command\nRun: npm test\n\
     ## AC-2: Two\n### Verification\nMethod: agent-check\nCheck: x\nEvidence: quote, screenshot\n\
@@ -19,7 +19,7 @@ const ANSWER: HumanAnswer<'static> = HumanAnswer {
 const SCREENSHOT: EvidenceFile<'static> = EvidenceFile {
     path: "evidence/ac-2-page.png",
     size: 8,
-    content: PNG,
+    content: Some(PNG),
 };
 
 fn document(entries: [&str; 4]) -> String {
@@ -40,13 +40,13 @@ fn found(
         verification: VERIFICATION,
         evidence,
         answers,
-        ..Context::default()
+        ..Context::EMPTY
     };
     let environment = Environment {
         program_exists: &|_| true,
         screenshot_tool: true,
         recorded_criteria: &[2],
-        working_file: &|path| (path == "a b.html").then(|| "one\ntwo\n".to_owned()),
+        working_file: &|path| (path == "a b.html").then(|| Redacted("one\ntwo\n".to_owned())),
     };
     let mut report = Report::new("review/round-1/acceptance.md".to_owned());
     check(
@@ -82,12 +82,12 @@ fn takes_a_log_where_the_verification_asks_for_one() {
     let log = [EvidenceFile {
         path: "evidence/ac-2-run.log",
         size: 2,
-        content: b"ok",
+        content: Some(b"ok"),
     }];
     let context = Context {
         verification: &verification,
         evidence: &log,
-        ..Context::default()
+        ..Context::EMPTY
     };
     let content =
         "Round: 1\n## AC-2\nClaim: Two\nResult: PASS\nEvidence: log evidence/ac-2-run.log\n";
@@ -257,10 +257,14 @@ fn reports_every_fault_of_the_evidence_folder_at_once() {
         content,
     };
     let files = [
-        file("evidence/ac-2-halaman-kontak.png", 6 * 1024 * 1024, JPEG),
-        file("evidence/Screenshot 1.PNG", 1, PNG),
-        file("evidence/ac-3-catatan.log", 1, b"x"),
-        file("evidence/ac-1-output.log", 2, b"\xff\xfe"),
+        file(
+            "evidence/ac-2-halaman-kontak.png",
+            6 * 1024 * 1024,
+            Some(JPEG),
+        ),
+        file("evidence/Screenshot 1.PNG", 1, Some(PNG)),
+        file("evidence/ac-3-catatan.log", 1, Some(b"x")),
+        file("evidence/ac-1-output.log", 2, Some(b"\xff\xfe")),
     ];
     let violations = found(&content, &files, &[ANSWER]);
     let reported: Vec<(&str, String)> = violations
@@ -328,7 +332,7 @@ fn limits_the_output_block_and_asks_for_the_log() {
     let log = EvidenceFile {
         path: "evidence/ac-1-output.log",
         size: 300 * 1024,
-        content: b"x",
+        content: Some(b"x"),
     };
     let logged = "\nEvidence: log evidence/ac-1-output.log";
     let too_large = [("evidence-output-too-large", Some(1))];
@@ -394,4 +398,130 @@ fn wants_items_under_request_deviations() {
             "{body}"
         );
     }
+}
+
+#[test]
+fn passes_over_a_leftover_of_an_atomic_write() {
+    let leftover = EvidenceFile {
+        path: "evidence/.tmp-1-ab",
+        size: 9 * 1024 * 1024,
+        content: Some(b"\xff"),
+    };
+    let content = document([COMMAND, CHECKED, THIRD, HUMAN]);
+    assert_eq!(found(&content, &[SCREENSHOT, leftover], &[ANSWER]), []);
+}
+
+#[test]
+fn reports_a_heading_that_is_no_entry() {
+    for heading in ["## AC-03", "## AC-0", "## AC-x", "## AC-1: One"] {
+        let content = document([COMMAND, CHECKED, THIRD, HUMAN]) + heading + "\n";
+        let found = found(&content, &[SCREENSHOT], &[ANSWER]);
+        assert!(
+            found.iter().any(
+                |violation| violation.key.name() == "acceptance-entry-missing"
+                    && !violation.message(argani_messages::Language::En).is_empty()
+            ),
+            "{heading}"
+        );
+    }
+}
+
+#[test]
+fn reports_a_broken_evidence_line_beside_a_lawful_one() {
+    for broken in [
+        "video x",
+        "quote a:9-1",
+        "screenshot evidence/ac-1-a.png - b",
+    ] {
+        let entry = COMMAND.replace(
+            "Evidence: output",
+            &format!("Evidence: {broken}\nEvidence: output"),
+        );
+        assert_eq!(with(1, &entry), [("evidence-missing", Some(1))], "{broken}");
+    }
+}
+
+#[test]
+fn reads_each_quoted_file_once() {
+    let read = std::cell::Cell::new(0);
+    let entry = CHECKED.replace(
+        "Evidence: screenshot",
+        "Evidence: quote a b.html:1\n~~~\none\n~~~\nEvidence: screenshot",
+    );
+    let content = document([COMMAND, &entry, THIRD, HUMAN]);
+    let context = Context {
+        verification: VERIFICATION,
+        evidence: &[SCREENSHOT],
+        answers: &[ANSWER],
+        ..Context::EMPTY
+    };
+    let environment = Environment {
+        program_exists: &|_| true,
+        screenshot_tool: true,
+        recorded_criteria: &[2],
+        working_file: &|_| {
+            read.set(read.get() + 1);
+            Some(Redacted("one\ntwo\n".to_owned()))
+        },
+    };
+    let mut report = Report::new("acceptance.md".to_owned());
+    check(
+        1,
+        &Document::read(&content),
+        &context,
+        Moment::Write(&environment),
+        &mut report,
+    );
+    assert_eq!((report.found.len(), read.get()), (0, 1));
+}
+
+#[test]
+fn accepts_each_size_limit_and_refuses_one_byte_more() {
+    let output = |bytes: usize| {
+        let block = format!("{}\n~~~", "x".repeat(bytes - 1));
+        document([&COMMAND.replace("ok\n~~~", &block), CHECKED, THIRD, HUMAN])
+    };
+    assert_eq!(found(&output(200 * 1024), &[SCREENSHOT], &[ANSWER]), []);
+    assert_eq!(
+        keys(&found(&output(200 * 1024 + 1), &[SCREENSHOT], &[ANSWER])),
+        [("evidence-output-too-large", Some(1))]
+    );
+    let whole = document([COMMAND, CHECKED, THIRD, HUMAN]);
+    let sized = |size| EvidenceFile { size, ..SCREENSHOT };
+    assert_eq!(found(&whole, &[sized(5 * 1024 * 1024)], &[ANSWER]), []);
+    assert_eq!(
+        keys(&found(&whole, &[sized(5 * 1024 * 1024 + 1)], &[ANSWER])),
+        [("evidence-file-too-large", None)]
+    );
+    let photo = EvidenceFile {
+        content: Some(JPEG),
+        ..SCREENSHOT
+    };
+    assert_eq!(found(&whole, &[photo], &[ANSWER]), []);
+}
+
+#[test]
+fn reads_the_answer_of_the_same_criterion_and_method_alone() {
+    let other = |criterion| HumanAnswer {
+        criterion,
+        ..ANSWER
+    };
+    // An answer for another criterion asks for no entry of this one and proves nothing for it.
+    let waiting = document([COMMAND, CHECKED, THIRD, ""]);
+    assert_eq!(found(&waiting, &[SCREENSHOT], &[other(3)]), []);
+    let whole = document([COMMAND, CHECKED, THIRD, HUMAN]);
+    assert!(
+        keys(&found(&whole, &[SCREENSHOT], &[other(3)]))
+            .contains(&("evidence-human-mismatch", Some(4)))
+    );
+    // An answer recorded for a command does not make human evidence lawful there.
+    let entry = format!(
+        "{}\nEvidence: human 2\n~~~\nbroken\n~~~",
+        COMMAND.replace("PASS", "FAIL")
+    );
+    let content = document([&entry, CHECKED, THIRD, HUMAN]);
+    assert_eq!(
+        keys(&found(&content, &[SCREENSHOT], &[ANSWER, other(1)])),
+        [("evidence-human-mismatch", Some(1))]
+    );
 }

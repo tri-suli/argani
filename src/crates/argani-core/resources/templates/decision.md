@@ -1,5 +1,5 @@
-APPROVE <alasan>
-Round: <N>
+<APPROVE|ESCALATE> <alasan keputusan>
+Round: <nomor ronde ini>
 
 ## Summary
 <checklist yang lulus, hasil verifikasi proyek, hasil AC, risiko sisa>

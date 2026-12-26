@@ -9,6 +9,7 @@ mod document;
 mod intent;
 mod plain;
 mod questions;
+mod reading;
 mod returns;
 mod review;
 mod shape;
@@ -25,6 +26,23 @@ mod corpus {
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+impl Context<'_> {
+    /// A context with nothing in it, for tests to fill in.
+    pub(super) const EMPTY: Self = Context {
+        intent: "",
+        spec: "",
+        verification: "",
+        spec_before: None,
+        verification_before: None,
+        task_files: &[],
+        criteria_limit: DEFAULT_CRITERIA_LIMIT,
+        human_reasons: &[],
+        evidence: &[],
+        answers: &[],
+    };
+}
+
 use argani_messages::{Key, key};
 
 use document::Document;
@@ -36,6 +54,12 @@ pub use task_folder::{time_limit, unknown_files};
 pub use template::template;
 pub use violation::Violation;
 
+pub const DEFAULT_CRITERIA_LIMIT: u32 = 10;
+
+/// Text of a working file with its secrets already redacted. Only the redaction of this crate can
+/// make one, so that unredacted text cannot be compared with recorded evidence.
+pub struct Redacted(pub(crate) String);
+
 /// The content of the file to check, as the caller found it.
 #[derive(Clone, Copy, Debug)]
 pub enum Source<'a> {
@@ -45,7 +69,7 @@ pub enum Source<'a> {
 }
 
 /// What a rule needs besides the file itself. Each rule reads only its own fields.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct Context<'a> {
     /// `intent.md`, or empty.
     pub intent: &'a str,
@@ -59,8 +83,8 @@ pub struct Context<'a> {
     pub verification_before: Option<&'a str>,
     /// Every file of the task folder, relative with `/` separators.
     pub task_files: &'a [&'a str],
-    /// Criteria limit of the project; `None` means the default.
-    pub criteria_limit: Option<u32>,
+    /// Criteria limit of the project, [`DEFAULT_CRITERIA_LIMIT`] when it sets none.
+    pub criteria_limit: u32,
     /// Reasons for `human-action` that the project configuration adds.
     pub human_reasons: &'a [&'a str],
     /// The files of `evidence/` of the round.
@@ -75,8 +99,8 @@ pub struct EvidenceFile<'a> {
     /// Relative to the round folder, such as `evidence/ac-1-output.log`.
     pub path: &'a str,
     pub size: u64,
-    /// Only read at [`Moment::Write`] and [`Moment::Audit`].
-    pub content: &'a [u8],
+    /// Needed at [`Moment::Write`] and [`Moment::Audit`], where `None` means unreadable.
+    pub content: Option<&'a [u8]>,
 }
 
 /// The result a human gave for one criterion in one Needs human visit.
@@ -99,7 +123,7 @@ pub struct Environment<'a> {
     /// Criteria whose quotes are being recorded now.
     pub recorded_criteria: &'a [u32],
     /// A file of the working directory, redacted as recorded evidence is.
-    pub working_file: &'a dyn Fn(&str) -> Option<String>,
+    pub working_file: &'a dyn Fn(&str) -> Option<Redacted>,
 }
 
 /// When the checker runs; some rules apply only at some of these.
@@ -149,8 +173,9 @@ pub fn check(
             approvable::check(Gate::Spec, &document, context, moment, &mut report);
         }
         Artifact::Verification => {
-            draft = approvable::is_draft(&Document::read(context.spec));
-            verification::check(&document, context, moment, &mut report);
+            let spec = Document::read(context.spec);
+            draft = approvable::is_draft(&spec);
+            verification::check(&document, &spec, context, moment, &mut report);
         }
         Artifact::Plan => {}
         Artifact::Build => plain::build(&document, &mut report),

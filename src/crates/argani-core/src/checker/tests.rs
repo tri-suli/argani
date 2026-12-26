@@ -58,11 +58,18 @@ fn filled(artifact: &Artifact) -> String {
         ("<judul>", "Halaman kontak"),
         ("<low|medium|high>", "low"),
         ("<YYYY-MM-DD>", "2026-12-03"),
-        ("<klaim>", "Halaman kontak ada"),
-        ("<perintah>", "npm test"),
-        ("<N>", "1"),
-        ("<n>", "1"),
-        ("<bagian atau AC-n>", "AC-1"),
+        ("<klaim yang bisa diverifikasi>", "Halaman kontak ada"),
+        ("<klaim persis dari intent>", "Halaman kontak ada"),
+        ("<perintah verifikasi AC ini>", "npm test"),
+        ("<nomor ronde ini>", "1"),
+        ("<nomor pengembalian ini>", "1"),
+        ("<APPROVE|ESCALATE>", "APPROVE"),
+        ("<PASS|CHANGES>", "CHANGES"),
+        ("<spec|implementation>", "spec"),
+        ("<berkas yang berubah, atau none>", "verification.md"),
+        ("<berkas yang berubah>", "verification.md"),
+        ("<nama berkas hulu>", "spec.md"),
+        ("<path:baris temuan>", "a.html:1"),
     ] {
         content = content.replace(placeholder, value);
     }
@@ -86,7 +93,7 @@ fn every_template_passes_once_filled_in() {
         spec_before: Some(&spec),
         verification_before: Some(&before),
         task_files: &["intent.md"],
-        ..Context::default()
+        ..Context::EMPTY
     };
     let environment = environment();
     for artifact in every_artifact() {
@@ -106,11 +113,8 @@ fn every_template_passes_once_filled_in() {
 #[test]
 fn every_template_left_unfilled_is_refused() {
     for artifact in every_artifact() {
-        // Review files have no placeholder rule: the hook and the verdict rules judge them.
-        if matches!(artifact, Artifact::Review { .. }) {
-            continue;
-        }
-        let found = at_stage(&artifact, template(&artifact), &Context::default());
+        // A verdict file is refused by the line that still offers both words.
+        let found = at_stage(&artifact, template(&artifact), &Context::EMPTY);
         assert!(!found.is_empty(), "{artifact:?}");
     }
 }
@@ -123,7 +127,7 @@ fn reports_a_missing_or_unreadable_file_alone() {
         (Source::Unreadable, "file-unreadable"),
         (Source::Bytes(b"# Plan: \xff"), "file-unreadable"),
     ] {
-        let found = check(&Artifact::Plan, source, &Context::default(), Moment::Stage);
+        let found = check(&Artifact::Plan, source, &Context::EMPTY, Moment::Stage);
         assert_eq!(keys(&found), [rule]);
         assert!(found[0].message(Language::En).starts_with("plan.md"));
     }
@@ -136,7 +140,7 @@ fn reports_every_broken_rule_at_once_in_the_project_language() {
         .replace("Risk: low\n", "")
         .replace("## Problem", "## Masalah")
         .replace("=== END OF INTENT ===", "");
-    let found = at_stage(&Artifact::Intent, &content, &Context::default());
+    let found = at_stage(&Artifact::Intent, &content, &Context::EMPTY);
     assert_eq!(
         keys(&found),
         ["closing-line-missing", "section-missing", "risk-invalid"]
@@ -151,7 +155,7 @@ fn reports_every_broken_rule_at_once_in_the_project_language() {
 #[test]
 fn wants_the_checkbox_and_the_title_of_the_kind() {
     let intent = text("intent/valid-contact-page.md");
-    let context = Context::default();
+    let context = Context::EMPTY;
     for (old, new, rule) in [
         ("2. [ ] ", "2. ", "ac-shape-invalid"),
         (
@@ -173,7 +177,7 @@ fn wants_the_checkbox_and_the_title_of_the_kind() {
 #[test]
 fn does_not_read_a_heading_inside_a_code_block() {
     let content = text("spec/invalid-summary-only-in-code-block.md");
-    let found = at_stage(&Artifact::Spec, &content, &Context::default());
+    let found = at_stage(&Artifact::Spec, &content, &Context::EMPTY);
     assert_eq!(keys(&found), ["section-missing"]);
 }
 
@@ -181,7 +185,7 @@ fn does_not_read_a_heading_inside_a_code_block() {
 #[test]
 fn refuses_front_matter_and_placeholders_but_not_other_angle_brackets() {
     let intent = |name: &str| {
-        let found = at_stage(&Artifact::Intent, &text(name), &Context::default());
+        let found = at_stage(&Artifact::Intent, &text(name), &Context::EMPTY);
         keys(&found)
     };
     assert!(intent("intent/invalid-front-matter.md").contains(&"title-invalid"));
@@ -193,11 +197,7 @@ fn refuses_front_matter_and_placeholders_but_not_other_angle_brackets() {
         round: 1,
         checklist: "ux".to_owned(),
     };
-    let found = at_stage(
-        &review,
-        &text("review/valid-changes.md"),
-        &Context::default(),
-    );
+    let found = at_stage(&review, &text("review/valid-changes.md"), &Context::EMPTY);
     assert_eq!(found, []);
 }
 
@@ -213,7 +213,7 @@ fn accepts_the_lawful_intent_and_wants_its_risk() {
             "2. [ ] Halaman kontak memakai tata letak situs",
             "2. [x] Logo tampil di kepala halaman",
         );
-    let context = Context::default();
+    let context = Context::EMPTY;
     assert_eq!(at_stage(&Artifact::Intent, &intent, &context), []);
     let without = intent.replace("Risk: low\n", "");
     assert_eq!(
@@ -234,7 +234,7 @@ fn names_the_criterion_that_holds_its_verification() {
         "Formulir kontak mengirim pesan ke alamat proyek",
         "Total dibulatkan ke dua desimal — verify: npm test -- totals",
     );
-    let found = at_stage(&Artifact::Intent, &content, &Context::default());
+    let found = at_stage(&Artifact::Intent, &content, &Context::EMPTY);
     assert_eq!(keys(&found), ["ac-verify-in-intent"]);
     assert_eq!(found[0].ac, Some(1));
     assert!(found[0].message(Language::En).starts_with("AC-1 "));
@@ -253,14 +253,14 @@ fn limits_the_criteria_to_the_project_limit() {
     let found = |count, criteria_limit| {
         let context = Context {
             criteria_limit,
-            ..Context::default()
+            ..Context::EMPTY
         };
         at_stage(&Artifact::Intent, &intent(count), &context)
     };
-    assert_eq!(found(10, None), []);
-    assert_eq!(found(5, Some(5)), []);
-    assert_eq!(keys(&found(6, Some(5))), ["ac-count-over-limit"]);
-    let message = found(11, None)[0].message(Language::En);
+    assert_eq!(found(10, 10), []);
+    assert_eq!(found(5, 5), []);
+    assert_eq!(keys(&found(6, 5)), ["ac-count-over-limit"]);
+    let message = found(11, 10)[0].message(Language::En);
     assert!(
         message.contains("11") && message.contains("10"),
         "{message}"
@@ -270,7 +270,7 @@ fn limits_the_criteria_to_the_project_limit() {
 // req: FR-ART-007 AC 1, FR-ART-007 AC 2, FR-ART-009 AC 1, FR-ART-010 AC 1, FR-ART-010 AC 2
 #[test]
 fn refuses_the_retired_sections_and_keeps_fences_apart() {
-    let context = Context::default();
+    let context = Context::EMPTY;
     for (artifact, name) in [
         (Artifact::Spec, "spec/invalid-criteria-mapping.md"),
         (Artifact::Plan, "plan/invalid-proof-section.md"),
@@ -289,7 +289,7 @@ fn refuses_the_retired_sections_and_keeps_fences_apart() {
     let intent = text("intent/valid-contact-page.md");
     let context = Context {
         intent: &intent,
-        ..Context::default()
+        ..Context::EMPTY
     };
     let verification = text("verification/valid-command-and-agent-check.md");
     let heading = "## AC-2: Halaman kontak memakai tata letak situs";
@@ -304,7 +304,7 @@ fn refuses_the_retired_sections_and_keeps_fences_apart() {
 // req: FR-ART-015 AC 2
 #[test]
 fn allows_three_questions_and_refuses_four() {
-    let context = Context::default();
+    let context = Context::EMPTY;
     let three = text("intent/valid-three-questions.md");
     assert_eq!(at_stage(&Artifact::Intent, &three, &context), []);
     let four = text("intent/invalid-four-questions.md");
@@ -321,7 +321,7 @@ fn judges_the_status_and_the_return_line_of_an_approvable_file() {
     let found = |content: &str, task_files: &[&str], writing: bool| {
         let context = Context {
             task_files,
-            ..Context::default()
+            ..Context::EMPTY
         };
         let environment = environment();
         let moment = if writing {
@@ -380,17 +380,14 @@ fn judges_the_status_and_the_return_line_of_an_approvable_file() {
 fn applies_the_limits_of_an_approved_document_only_while_it_is_written_or_accepted() {
     let intent = text("intent/invalid-eleven-criteria.md")
         .replace("Status: draft", "Status: approved by argani on 2026-12-03");
-    assert_eq!(
-        at_stage(&Artifact::Intent, &intent, &Context::default()),
-        []
-    );
+    assert_eq!(at_stage(&Artifact::Intent, &intent, &Context::EMPTY), []);
     let verification = text("verification/invalid-human-reason.md");
     let lawful_intent = text("intent/valid-contact-page.md");
     let spec = "Status: approved by argani on 2026-12-03\n";
     let context = Context {
         intent: &lawful_intent,
         spec,
-        ..Context::default()
+        ..Context::EMPTY
     };
     assert_eq!(
         at_stage(&Artifact::Verification, &verification, &context),
@@ -501,7 +498,7 @@ fn survives_broken_and_very_long_content() {
             verification: &text,
             spec_before: Some(&text),
             verification_before: Some(&text),
-            ..Context::default()
+            ..Context::EMPTY
         };
         for artifact in every_artifact() {
             check(
@@ -512,4 +509,289 @@ fn survives_broken_and_very_long_content() {
             );
         }
     }
+}
+
+/// The verification and the acceptance of `claim`, as the second criterion.
+fn with_claim(claim: &str) -> (String, String, String) {
+    let old = "Halaman kontak memakai tata letak situs";
+    (
+        text("intent/valid-contact-page.md").replace(old, claim),
+        text("verification/valid-command-and-agent-check.md").replace(old, claim),
+        text("acceptance/valid-command-and-agent-check.md").replace(old, claim),
+    )
+}
+
+#[test]
+fn lets_a_claim_hold_any_angle_brackets() {
+    for claim in [
+        "Judul halaman berbunyi Halaman <N>",
+        "CLI mencetak bantuan untuk <perintah>",
+        "Halaman memuat <prosa> apa adanya",
+    ] {
+        let (intent, verification, acceptance) = with_claim(claim);
+        for (artifact, content) in [
+            (Artifact::Verification, &verification),
+            (Artifact::Acceptance { round: 1 }, &acceptance),
+        ] {
+            let context = Context {
+                intent: &intent,
+                verification: &verification,
+                ..Context::EMPTY
+            };
+            let found = at_stage(&artifact, content, &context);
+            assert!(!keys(&found).contains(&"placeholder-left"), "{claim}");
+        }
+    }
+    let spec = text("spec/valid-contact-page.md").replace(
+        "## Approach\n",
+        "## Approach\nOpsi --output <path> dan <N>.\n",
+    );
+    let found = at_stage(&Artifact::Spec, &spec, &Context::EMPTY);
+    assert_eq!(keys(&found), [""; 0]);
+}
+
+// req: NFR-ART-005
+#[test]
+fn refuses_every_template_of_a_verdict_left_as_it_is() {
+    for (artifact, rule) in [
+        (
+            Artifact::Review {
+                round: 1,
+                checklist: "code".to_owned(),
+            },
+            "verdict-invalid",
+        ),
+        (Artifact::Decision, "verdict-invalid"),
+        (Artifact::SpecCheck { round: 1 }, "spec-check-invalid"),
+    ] {
+        let found = at_stage(&artifact, template(&artifact), &Context::EMPTY);
+        assert!(
+            keys(&found).contains(&rule),
+            "{artifact:?}: {:?}",
+            keys(&found)
+        );
+    }
+}
+
+#[test]
+fn does_not_drop_a_criterion_written_as_code() {
+    let intent = text("intent/valid-contact-page.md");
+    let criteria = "1. [ ] Formulir kontak mengirim pesan ke alamat proyek\n2. [ ] Halaman kontak memakai tata letak situs\n";
+    for written in [
+        format!("```\n{criteria}```\n"),
+        "\n    1. [ ] a\n    2. [ ] b\n".to_owned(),
+    ] {
+        let content = intent.replace(criteria, &written);
+        let found = at_stage(&Artifact::Intent, &content, &Context::EMPTY);
+        assert!(keys(&found).contains(&"ac-shape-invalid"), "{written}");
+    }
+}
+
+#[test]
+fn wants_at_least_one_criterion() {
+    let content = text("intent/valid-contact-page.md")
+        .replace(
+            "1. [ ] Formulir kontak mengirim pesan ke alamat proyek\n",
+            "",
+        )
+        .replace("2. [ ] Halaman kontak memakai tata letak situs\n", "");
+    let found = at_stage(&Artifact::Intent, &content, &Context::EMPTY);
+    assert_eq!(keys(&found), ["ac-numbering-invalid"]);
+    assert_eq!(
+        found[0].message(Language::En),
+        "Acceptance criteria must be numbered 1 to n in order (got -). Renumber them."
+    );
+    assert_eq!(
+        found[0].message(Language::Id),
+        "AC harus bernomor 1 sampai n berurutan (didapat -). Nomori ulang."
+    );
+}
+
+#[test]
+fn reads_comments_as_commonmark_does() {
+    let intent = text("intent/valid-contact-page.md");
+    // An opening that never closes within its paragraph is text, so it hides no heading.
+    let hidden = intent.replace(
+        "## Problem\n",
+        "## Problem\nx <!-- y\n\n## Pending human verification\n\nz --> w\n",
+    );
+    let found = Document::read(&hidden);
+    assert!(found.has_section("Pending human verification"));
+    // `<!-->` is a whole comment.
+    let short = intent.replace("## Problem\n", "## Problem\n<!-->\n");
+    assert!(Document::read(&short).has_section("Desired outcome"));
+    assert_eq!(at_stage(&Artifact::Intent, &short, &Context::EMPTY), []);
+}
+
+#[test]
+fn holds_a_question_to_its_order_and_to_none_alone() {
+    let intent = text("intent/valid-contact-page.md");
+    let asked = |body: &str| {
+        let content = intent.replace(
+            "## Questions for human\nNone",
+            &format!("## Questions for human\n{body}"),
+        );
+        keys(&at_stage(&Artifact::Intent, &content, &Context::EMPTY))
+    };
+    assert_eq!(
+        asked("Question: a?\nChoice: single\n1. x\n2. y\nContext: b."),
+        ["question-invalid"]
+    );
+    assert_eq!(asked("None\n```\nQuestion: a?\n```"), ["question-invalid"]);
+    for context in [
+        "Format ada, e.g. png vs. jpeg. Batasnya approx. 80 persen. Pilih satu.",
+        "Lihat hlm. 3 di panduan. Dua. Tiga.",
+    ] {
+        assert_eq!(asked(&format!("Question: a?\nContext: {context}")), [""; 0]);
+    }
+}
+
+#[test]
+fn ignores_code_the_body_status_and_year_zero() {
+    let dated = text("spec/valid-contact-page.md").replace("2026-12-03", "0000-01-01");
+    let found = at_stage(&Artifact::Spec, &dated, &Context::EMPTY);
+    assert_eq!(keys(&found), ["date-invalid"]);
+}
+
+#[test]
+fn keeps_no_request_in_a_revision() {
+    for file in [
+        "revisions/1/request.md",
+        "revisions/1/cancel.md",
+        "revisions/1/task.json",
+    ] {
+        assert_eq!(super::unknown_files(&[file]).len(), 1, "{file}");
+    }
+}
+
+#[test]
+fn names_the_line_when_there_is_one() {
+    let context = Context::EMPTY;
+    let line_of = |content: &str, rule: &str| {
+        let found = at_stage(&Artifact::Intent, content, &context);
+        found
+            .iter()
+            .find(|violation| violation.key.name() == rule)
+            .and_then(|violation| violation.line)
+    };
+    let intent = text("intent/valid-contact-page.md");
+    for (old, new, rule) in [
+        ("Status: draft", "Status: ready", "status-invalid"),
+        ("Risk: low", "Risk: none", "risk-invalid"),
+        ("Date: 2026-12-03", "Date: soon", "date-invalid"),
+        ("# Intent:", "# Spec:", "title-invalid"),
+        ("2. [ ] Halaman", "3. [ ] Halaman", "ac-numbering-invalid"),
+    ] {
+        let content = intent.replace(old, new);
+        let at = content
+            .lines()
+            .position(|line| line.starts_with(new.split('\n').next().unwrap_or(new)));
+        assert_eq!(line_of(&content, rule), at.map(|at| at + 1), "{rule}");
+    }
+}
+
+/// What the shape of one kind of artifact asks for and forbids, written out from the PRD.
+#[test]
+fn holds_every_kind_to_its_shape() {
+    let gate = |gate| Artifact::Return { gate, number: 1 };
+    let review = Artifact::Review {
+        round: 1,
+        checklist: "code".to_owned(),
+    };
+    let table: [(Artifact, &[&str], &[&str]); 11] = [
+        (
+            Artifact::Intent,
+            &[
+                "Problem",
+                "Desired outcome",
+                "Affected users and systems",
+                "Constraints",
+                "Acceptance criteria",
+                "Out of scope",
+                "Open questions",
+                "Questions for human",
+            ],
+            &[],
+        ),
+        (
+            Artifact::Spec,
+            &[
+                "Summary",
+                "Approach",
+                "Affected areas",
+                "Flagged concerns",
+                "Open questions carried forward",
+                "Questions for human",
+                "Out of scope",
+            ],
+            &["Acceptance criteria mapping"],
+        ),
+        (Artifact::Verification, &[], &[]),
+        (
+            Artifact::Plan,
+            &["Files that change", "Order of work", "Risks"],
+            &["Proof"],
+        ),
+        (
+            Artifact::Build,
+            &[
+                "What was done",
+                "Verification output",
+                "Deviations from plan",
+                "Questions for human",
+            ],
+            &["Pending human verification"],
+        ),
+        (
+            Artifact::Decision,
+            &["Summary", "Questions for human"],
+            &["Human verification before merge"],
+        ),
+        (review, &[], &[]),
+        (Artifact::Acceptance { round: 1 }, &[], &[]),
+        (Artifact::SpecCheck { round: 1 }, &["Changes"], &[]),
+        (gate(Gate::Intent), &["Problems"], &[]),
+        (gate(Gate::Spec), &["Problems"], &[]),
+    ];
+    let context = Context::EMPTY;
+    for (artifact, required, forbidden) in table {
+        let content = filled(&artifact);
+        let found = |content: &str| keys(&at_stage(&artifact, content, &context));
+        for section in required {
+            let without = content.replace(&format!("## {section}\n"), "## Lain\n");
+            assert!(
+                found(&without).contains(&"section-missing"),
+                "{artifact:?} {section}"
+            );
+        }
+        for section in forbidden {
+            let with = content.replace("\n=== END OF", &format!("\n## {section}\n\n=== END OF"));
+            assert!(
+                found(&with).contains(&"section-forbidden"),
+                "{artifact:?} {section}"
+            );
+        }
+        if content.starts_with("# ") {
+            let renamed = content.replacen("# ", "# Other ", 1);
+            assert!(found(&renamed).contains(&"title-invalid"), "{artifact:?}");
+        }
+        let open = content.replace("=== END OF", "=== END");
+        assert!(
+            found(&open).contains(&"closing-line-missing"),
+            "{artifact:?}"
+        );
+    }
+}
+
+#[test]
+fn finds_verify_in_any_case_and_numbers_the_broken_question() {
+    let intent = text("intent/valid-contact-page.md")
+        .replace("proyek\n", "proyek VERIFY: npm test\n")
+        .replace(
+            "## Questions for human\nNone",
+            "## Questions for human\nQuestion: a?\nContext: b.\nQuestion: c?",
+        );
+    let found = at_stage(&Artifact::Intent, &intent, &Context::EMPTY);
+    assert_eq!(keys(&found), ["question-invalid", "ac-verify-in-intent"]);
+    assert!(found[0].message(Language::En).starts_with("Question 2:"));
 }

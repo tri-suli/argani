@@ -27,7 +27,7 @@ fn found(case: &Case<'_>, writing: bool) -> Vec<(&'static str, String)> {
         spec_before: case.spec_before,
         verification: VERIFICATION,
         verification_before: case.verification_before,
-        ..Context::default()
+        ..Context::EMPTY
     };
     let environment = Environment {
         program_exists: &|_| true,
@@ -163,4 +163,45 @@ fn holds_changed_against_the_copies() {
         assert_eq!(keys(&case, true), ["spec-before-invalid"]);
         assert_eq!(keys(&case, false), [""; 0]);
     }
+}
+
+#[test]
+fn reads_wrapped_items_and_wants_a_file_named() {
+    for changes in [
+        "- verification.md AC-2: metode diganti\n  dari command ke agent-check",
+        "Yang berubah:\n\n- verification.md AC-2: metode",
+    ] {
+        let case = Case { changes, ..LAWFUL };
+        assert_eq!(keys(&case, false), [""; 0], "{changes}");
+    }
+    let case = Case {
+        changes: "- sudah diperbaiki",
+        ..LAWFUL
+    };
+    assert_eq!(keys(&case, false), ["spec-check-invalid"]);
+}
+
+// req: FR-ART-029 AC 4
+#[test]
+fn refuses_a_changed_file_for_an_implementation_cause_once() {
+    let case = Case {
+        head: "Round: 1\nCause: implementation\nChanged: spec.md\nReason: the label is missing",
+        ..IMPLEMENTATION
+    };
+    let found = found(&case, false);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].0, "spec-check-invalid");
+    assert!(found[0].1.contains("Changed:"));
+}
+
+#[test]
+fn ignores_the_status_line_of_the_head_alone() {
+    let case = Case {
+        head: "Round: 1\nCause: spec\nChanged: spec.md\nReason: r",
+        spec: "Status: draft\n## Approach\nStatus: 201\n",
+        spec_before: Some("Status: draft\n## Approach\nStatus: 200\n"),
+        verification_before: Some(VERIFICATION),
+        changes: "- spec.md Approach: x",
+    };
+    assert_eq!(keys(&case, true), [""; 0]);
 }

@@ -10,7 +10,7 @@ Date: <YYYY-MM-DD>
 <prosa>
 
 ## Affected areas
-- <path>
+- <path berkas yang terdampak>
 
 ## Flagged concerns
 <prosa>

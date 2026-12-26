@@ -3,7 +3,7 @@
 Date: <YYYY-MM-DD>
 
 ## Files that change
-- <path>: <perubahan>
+- <path berkas yang berubah>: <perubahan>
 
 ## Order of work
 1. <langkah>

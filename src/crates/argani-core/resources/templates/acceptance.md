@@ -1,9 +1,9 @@
 # Acceptance: <judul>
 
-Round: <N>
+Round: <nomor ronde ini>
 
 ## AC-1
-Claim: <klaim>
+Claim: <klaim persis dari intent>
 Result: PASS
 Exit code: 0
 Evidence: output

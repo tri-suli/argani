@@ -7,7 +7,6 @@ use super::questions::numbered;
 use super::violation::Report;
 
 const SECTION: &str = "Acceptance criteria";
-const DEFAULT_LIMIT: u32 = 10;
 
 /// A numbered item of the criteria section; the n-th one is `AC-n`.
 pub(super) struct Criterion<'a> {
@@ -22,11 +21,12 @@ fn lines(document: &Document) -> impl Iterator<Item = &Line> {
     document
         .section(SECTION)
         .into_iter()
-        .filter(|line| !line.code && !line.blank())
+        .filter(|line| !line.blank())
 }
 
 pub(super) fn criteria(document: &Document) -> Vec<Criterion<'_>> {
     lines(document)
+        .filter(|line| !line.code)
         .filter_map(|line| Some((line.number, numbered(&line.text)?)))
         .zip(1..)
         .map(|((line, (written, rest)), position)| {
@@ -44,18 +44,19 @@ pub(super) fn criteria(document: &Document) -> Vec<Criterion<'_>> {
         .collect()
 }
 
-pub(super) fn check(document: &Document, limit: Option<u32>, report: &mut Report) {
-    for line in lines(document).filter(|line| numbered(&line.text).is_none()) {
+pub(super) fn check(document: &Document, limit: u32, report: &mut Report) {
+    // A criterion written as code would be dropped silently, so code has no place here.
+    for line in lines(document).filter(|line| line.code || numbered(&line.text).is_none()) {
         report
             .add(key::AC_SHAPE_INVALID)
             .line(line.number)
             .value("line", line.number.to_string());
     }
-    if !matches!(
-        document.head_values("Risk")[..],
-        [(_, "low" | "medium" | "high")]
-    ) {
-        report.add(key::RISK_INVALID);
+    let risk = document.head_values("Risk");
+    if !matches!(risk[..], [(_, "low" | "medium" | "high")]) {
+        report
+            .add(key::RISK_INVALID)
+            .line(risk.last().map(|(line, _)| *line));
     }
     let criteria = criteria(document);
     for criterion in &criteria {
@@ -73,20 +74,29 @@ pub(super) fn check(document: &Document, limit: Option<u32>, report: &mut Report
                 .ac(criterion.position);
         }
     }
-    if criteria
+    // The PRD sets no minimum number of criteria; an intent with its section needs at least one.
+    if criteria.is_empty() && document.has_section(SECTION) {
+        report
+            .add(key::AC_NUMBERING_INVALID)
+            .value("count", "n")
+            .value("numbers", "-");
+    }
+    let misnumbered = criteria
         .iter()
-        .any(|criterion| criterion.written != criterion.position.to_string())
-    {
+        .find(|criterion| criterion.written != criterion.position.to_string());
+    if let Some(first) = misnumbered {
         let numbers: Vec<&str> = criteria.iter().map(|criterion| criterion.written).collect();
         report
             .add(key::AC_NUMBERING_INVALID)
+            .line(first.line)
             .value("count", criteria.len().to_string())
             .value("numbers", numbers.join(", "));
     }
-    let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    if criteria.len() > usize::try_from(limit).unwrap_or(usize::MAX) {
+    let over = criteria.get(usize::try_from(limit).unwrap_or(usize::MAX));
+    if let Some(first) = over {
         report
             .add(key::AC_COUNT_OVER_LIMIT)
+            .line(first.line)
             .value("count", criteria.len().to_string())
             .value("limit", limit.to_string());
     }

@@ -12,17 +12,13 @@ pub(super) fn check(document: &Document, report: &mut Report) -> usize {
     if !document.has_section(SECTION) {
         return 0;
     }
-    let lines: Vec<&Line> = document
-        .section(SECTION)
-        .into_iter()
-        .filter(|line| !line.code && !line.blank())
-        .collect();
+    let mut lines: Vec<&Line> = document.section(SECTION);
+    lines.retain(|line| !line.blank());
     if matches!(lines.as_slice(), [only] if matches!(only.text.trim(), "None" | "- None")) {
         return 0;
     }
-    let starts: Vec<usize> = (0..lines.len())
-        .filter(|index| field(&lines[*index].text, "Question").is_some())
-        .collect();
+    lines.retain(|line| !line.code);
+    let starts = starts(&lines);
     // Text outside every block, or a section that says nothing at all.
     if starts.first() != Some(&0) {
         report.add(key::QUESTION_INVALID).value("question", "1");
@@ -30,13 +26,43 @@ pub(super) fn check(document: &Document, report: &mut Report) -> usize {
     if starts.len() > 3 {
         report
             .add(key::QUESTION_COUNT_INVALID)
+            .line(lines[starts[3]].number)
             .value("count", starts.len().to_string());
     }
-    let ends = starts.iter().copied().skip(1).chain([lines.len()]);
-    for (number, (start, end)) in starts.iter().copied().zip(ends).enumerate() {
-        block(number + 1, &lines[start..end], report);
+    for (number, lines) in blocks(&lines, &starts).enumerate() {
+        block(number + 1, lines, report);
     }
     starts.len()
+}
+
+/// Where each block begins.
+fn starts(lines: &[&Line]) -> Vec<usize> {
+    (0..lines.len())
+        .filter(|index| field(&lines[*index].text, "Question").is_some())
+        .collect()
+}
+
+fn blocks<'a, 'b>(
+    lines: &'a [&'b Line],
+    starts: &'a [usize],
+) -> impl Iterator<Item = &'a [&'b Line]> {
+    let ends = starts.iter().copied().skip(1).chain([lines.len()]);
+    starts
+        .iter()
+        .zip(ends)
+        .map(|(start, end)| &lines[*start..end])
+}
+
+/// Each question block, its lines as written.
+pub(super) fn texts(document: &Document) -> Vec<String> {
+    let mut lines = document.section(SECTION);
+    lines.retain(|line| !line.code && !line.blank());
+    blocks(&lines, &starts(&lines))
+        .map(|block| {
+            let block: Vec<&str> = block.iter().map(|line| line.text.as_str()).collect();
+            block.join("\n")
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -48,6 +74,7 @@ struct Block<'a> {
     choices: Vec<&'a str>,
     options: usize,
     broken_options: bool,
+    late_context: bool,
 }
 
 /// `n. text` as its number and text.
@@ -67,6 +94,7 @@ fn block(number: usize, lines: &[&Line], report: &mut Report) {
             block.question.push_str(value);
         } else if let Some(value) = field(&line.text, "Context") {
             block.contexts += 1;
+            block.late_context |= !block.choices.is_empty();
             block.context.push_str(value);
             block.sentences.extend(field(&line.prose, "Context"));
         } else if let Some(value) = field(&line.text, "Choice") {
@@ -91,6 +119,7 @@ fn block(number: usize, lines: &[&Line], report: &mut Report) {
         || block.contexts != 1
         || block.context.trim().is_empty()
         || sentences(&block.sentences) > 3
+        || block.late_context
     {
         report
             .add(key::QUESTION_INVALID)
@@ -110,15 +139,22 @@ fn block(number: usize, lines: &[&Line], report: &mut Report) {
     }
 }
 
-/// shortcut: a sentence ends at a word that ends in `.`, `!`, `?` or `…`, so an abbreviation such as
-/// "e.g." counts as an end; refine when a lawful context is rejected for it.
+/// shortcut: a sentence ends at a word that ends in `.`, `!`, `?` or `…` unless the next word starts
+/// with a small letter or a digit, so an abbreviation before a capital still counts as an end.
 fn sentences(parts: &[&str]) -> usize {
+    let mut words = parts
+        .iter()
+        .flat_map(|part| part.split_whitespace())
+        .peekable();
     let mut ended = 0;
     let mut open = false;
-    for word in parts.iter().flat_map(|part| part.split_whitespace()) {
+    while let Some(word) = words.next() {
         let ends = word
             .trim_end_matches(['"', '\'', ')', '*', '_'])
-            .ends_with(['.', '!', '?', '…']);
+            .ends_with(['.', '!', '?', '…'])
+            && words.peek().is_none_or(|next| {
+                !next.starts_with(|c: char| c.is_lowercase() || c.is_ascii_digit())
+            });
         ended += usize::from(ends);
         open = !ends;
     }
@@ -193,6 +229,7 @@ mod tests {
     #[test]
     fn counts_sentences_by_their_end_marks() {
         assert_eq!(sentences(&[]), 0);
-        assert_eq!(sentences(&["README.md (lihat.) dan", "lagi! Ya? tentu"]), 4);
+        assert_eq!(sentences(&["README.md (lihat.) Dan", "lagi! Ya? Tentu"]), 4);
+        assert_eq!(sentences(&["e.g. png dan hlm. 3."]), 1);
     }
 }

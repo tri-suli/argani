@@ -1,8 +1,8 @@
 # Intent return: <judul>
 
-Return: <n>
+Return: <nomor pengembalian ini>
 
 ## Problems
-- <berkas> <bagian atau AC-n> - Problem: <masalah> Why: <alasan>
+- <nama berkas hulu> <bagian atau nomor AC> - Problem: <masalah yang ditemukan> Why: <mengapa itu menghalangi>
 
 === END OF RETURN ===

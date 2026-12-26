@@ -67,8 +67,8 @@ impl Report {
 pub(super) struct Entry<'a>(&'a mut Violation);
 
 impl Entry<'_> {
-    pub(super) fn line(self, line: usize) -> Self {
-        self.0.line = Some(line);
+    pub(super) fn line(self, line: impl Into<Option<usize>>) -> Self {
+        self.0.line = line.into();
         self
     }
 

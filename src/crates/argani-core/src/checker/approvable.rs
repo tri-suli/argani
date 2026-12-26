@@ -8,22 +8,37 @@ use super::shape::is_date;
 use super::violation::Report;
 use super::{Context, Gate, Moment, questions};
 
-const DRAFT: &str = "draft";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Approval {
+    Draft,
+    Argani,
+    Human,
+}
 
-/// Whether `value` is the status line value of an approved artifact.
-fn is_approval(value: &str) -> bool {
-    value
-        .strip_prefix("approved by ")
-        .and_then(|rest| {
-            rest.strip_prefix("argani on ")
-                .or_else(|| rest.strip_prefix("human on "))
-        })
-        .is_some_and(is_date)
+fn read_status(value: &str) -> Option<Approval> {
+    if value == "draft" {
+        return Some(Approval::Draft);
+    }
+    let (by, date) = value.strip_prefix("approved by ")?.split_once(" on ")?;
+    let by = match by {
+        "argani" => Approval::Argani,
+        "human" => Approval::Human,
+        _ => return None,
+    };
+    is_date(date).then_some(by)
+}
+
+/// The status of the head, which has exactly one `Status:` line.
+pub(super) fn approval(document: &Document) -> Option<Approval> {
+    match document.head_values("Status")[..] {
+        [(_, value)] => read_status(value),
+        _ => None,
+    }
 }
 
 /// Whether the document is not approved yet.
 pub(super) fn is_draft(document: &Document) -> bool {
-    !matches!(document.head_values("Status").as_slice(), [(_, value)] if is_approval(value))
+    matches!(approval(document), None | Some(Approval::Draft))
 }
 
 pub(super) fn check(
@@ -33,13 +48,14 @@ pub(super) fn check(
     moment: Moment<'_>,
     report: &mut Report,
 ) {
-    match document.head_values("Status").as_slice() {
-        [(_, DRAFT)] => {}
-        [(line, value)] if is_approval(value) => {
-            report.add(key::STATUS_NOT_DRAFT).line(*line);
+    let line = document.head_values("Status").last().map(|(line, _)| *line);
+    match approval(document) {
+        Some(Approval::Draft) => {}
+        Some(Approval::Argani | Approval::Human) => {
+            report.add(key::STATUS_NOT_DRAFT).line(line);
         }
-        _ => {
-            report.add(key::STATUS_INVALID);
+        None => {
+            report.add(key::STATUS_INVALID).line(line);
         }
     }
     return_line(gate, document, context, moment, report);
@@ -71,12 +87,10 @@ fn return_line(
     };
     if !lawful {
         let value = written.last().map_or("0", |(_, value)| value);
-        let entry = report
+        report
             .add(key::RETURN_LINE_INVALID)
+            .line(written.last().map(|(line, _)| *line))
             .value("value", value)
             .value("number", largest.unwrap_or_default().to_string());
-        if let Some((line, _)) = written.last() {
-            entry.line(*line);
-        }
     }
 }

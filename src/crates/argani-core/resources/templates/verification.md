@@ -2,7 +2,7 @@
 
 Date: <YYYY-MM-DD>
 
-## AC-1: <klaim>
+## AC-1: <klaim persis dari intent>
 
 ### Reasoning
 Observable: <apa yang bisa diamati>
@@ -11,6 +11,6 @@ Fails when: <tanda klaim tidak terpenuhi>
 
 ### Verification
 Method: command
-Run: <perintah>
+Run: <perintah verifikasi AC ini>
 
 === END OF VERIFICATION ===

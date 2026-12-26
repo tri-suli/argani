@@ -37,7 +37,9 @@ impl Shape {
         if self.dated {
             let dates = document.head_values("Date");
             if !matches!(dates.as_slice(), [(_, value)] if is_date(value)) {
-                report.add(key::DATE_INVALID);
+                report
+                    .add(key::DATE_INVALID)
+                    .line(dates.last().map(|(line, _)| *line));
             }
         }
         for name in self.required {
@@ -55,7 +57,16 @@ impl Shape {
         }
         if self.placeholders {
             let tokens = placeholders(template(artifact));
-            for line in document.lines.iter().filter(|line| !line.code) {
+            // A claim is copied from the intent and must not change, so it may hold anything.
+            let written = document.lines.iter().filter(|line| {
+                !line.code
+                    && line.prose.contains('<')
+                    && !line.text.starts_with("Claim:")
+                    && !line
+                        .section_name()
+                        .is_some_and(|name| name.starts_with("AC-"))
+            });
+            for line in written {
                 for token in tokens.iter().filter(|token| line.prose.contains(**token)) {
                     report
                         .add(key::PLACEHOLDER_LEFT)
@@ -68,10 +79,8 @@ impl Shape {
 }
 
 fn title(kind: &str, document: &Document, report: &mut Report) {
-    let found = document
-        .lines
-        .iter()
-        .find(|line| !line.blank())
+    let first = document.lines.iter().find(|line| !line.blank());
+    let found = first
         .and_then(|line| {
             line.text
                 .strip_prefix("# ")?
@@ -80,7 +89,10 @@ fn title(kind: &str, document: &Document, report: &mut Report) {
         })
         .is_some_and(|title| !title.trim().is_empty());
     if !found {
-        report.add(key::TITLE_INVALID).value("kind", kind);
+        report
+            .add(key::TITLE_INVALID)
+            .value("kind", kind)
+            .line(first.map(|line| line.number));
     }
 }
 
@@ -95,7 +107,7 @@ pub(super) fn is_date(value: &str) -> bool {
     let separated =
         value.len() == 10 && value.get(4..5) == Some("-") && value.get(7..8) == Some("-");
     match (number(0..4), number(5..7), number(8..10)) {
-        (Some(year), Some(month), Some(day)) if separated => i8::try_from(month)
+        (Some(year @ 1..), Some(month), Some(day)) if separated => i8::try_from(month)
             .ok()
             .zip(i8::try_from(day).ok())
             .is_some_and(|(month, day)| jiff::civil::Date::new(year, month, day).is_ok()),

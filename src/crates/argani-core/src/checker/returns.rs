@@ -64,8 +64,10 @@ pub(super) fn check(
     report: &mut Report,
 ) {
     if let Some(problem) = problem(gate, number, document, context) {
+        let written = document.head_values("Return");
         report
             .add(key::RETURN_INVALID)
+            .line(written.last().map(|(line, _)| *line))
             .value("number", number.to_string())
             .value("problem", problem);
     }
@@ -85,7 +87,7 @@ mod tests {
     fn found(gate: Gate, number: u32, content: &str, files: &[&str]) -> Vec<&'static str> {
         let context = Context {
             task_files: files,
-            ..Context::default()
+            ..Context::EMPTY
         };
         let mut report = Report::new("returns/spec-2.md".to_owned());
         check(

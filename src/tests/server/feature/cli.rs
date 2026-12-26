@@ -1084,26 +1084,6 @@ fn takes_no_input_from_outside_the_folder_or_from_what_is_no_file() {
 }
 
 #[test]
-fn reports_a_home_whose_path_is_not_utf_8_on_the_board() {
-    let fixture = Fixture::new();
-    fs::write(fixture.task().join("history.jsonl"), "not json\n").unwrap();
-    let home = fixture.root.join(OsStr::from_bytes(b"home\xff"));
-    fs::rename(fixture.home(), &home).unwrap();
-
-    for arguments in [["board", "--all"], ["board", "--write"]] {
-        let output = fixture
-            .command(&arguments)
-            .env("ARGANI_HOME", &home)
-            .output()
-            .unwrap();
-
-        let (exit, value) = line(&output);
-        assert_eq!((exit, key(&value)), (3, "io-error"), "{value}");
-    }
-    assert!(!home.join("board.json").exists());
-}
-
-#[test]
 fn warns_on_standard_error_when_the_event_log_cannot_be_written() {
     let fixture = Fixture::new();
     let events = fixture.home().join("events");
@@ -1347,7 +1327,10 @@ fn says_who_holds_the_registry_when_it_waits_too_long() {
     let held = fs::File::create(&file).unwrap();
     held.lock().unwrap();
 
-    let (exit, value) = register(&fixture, &fixture.root.join("web"), &api_answers());
+    let free = fixture.root.join("free");
+    fs::create_dir(&free).unwrap();
+
+    let (exit, value) = register(&fixture, &free, &api_answers());
 
     assert_eq!((exit, key(&value)), (1, "lock-timeout"), "{value}");
     assert!(
@@ -1397,4 +1380,291 @@ fn leaves_the_data_of_an_old_home_alone_until_it_is_renamed() {
     let old = fs::read(renamed.join("events/2025-01-01.jsonl")).unwrap();
     assert_eq!(old, b"old\n");
     assert_eq!(fs::read_dir(&renamed).unwrap().count(), 1);
+}
+
+/// Another project, `api`, whose `project.json` holds `content`.
+fn damaged_api(fixture: &Fixture, content: &str) -> PathBuf {
+    fs::create_dir_all(fixture.root.join("api")).unwrap();
+    fixture.project("api", "API", &fixture.root.join("api"));
+    let file = fixture.home().join("projects/api/project.json");
+    fs::write(&file, content).unwrap();
+    file
+}
+
+#[test]
+fn gives_no_directory_and_no_prefix_away_while_a_project_cannot_be_read() {
+    for (content, expected) in [
+        ("{", "project-config-invalid"),
+        ("{\"schemaVersion\":2}", "home-schema-newer"),
+    ] {
+        let fixture = Fixture::new();
+        let free = fixture.root.join("free");
+        fs::create_dir(&free).unwrap();
+        let web = fixture.root.join("web");
+        // A project without tasks, whose prefix may change.
+        fixture.project("doc", "DOC", &fixture.root.join("doc"));
+        fs::create_dir(fixture.root.join("doc")).unwrap();
+        let file = damaged_api(&fixture, content);
+        let before = data(&fixture);
+        let new = json!({"name": "new", "prefix": "API", "verifyCommand": "none"});
+        let doc = fixture.root.join("doc");
+
+        for (directory, answers) in [
+            (&fixture.root.join("api"), new),
+            (&free, json!({"name": "web"})),
+            (&doc, json!({"name": "doc", "prefix": "API"})),
+        ] {
+            let (exit, value) = register(&fixture, directory, &answers);
+            assert_eq!((exit, key(&value)), (3, expected), "{answers}: {value}");
+            assert!(
+                message(&value).contains(&file.display().to_string()),
+                "{value}"
+            );
+        }
+        assert_eq!(data(&fixture), before);
+        let update = json!({"name": "web", "verifyCommand": "make"});
+        assert_eq!(register(&fixture, &web, &update).0, 0);
+    }
+}
+
+#[test]
+fn says_why_the_project_of_the_name_cannot_be_read() {
+    let states = [
+        ("{", "project-config-invalid"),
+        ("{\"name\":\"api\"}", "project-config-invalid"),
+        ("{\"schemaVersion\":2}", "home-schema-newer"),
+        ("", "project-config-invalid"),
+    ];
+    for (content, expected) in states {
+        let fixture = Fixture::new();
+        let file = damaged_api(&fixture, content);
+        // The last state: a file that cannot be opened.
+        if content.is_empty() {
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        for answers in [api_answers(), json!({"name": "api"})] {
+            let (exit, value) = register(&fixture, &fixture.root.join("api"), &answers);
+            assert_eq!((exit, key(&value)), (3, expected), "{content}: {value}");
+            assert!(!message(&value).contains("verifyCommand"), "{value}");
+        }
+    }
+}
+
+#[test]
+fn refuses_a_file_as_the_directory_of_a_project() {
+    let fixture = Fixture::new();
+    let file = fixture.root.join("notes.txt");
+    fs::write(&file, "x").unwrap();
+    let before = data(&fixture);
+
+    for answers in [api_answers(), json!({"name": "web"})] {
+        let (exit, value) = register(&fixture, &file, &answers);
+
+        assert_eq!(
+            (exit, key(&value)),
+            (1, "project-config-invalid"),
+            "{value}"
+        );
+        assert!(
+            message(&value).contains(&file.display().to_string()),
+            "{value}"
+        );
+    }
+    assert_eq!(data(&fixture), before);
+}
+
+#[test]
+fn creates_no_home_for_a_registration_that_is_refused() {
+    let fixture = Fixture::without_home();
+    let web = fixture.root.join("web");
+    let mut answers = api_answers();
+    answers["acLimit"] = json!(0);
+
+    for (directory, answers) in [(&web, answers), (&fixture.root, api_answers())] {
+        assert_eq!(register(&fixture, directory, &answers).0, 1);
+
+        for entry in ["home.json", "projects", "events"] {
+            assert!(!fixture.home().join(entry).exists(), "{entry}");
+        }
+    }
+}
+
+#[test]
+fn says_that_a_name_is_taken_when_a_new_directory_comes_with_answers() {
+    let fixture = Fixture::new();
+    let old = fixture.root.join("web-old");
+    fs::create_dir(&old).unwrap();
+    let before = data(&fixture);
+    let answers = json!({"name": "web", "prefix": "OLD", "verifyCommand": "none"});
+
+    let (exit, value) = register(&fixture, &old, &answers);
+
+    assert_eq!(
+        (exit, key(&value)),
+        (1, "project-config-invalid"),
+        "{value}"
+    );
+    let line = message(&value).lines().next().unwrap_or_default();
+    assert!(line.contains(" name: ") && line.contains("web"), "{line}");
+    assert!(!line.contains("prefix"), "{line}");
+    assert_eq!(data(&fixture), before);
+}
+
+#[test]
+fn names_no_missing_project_file_for_a_name_that_cannot_be_used() {
+    let fixture = Fixture::new();
+
+    for name in ["", "Not A Name"] {
+        let answers = json!({"name": name, "prefix": "API", "verifyCommand": "none"});
+        let (_, value) = register(&fixture, &fixture.root.join("web"), &answers);
+
+        let projects = fixture.home().join("projects").display().to_string();
+        let shown = message(&value);
+        assert!(shown.contains(&projects), "{shown}");
+        assert!(!shown.contains("project.json"), "{shown}");
+    }
+}
+
+#[test]
+fn does_not_take_a_directory_that_two_projects_claim_for_a_new_one() {
+    let fixture = Fixture::new();
+    let web = fixture.root.join("web");
+    fixture.project("api", "API", &web);
+
+    let (exit, value) = register(&fixture, &web, &json!({"name": "web"}));
+
+    assert_eq!((exit, key(&value)), (3, "registry-inconsistent"), "{value}");
+}
+
+#[test]
+fn replaces_the_board_file_as_a_whole() {
+    let fixture = Fixture::new();
+    let file = fixture.home().join("board.json");
+    let copy = fixture.root.join("old-board.json");
+    fs::write(&file, "old").unwrap();
+    // The same file under another name, which a write in place would change.
+    fs::hard_link(&file, &copy).unwrap();
+
+    assert_eq!(fixture.json(&["board", "--write"], "").0, 0);
+
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "old");
+    assert_ne!(fs::read_to_string(&file).unwrap(), "old");
+}
+
+#[test]
+fn follows_no_link_to_the_input_folder() {
+    let fixture = Fixture::new();
+    let user = fs::metadata(&fixture.root).unwrap().uid();
+    let elsewhere = fixture.root.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o700)).unwrap();
+    let base = fixture.root.join(format!("tmp/argani-{user}"));
+    symlink(&elsewhere, &base).unwrap();
+    let file = base.join("input/report.json").display().to_string();
+    let report = ["factory", "report-run", "WEB-12", "--session", SESSION];
+
+    let (exit, value) = fixture.json(&[&report[..], &["--input-file", &file]].concat(), "");
+
+    assert_eq!((exit, key(&value)), (3, "io-error"), "{value}");
+    assert!(!elsewhere.join("input").exists());
+}
+
+#[test]
+fn speaks_the_language_of_the_project_of_the_task() {
+    let fixture = Fixture::new();
+    let outside = fixture.root.display().to_string();
+
+    let (_, value) = fixture.json(&["task", "sync", "WEB-12", "--dir", &outside], "");
+
+    assert!(message(&value).contains("galat internal"), "{value}");
+}
+
+#[test]
+fn speaks_the_language_of_the_project_of_the_directory_option() {
+    let fixture = Fixture::new();
+    let web = fixture.root.join("web").display().to_string();
+    let joined = format!("--dir={web}");
+
+    for arguments in [
+        &["task", "sync", "WEB-99", "--dir", &web][..],
+        &["check", "WEB-99", "spec.md", &joined],
+        &["project", "register", "--dir", &web],
+        &["board", "--dir", &web, "--no-such-option"],
+    ] {
+        let mut command = fixture.command(arguments);
+        command.current_dir(&fixture.root);
+        let mut child = command.spawn().unwrap();
+        let answers = b"{\"name\":\"api\"}";
+        let _ = child.stdin.take().unwrap().write_all(answers);
+        let (_, value) = line(&child.wait_with_output().unwrap());
+
+        let shown = message(&value);
+        let indonesian = ["Perbaiki", "Jalankan", "Lihat", "Periksa", "Argumen"];
+        assert!(
+            indonesian.iter().any(|word| shown.contains(word)),
+            "{shown}"
+        );
+    }
+}
+
+#[test]
+fn sends_no_control_character_of_a_value_to_the_terminal() {
+    let mut fixture = Fixture::new();
+    fixture
+        .environment
+        .push(("ARGANI_HOME", "a\u{1b}[31m\nb".to_owned()));
+
+    let output = fixture.call(&["office", "stop"], b"");
+
+    assert_eq!(code(&output), 3);
+    let shown = text(&output.stdout);
+    assert!(!shown.contains('\u{1b}'), "{shown:?}");
+    assert_eq!(shown.lines().count(), 2, "{shown:?}");
+}
+
+#[test]
+fn never_panics_on_a_home_whose_path_is_not_utf_8() {
+    let fixture = Fixture::new();
+    fs::write(fixture.task().join("history.jsonl"), "not json\n").unwrap();
+    let home = fixture.root.join(OsStr::from_bytes(b"home\xff"));
+    fs::rename(fixture.home(), &home).unwrap();
+    let call = |arguments: &[&str], input: &str| {
+        let mut command = fixture.command(arguments);
+        let mut child = command.env("ARGANI_HOME", &home).spawn().unwrap();
+        let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+        let output = child.wait_with_output().unwrap();
+        assert!(!text(&output.stderr).contains("panicked"), "{arguments:?}");
+        output
+    };
+    let answers = api_answers().to_string();
+
+    for (arguments, input) in [
+        (&["board", "--all"][..], ""),
+        (&["board", "--write"], ""),
+        (&["project", "register"], answers.as_str()),
+        (&["task", "sync", "WEB-12"], ""),
+    ] {
+        let (exit, value) = line(&call(arguments, input));
+        assert_eq!(
+            (exit, key(&value)),
+            (3, "io-error"),
+            "{arguments:?}: {value}"
+        );
+    }
+    for arguments in [["office", "stop"], ["bin", "uninstall"]] {
+        let output = call(&arguments, "");
+        assert_eq!(code(&output), 3, "{arguments:?}");
+        let shown = text(&output.stdout);
+        assert!(
+            shown.contains(&fixture.root.display().to_string()),
+            "{shown}"
+        );
+    }
+    let input = json!({"session_id": "s1", "cwd": fixture.root.join("web"),
+        "tool_name": "Write",
+        "tool_input": {"file_path": fixture.task().join("spec.md"), "content": "x"}});
+    let output = call(&["hook", "before-write"], &input.to_string());
+    assert_eq!(code(&output), 0);
+    assert!(!home.join("board.json").exists());
+    assert!(!home.join("projects/api").exists());
 }

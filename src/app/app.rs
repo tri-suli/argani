@@ -262,9 +262,13 @@ fn task(action: Task, call: &mut Call) -> Result<Answer, Answer> {
             let found = call.task(&claimable.task)?;
             commands::task::sync::run(call, &found, claimable.session.as_deref())
         }
-        Task::FromText { from_skill, .. } => {
-            call.required_text(from_skill)?;
-            commands::task::command::run(call)
+        Task::FromText {
+            from_skill,
+            revise_target,
+            ..
+        } => {
+            let text = call.text(from_skill)?;
+            commands::task::command::run(call, &text, revise_target)?
         }
         Task::Approve {
             task,

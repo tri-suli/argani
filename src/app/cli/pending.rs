@@ -3,7 +3,7 @@
 //! the list equal to the subcommands that answer so.
 
 #[cfg(test)]
-pub const NOT_BUILT: [&str; 26] = [
+pub const NOT_BUILT: [&str; 25] = [
     "factory start",
     "factory step",
     "factory report-run",
@@ -12,7 +12,6 @@ pub const NOT_BUILT: [&str; 26] = [
     "factory release",
     "factory record-link",
     "task wait",
-    "task command",
     "task open-round",
     "task run-acceptance",
     "task record-acceptance",

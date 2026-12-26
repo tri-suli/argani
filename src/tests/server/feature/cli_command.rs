@@ -1,0 +1,354 @@
+//! `task command`: `answer`, `cancel`, `revise`, `rework`, and `link`.
+
+use super::cli_actions::*;
+use super::*;
+
+/// `task command` with `text`, as the skill calls it.
+fn command(fixture: &Fixture, text: &str) -> (i32, Value) {
+    fixture.json(&["task", "command", "--from-skill"], &format!("{text}\n"))
+}
+
+/// The task waits for the answers to three questions.
+fn asked() -> Fixture {
+    let fixture = task_fixture();
+    put(
+        &fixture,
+        "intent.md",
+        &fixture_file("intent/valid-three-questions.md"),
+    );
+    let (exit, value) = fixture.json(&["task", "sync", "WEB-12"], "");
+    assert_eq!(exit, 0, "{value}");
+    fixture
+}
+
+const ANSWERS: &str = "Q1: 2 Q2: \"pesan terkirim\" Q3: Indonesia";
+
+#[test]
+fn records_the_answers_of_the_human() {
+    let fixture = asked();
+
+    let (exit, value) = command(&fixture, &format!("answer WEB-12 V1 {ANSWERS}"));
+
+    assert_eq!((exit, key(&value)), (0, "answer-recorded"), "{value}");
+    assert!(
+        message(&value).contains("/argani:factory WEB-12"),
+        "{value}"
+    );
+    let entry = read(&fixture, "needs-human.md");
+    assert!(entry.contains("Answer: 2\n"), "{entry}");
+    assert!(entry.contains("Via: cli"), "{entry}");
+}
+
+#[test]
+fn refuses_an_answer_that_does_not_fit_without_writing() {
+    let fixture = asked();
+    let before = read(&fixture, "needs-human.md");
+
+    for (text, expected) in [
+        ("Q1: 9 Q2: a Q3: b", "answer-invalid"),
+        ("Q1: 1 Q2: two words Q3: b", "answer-invalid"),
+        ("Q1: 1", "answer-invalid"),
+        ("V7 CANCEL", "task-not-waiting"),
+    ] {
+        let (exit, value) = command(&fixture, &format!("answer WEB-12 {text}"));
+        assert_eq!((exit, key(&value)), (1, expected), "{text}: {value}");
+        assert!(message(&value).contains("WEB-12") || message(&value).contains("Jawaban"));
+    }
+    let held = hold_task_lock(&fixture);
+    let (exit, value) = command(&fixture, &format!("answer WEB-12 {ANSWERS}"));
+    assert_eq!((exit, key(&value)), (1, "lock-timeout"), "{value}");
+    drop(held);
+    assert_eq!(read(&fixture, "needs-human.md"), before);
+}
+
+#[test]
+fn cancels_a_task_once() {
+    let fixture = task_fixture();
+
+    let (exit, value) = command(&fixture, "cancel WEB-12 tidak jadi");
+
+    assert_eq!((exit, key(&value)), (0, "task-cancelled"), "{value}");
+    assert!(message(&value).contains("tidak jadi"), "{value}");
+    assert!(read(&fixture, "cancel.md").contains("Reason: tidak jadi"));
+    let (exit, value) = command(&fixture, "cancel WEB-12");
+    assert_eq!((exit, key(&value)), (1, "task-closed"), "{value}");
+}
+
+#[test]
+fn takes_the_task_by_slug_in_a_named_directory() {
+    let fixture = task_fixture();
+    let web = fixture.root.join("web").display().to_string();
+
+    for directory in [web.as_str(), "~/web."] {
+        let mut call = fixture.command(&["task", "command", "--from-skill"]);
+        call.current_dir(&fixture.root);
+        let mut child = call.spawn().unwrap();
+        let input = format!("cancel contact in {directory}\n");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let (exit, value) = line(&child.wait_with_output().unwrap());
+        assert!(exit <= 1, "{value}");
+        assert!(message(&value).contains("WEB-12"), "{value}");
+    }
+}
+
+#[test]
+fn refuses_a_text_that_is_no_command() {
+    let fixture = task_fixture();
+    let before = data(&fixture);
+
+    for text in [
+        "",
+        "approve WEB-12",
+        "answer WEB-12",
+        "revise WEB-12 note",
+        "rework WEB-12",
+        "link WEB-12 --type other",
+    ] {
+        let (exit, value) = command(&fixture, text);
+        assert_eq!((exit, key(&value)), (2, "usage"), "{text}: {value}");
+    }
+    assert_eq!(data(&fixture), before);
+    // `rate` comes with release phase 6.
+    assert_eq!(command(&fixture, "rate WEB-12").0, 4);
+}
+
+fn revise(fixture: &Fixture, target: &str, note: &str) -> (i32, Value) {
+    let arguments = ["task", "command", "--from-skill", "--revise-target", target];
+    fixture.json(&arguments, &format!("revise WEB-12 {note}\n"))
+}
+
+// req: FR-ARC-009 AC 6
+#[test]
+fn takes_the_revise_target_with_revise_only() {
+    let fixture = task_fixture();
+    specified(&fixture, true);
+    let before = data(&fixture);
+
+    let target = ["task", "command", "--from-skill", "--revise-target"];
+    for (value, text) in [("spec", "cancel WEB-12"), ("plan", "revise WEB-12 pendek")] {
+        let (exit, found) = fixture.json(&[&target[..], &[value]].concat(), text);
+        assert_eq!((exit, key(&found)), (2, "usage"), "{found}");
+    }
+    let (exit, found) = command(&fixture, "revise WEB-12 pendek");
+    assert_eq!((exit, key(&found)), (2, "usage"), "{found}");
+    assert_eq!(data(&fixture), before);
+
+    assert_eq!(revise(&fixture, "spec", "pendek").0, 0);
+    assert!(!fixture.task().join("spec.md").exists());
+    assert!(read(&fixture, "intent.md").contains("Status: approved"));
+}
+
+#[test]
+fn does_not_write_while_another_process_holds_the_task() {
+    let fixture = task_fixture();
+    specified(&fixture, true);
+    let before = data(&fixture);
+    let _held = hold_task_lock(&fixture);
+
+    for (exit, value) in [
+        command(&fixture, "cancel WEB-12"),
+        command(&fixture, "rework WEB-12 x"),
+        revise(&fixture, "spec", "x"),
+    ] {
+        assert_eq!((exit, key(&value)), (1, "lock-timeout"), "{value}");
+    }
+    assert_eq!(data(&fixture), before);
+}
+
+#[test]
+fn revises_the_spec_and_keeps_what_was_there() {
+    let fixture = task_fixture();
+    let (exit, value) = revise(&fixture, "spec", "lebih singkat");
+    assert_eq!((exit, key(&value)), (1, "action-not-allowed"), "{value}");
+    assert!(message(&value).contains("/argani:task revise"), "{value}");
+
+    specified(&fixture, true);
+    let (exit, value) = revise(&fixture, "spec", "lebih singkat");
+
+    assert_eq!((exit, key(&value)), (0, "task-revised"), "{value}");
+    assert!(message(&value).contains("spec.md"), "{value}");
+    assert!(read(&fixture, "revisions/1/revise-note.md").contains("lebih singkat"));
+    assert!(!fixture.task().join("spec.md").exists());
+}
+
+#[test]
+fn asks_for_rework_only_after_a_review() {
+    let fixture = task_fixture();
+    specified(&fixture, true);
+    let (exit, value) = command(&fixture, "rework WEB-12 warnanya salah");
+    assert_eq!((exit, key(&value)), (1, "rework-no-review"), "{value}");
+
+    put(
+        &fixture,
+        "plan.md",
+        &fixture_file("plan/valid-contact-page.md"),
+    );
+    put(
+        &fixture,
+        "build.md",
+        &fixture_file("build/valid-contact-page.md"),
+    );
+    put(
+        &fixture,
+        "review/round-1/checklists.md",
+        "# Checklists: round 1\n- code\n",
+    );
+    put(&fixture, "review/round-1/change.diff", "diff\n");
+    put(
+        &fixture,
+        "review/round-1/spec-before.md",
+        &read(&fixture, "spec.md"),
+    );
+    let (exit, value) = command(&fixture, "rework WEB-12 warnanya salah");
+
+    assert_eq!((exit, key(&value)), (0, "task-rework-recorded"), "{value}");
+    assert!(read(&fixture, "review/round-2/review-human.md").contains("warnanya salah"));
+}
+
+/// Makes the task of the folder `name` Done.
+fn done_task(fixture: &Fixture, name: &str) {
+    let folder = fixture.home().join("projects/web/tasks").join(name);
+    fs::create_dir_all(folder.join("review/round-2")).unwrap();
+    for (name, content) in [
+        ("request.md", "Old page\n".to_owned()),
+        (
+            "review/round-1/checklists.md",
+            "# Checklists: round 1\n- code\n".to_owned(),
+        ),
+        (
+            "review/round-2/checklists.md",
+            "# Checklists: round 2\n- code\n".to_owned(),
+        ),
+        ("review/round-2/review-human.md", "CHANGES\n".to_owned()),
+        ("decision.md", fixture_file("decision/valid-approve.md")),
+        (
+            "handover.md",
+            "Round: 2\nCompleted: 2026-02-28T00:00:00Z\n".to_owned(),
+        ),
+    ] {
+        let path = folder.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+}
+
+#[test]
+fn changes_the_link_of_a_task() {
+    let fixture = task_fixture();
+    done_task(&fixture, "07-old");
+
+    let (exit, value) = command(&fixture, "link WEB-12 --to WEB-7 --type fix");
+    assert_eq!((exit, key(&value)), (0, "task-link-changed"), "{value}");
+    assert!(read(&fixture, "task.json").contains("WEB-7"));
+
+    let (exit, value) = command(&fixture, "link WEB-12 --to WEB-7 --type fix");
+    assert_eq!((exit, key(&value)), (1, "task-link-exists"), "{value}");
+    let (exit, value) = command(&fixture, "link WEB-12 --type follow-up");
+    assert_eq!((exit, key(&value)), (0, "task-link-changed"), "{value}");
+    assert!(message(&value).contains("WEB-7"), "{value}");
+    let (exit, value) = command(&fixture, "link WEB-12 --type follow-up");
+    assert_eq!((exit, &value["messages"]), (0, &json!([])), "{value}");
+
+    let held = hold_task_lock(&fixture);
+    let (exit, value) = command(&fixture, "link WEB-12 --remove WEB-7");
+    assert_eq!((exit, key(&value)), (1, "lock-timeout"), "{value}");
+    drop(held);
+    let (exit, value) = command(&fixture, "link WEB-12 --remove WEB-7");
+    assert_eq!((exit, key(&value)), (0, "task-link-changed"), "{value}");
+    let (exit, value) = command(&fixture, "link WEB-12 --remove WEB-7");
+    assert_eq!((exit, key(&value)), (1, "task-link-not-found"), "{value}");
+}
+
+#[test]
+fn refuses_an_origin_that_cannot_be_one() {
+    let fixture = task_fixture();
+
+    let (exit, value) = command(&fixture, "link WEB-12 --to WEB-12 --type fix");
+    assert_eq!((exit, key(&value)), (1, "fixes-origin-invalid"), "{value}");
+    let (exit, value) = command(&fixture, "link WEB-12 --to WEB-99 --type fix");
+    assert_eq!((exit, key(&value)), (3, "task-not-found"), "{value}");
+}
+
+fn links(fixture: &Fixture) -> usize {
+    let history = read(fixture, "history.jsonl");
+    let entries = history.lines().filter_map(|l| serde_json::from_str(l).ok());
+    entries
+        .filter(|entry: &Value| entry["kind"] == "link")
+        .count()
+}
+
+fn task_data(fixture: &Fixture) -> Value {
+    serde_json::from_str(&read(fixture, "task.json")).unwrap()
+}
+
+// req: FR-BRD-010 AC 6
+#[test]
+fn links_a_task_by_hand_once() {
+    let fixture = task_fixture();
+    done_task(&fixture, "07-old");
+    done_task(&fixture, "12-contact");
+
+    let (exit, value) = command(&fixture, "link WEB-12 --to WEB-7 --type fix");
+
+    assert_eq!((exit, key(&value)), (0, "task-link-changed"), "{value}");
+    let stored = task_data(&fixture);
+    let expected = json!({"code": "WEB-7", "kind": "fix", "detectedBy": "human", "reason": null});
+    assert_eq!(stored["continues"], expected);
+    assert_eq!(stored["continuesEdited"], true);
+    assert_eq!(links(&fixture), 1);
+    let before = data(&fixture);
+    let (exit, value) = command(&fixture, "link WEB-12 --to WEB-7 --type fix");
+    assert_eq!((exit, key(&value)), (1, "task-link-exists"), "{value}");
+    assert_eq!(data(&fixture), before);
+    // The same kind writes nothing of the task; the index, a cache, is still rewritten.
+    assert_eq!(command(&fixture, "link WEB-12 --type fix").0, 0);
+    let index = fixture.home().join("index.db");
+    let mut after = data(&fixture);
+    after.insert(index.clone(), before[&index].clone());
+    assert_eq!(after, before);
+}
+
+// req: FR-BRD-010 AC 8
+#[test]
+fn removes_a_link_whose_origin_is_gone() {
+    let fixture = task_fixture();
+    done_task(&fixture, "07-old");
+    assert_eq!(command(&fixture, "link WEB-12 --to WEB-7 --type fix").0, 0);
+    fs::remove_dir_all(fixture.home().join("projects/web/tasks/07-old")).unwrap();
+
+    let (exit, value) = command(&fixture, "link WEB-12 --remove WEB-11");
+    assert_eq!((exit, key(&value)), (1, "task-link-not-found"), "{value}");
+    let (exit, value) = command(&fixture, "link WEB-12 --remove WEB-7");
+    assert_eq!((exit, key(&value)), (0, "task-link-changed"), "{value}");
+    assert_eq!(task_data(&fixture)["continues"], Value::Null);
+}
+
+#[test]
+fn shows_a_wrong_key_of_a_project_and_keeps_its_done_task() {
+    let fixture = task_fixture();
+    done_task(&fixture, "07-old");
+    let file = fixture.home().join("projects/web/project.json");
+    let content = fs::read_to_string(&file).unwrap();
+    fs::write(&file, content.replace("verifyCommand", "verifycommand")).unwrap();
+
+    let (exit, value) = fixture.json(&["board"], "");
+
+    assert_eq!(exit, 0, "{value}");
+    let project = &value["data"]["projects"][0];
+    assert!(
+        project["error"].to_string().contains("verifycommand"),
+        "{value}"
+    );
+    assert!(
+        project["error"].to_string().contains("verifyCommand"),
+        "{value}"
+    );
+    let tasks = project["tasks"].as_array().unwrap();
+    let old = tasks.iter().find(|task| task["code"] == "WEB-7").unwrap();
+    assert_eq!(old["column"], "Done", "{value}");
+}

@@ -76,10 +76,6 @@ impl Ending {
 pub struct RawOutput(PathBuf);
 
 impl RawOutput {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "redaction, not written yet, reads it")
-    )]
     pub(crate) fn read(&self) -> io::Result<Vec<u8>> {
         fs::read(&self.0)
     }

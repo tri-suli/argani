@@ -1417,3 +1417,15 @@ fn a_snapshot_is_made_and_compared_without_git_on_the_path() {
     let report = String::from_utf8_lossy(&output.stdout);
     assert!(report.contains("1 passed"), "{output:?}");
 }
+
+#[test]
+fn names_the_new_path_of_a_renamed_or_copied_file() {
+    let diff = "diff --git a/old.rs b/newer.rs\nrename from old.rs\nrename to newer.rs\n\
+        diff --git a/ab.rs b/cd.rs\ncopy from ab.rs\ncopy to cd.rs\n\
+        diff --git a/same.rs b/same.rs\n";
+
+    assert_eq!(
+        changed_paths(diff.as_bytes()),
+        ["newer.rs", "cd.rs", "same.rs"]
+    );
+}

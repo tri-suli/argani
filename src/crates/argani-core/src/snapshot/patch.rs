@@ -111,16 +111,22 @@ fn content(side: Option<&Side>) -> Option<&[u8]> {
     }
 }
 
-/// The paths of the `diff --git a/<path> b/<path>` lines of a patch. Both names are the same
-/// path, so each takes half of the line; a quoted path stays escaped.
+/// The new paths of the files of a patch: of `rename to` and `copy to` lines, and of
+/// `diff --git a/<path> b/<path>` lines that name one path twice. A quoted path stays escaped.
 pub(crate) fn changed_paths(patch: &[u8]) -> Vec<String> {
+    let text = |name: &[u8]| String::from_utf8_lossy(name).trim_matches('"').to_owned();
     let mut paths: Vec<String> = patch
         .split(|byte| *byte == b'\n')
-        .filter_map(|line| line.strip_prefix(b"diff --git "))
-        .filter_map(|names| {
-            let name = String::from_utf8_lossy(&names[..names.len() / 2]);
-            let name = name.trim_matches('"').strip_prefix("a/")?;
-            Some(name.to_owned())
+        .filter_map(|line| {
+            let moved = line.strip_prefix(b"rename to ");
+            if let Some(path) = moved.or_else(|| line.strip_prefix(b"copy to ")) {
+                return Some(text(path));
+            }
+            let names = line.strip_prefix(b"diff --git ")?;
+            let (old, new) = names.split_at(names.len() / 2);
+            let old = text(old).strip_prefix("a/")?.to_owned();
+            let same = text(new.trim_ascii_start()).strip_prefix("b/") == Some(&old);
+            same.then_some(old)
         })
         .collect();
     paths.dedup();

@@ -75,8 +75,8 @@ fn fixture(claimed: Claimed) -> Fixture {
     fixture
 }
 
-/// The name of the decision, after checking that the same event gives it again.
-fn judged(fixture: &Fixture, actor: &Actor<'_>, path: &str, change: Change<'_>) -> &'static str {
+/// The decision, after checking that the same event gives it again.
+fn decided(fixture: &Fixture, actor: &Actor<'_>, path: &str, change: Change<'_>) -> Decision {
     let judge = || {
         let path = fixture.task.join(path);
         let target = locate(&fixture.home, &fixture.project, path.to_str().unwrap());
@@ -84,7 +84,11 @@ fn judged(fixture: &Fixture, actor: &Actor<'_>, path: &str, change: Change<'_>) 
     };
     let first = judge();
     assert_eq!(judge(), first, "{actor:?} {path}");
-    fixture.name(first)
+    first
+}
+
+fn judged(fixture: &Fixture, actor: &Actor<'_>, path: &str, change: Change<'_>) -> &'static str {
+    fixture.name(decided(fixture, actor, path, change))
 }
 
 /// Rows 1, 2, and 4 to 7 hold for every actor.
@@ -128,7 +132,17 @@ fn judges_the_rows_that_do_not_depend_on_the_actor() {
             Some(text) => fs::write(file, text).unwrap(),
             None => fs::remove_file(file).unwrap(),
         }
-        for_all(&limited, "plan.md", "binary-only");
+        // Before rows 4 and 5: no event, which could not be written there.
+        for path in ["plan.md", "../../project.json", "notes/a.md"] {
+            for actor in actors() {
+                let decision = decided(&limited, &actor, path, Change::Write(Some("x")));
+                assert!(
+                    matches!(&decision, Decision::Deny(denial)
+                        if denial.rule == Rule::BinaryOnly && !denial.logged),
+                    "{actor:?} {path} {decision:?}"
+                );
+            }
+        }
     }
     // Row 4.
     let outside_tasks = [
@@ -160,6 +174,7 @@ fn judges_the_rows_that_do_not_depend_on_the_actor() {
     let cancelled = fixture(writable);
     fs::write(cancelled.task.join("cancel.md"), "x").unwrap();
     for_all(&cancelled, "plan.md", "task-cancelled");
+    for_all(&cancelled, "notes/a.md", "human-notes");
 }
 
 // req: NFR-HOK-004
@@ -196,6 +211,24 @@ fn judges_the_rows_of_the_claim_and_its_runs_for_every_actor() {
             let found = judged(&fixture, &actor, path, Change::Write(Some("x")));
             assert_eq!(found, expected, "{actor:?} {path}");
         }
+    }
+    // Row 12 looks at the runs of the agent itself, not at those of the others.
+    let shared = Fixture::new();
+    let build: &[&str] = &["build.md"];
+    let runs = [("argani:builder", build), ("argani:verifier", plan)];
+    shared.claim(Some(HOLDER), &runs);
+    for (agent, path, expected) in [
+        ("argani:builder", "build.md", "allow"),
+        ("argani:builder", "plan.md", "not-your-output"),
+        ("argani:verifier", "build.md", "not-your-output"),
+        ("argani:verifier", "plan.md", "allow"),
+    ] {
+        let actor = Actor {
+            session: Some(HOLDER),
+            caller: Caller::Subagent(agent),
+        };
+        let found = judged(&shared, &actor, path, Change::Write(Some("x")));
+        assert_eq!(found, expected, "{agent} {path}");
     }
     // Row 11 names the agent; in merged mode the runs of every agent count.
     let other = Fixture::new();

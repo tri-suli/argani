@@ -1,0 +1,221 @@
+//! The one path of every write of a task folder (FR-ARC-004): the task lock, the stage under that
+//! lock, the planned writes in their order, then the stage again in the history. An action only
+//! checks its prerequisites and plans; it neither locks nor writes.
+
+use std::io;
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use argani_messages::{Key, key};
+use argani_platform::file;
+use argani_platform::lock::{ActionLocks, Holder, Lock, LockGuard};
+
+use crate::home::error::at;
+use crate::home::{self, ArganiHome, Column, FoundTask, History, Project, TaskCode, TaskSnapshot};
+use crate::snapshot::{self, Marker};
+use crate::stage::{self, Stage};
+
+/// What a write action works with. `holder` describes it to who waits for its locks.
+pub struct Actions<'run> {
+    pub home: &'run ArganiHome,
+    pub locks: &'run ActionLocks,
+    pub holder: &'run Holder,
+    pub now: SystemTime,
+}
+
+/// Why an action is not done. Nothing was written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    TaskClosed {
+        task: TaskCode,
+        cancelled: bool,
+    },
+    NotAllowed {
+        task: TaskCode,
+        column: stage::Column,
+    },
+    ReworkNoReview {
+        task: TaskCode,
+    },
+    NoteMissing,
+}
+
+impl Refusal {
+    pub fn key(&self) -> Key {
+        match self {
+            Self::TaskClosed { .. } => key::TASK_CLOSED,
+            Self::NotAllowed { .. } => key::ACTION_NOT_ALLOWED,
+            Self::ReworkNoReview { .. } => key::REWORK_NO_REVIEW,
+            Self::NoteMissing => key::USAGE,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Error {
+    Refused(Refusal),
+    Home(home::Error),
+    Snapshot(snapshot::Error),
+}
+
+impl From<Refusal> for Error {
+    fn from(refusal: Refusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<home::Error> for Error {
+    fn from(error: home::Error) -> Self {
+        Self::Home(error)
+    }
+}
+
+impl From<snapshot::Error> for Error {
+    fn from(error: snapshot::Error) -> Self {
+        Self::Snapshot(error)
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// The task as an action finds it under the task lock.
+pub(super) struct Current {
+    pub(super) snapshot: TaskSnapshot,
+    /// `None` when the configuration cannot be read.
+    pub(super) project: Option<Project>,
+    pub(super) stage: Stage,
+}
+
+/// One write inside the task folder; names are relative to it.
+pub(super) enum Write {
+    /// Replaces the file as a whole.
+    File { name: String, content: Vec<u8> },
+    /// Creates the folder and its missing parents.
+    Folder(String),
+    /// Moves a file or a folder.
+    Move { from: String, to: String },
+}
+
+/// The writes of an action in the order that survives a stop between any two of them.
+#[derive(Default)]
+pub(super) struct Plan {
+    pub(super) writes: Vec<Write>,
+    /// The action ends the task, so its snapshot goes too (FR-BRD-021).
+    pub(super) closes_task: bool,
+}
+
+impl Actions<'_> {
+    /// Runs one action and returns the stage that the task has after it.
+    pub(super) fn write_task(
+        &self,
+        task: &FoundTask,
+        plan: impl FnOnce(&Current) -> Result<Plan>,
+    ) -> Result<Stage> {
+        let lock = Lock::Task {
+            project: task.project.clone(),
+            number: task.code.number,
+        };
+        let task_lock = self.acquire(&lock)?;
+        let current = self.current(task)?;
+        let plan = plan(&current)?;
+        // Before the first write, so that a timeout leaves nothing half done.
+        let project_lock = if plan.closes_task {
+            let project = task.project.clone();
+            Some(self.acquire(&Lock::Project { project })?)
+        } else {
+            None
+        };
+        // Ledger: `ledger::ensure_writable` belongs here, before the first write.
+        for write in plan.writes {
+            self.apply(task, write)?;
+        }
+        let project_folder = self.home.project_folder(&task.project);
+        if let Some(project_lock) = &project_lock {
+            let owner = task.code.to_string();
+            // A damaged marker names no task, so it stays.
+            if let Ok(Some(marker)) = Marker::read(&project_folder)
+                && marker.task == owner
+            {
+                snapshot::remove(&project_folder, project_lock)?;
+            }
+        }
+        let stage = self.record_stage(task, &task_lock)?;
+        // Index: `index::refresh` belongs here, under the task lock; its error is a warning.
+        drop(project_lock);
+        drop(task_lock);
+        if plan.closes_task {
+            snapshot::empty_trash(&project_folder);
+        }
+        Ok(stage)
+    }
+
+    fn acquire(&self, lock: &Lock) -> Result<LockGuard<'_>> {
+        self.locks
+            .acquire(lock, self.holder)
+            .map_err(|error| Error::Home(error.into()))
+    }
+
+    fn current(&self, task: &FoundTask) -> Result<Current> {
+        let snapshot = TaskSnapshot::read(&task.folder)?;
+        let project = self.home.project(&task.project).ok();
+        let stage = stage::derive(Some(&snapshot), project.as_ref());
+        Ok(Current {
+            snapshot,
+            project,
+            stage,
+        })
+    }
+
+    /// The path of `name` in the task folder, refused when it would leave it through a link.
+    fn path(&self, task: &FoundTask, name: &str) -> Result<PathBuf> {
+        self.home.task_file(&task.folder, name).ok_or_else(|| {
+            let path = task.folder.join(name);
+            Error::Home(at(&path)(io::ErrorKind::InvalidInput.into()))
+        })
+    }
+
+    fn apply(&self, task: &FoundTask, write: Write) -> Result<()> {
+        match write {
+            Write::File { name, content } => {
+                let path = self.path(task, &name)?;
+                path.parent()
+                    .map_or(Ok(()), file::create_directory)
+                    .and_then(|()| file::write_atomic(&path, &content, true))
+                    .map_err(at(&path))?;
+            }
+            Write::Folder(name) => {
+                let path = self.path(task, &name)?;
+                file::create_directory(&path).map_err(at(&path))?;
+            }
+            Write::Move { from, to } => {
+                let (from, to) = (self.path(task, &from)?, self.path(task, &to)?);
+                file::rename_directory(&from, &to)
+                    .and_then(|()| from.parent().map_or(Ok(()), file::sync_directory))
+                    .map_err(at(&from))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn record_stage(&self, task: &FoundTask, task_lock: &LockGuard<'_>) -> Result<Stage> {
+        let stage = self.current(task)?.stage;
+        let column = match stage.column() {
+            stage::Column::Intake => Column::Intake,
+            stage::Column::Spec => Column::Spec,
+            stage::Column::Build => Column::Build,
+            stage::Column::Review => Column::Review,
+            stage::Column::Approve => Column::Approve,
+            stage::Column::NeedsHuman => Column::NeedsHuman,
+            stage::Column::Done => Column::Done,
+        };
+        History::record_stage(
+            &task.folder,
+            task_lock,
+            self.now,
+            stage.name(),
+            column,
+            stage.reason(),
+        )?;
+        Ok(stage)
+    }
+}

@@ -1,0 +1,460 @@
+use std::fs;
+
+use argani_platform::lock::Lock;
+
+use super::super::testing::{Fixture, fixture, found, refusal};
+use super::*;
+use crate::actions::{Error, Refusal};
+use crate::home::testing::holder;
+use crate::home::{ArganiHome, Event};
+use crate::snapshot::{self, Marker, Status};
+use crate::stage::tests::Folder;
+
+const RETURN: &str = "# Spec return: a\n\nReturn: 1\n\n## Problems\n\
+    - spec.md AC-1 - Problem: vague Why: cannot plan\n\n=== END OF RETURN ===\n";
+
+fn closed(cancelled: bool) -> Refusal {
+    Refusal::TaskClosed {
+        task: found_code(),
+        cancelled,
+    }
+}
+
+fn found_code() -> crate::home::TaskCode {
+    crate::home::TaskCode::parse("WEB-1").unwrap()
+}
+
+fn not_allowed(column: Column) -> Refusal {
+    Refusal::NotAllowed {
+        task: found_code(),
+        column,
+    }
+}
+
+fn marker(task: &str) -> Marker {
+    Marker {
+        schema_version: snapshot::SCHEMA_VERSION,
+        task: task.to_owned(),
+        work_tree: "/work".into(),
+        revision: 0,
+        status: Status::Ready,
+        work_dir: None,
+        created_at: "2026-12-05T10:00:00.000Z".to_owned(),
+        size_bytes: None,
+        other: serde_json::Map::new(),
+    }
+}
+
+fn snapshot_of(fixture: &Fixture, task: &str) -> std::path::PathBuf {
+    let project = fixture.home.project_folder("web");
+    fs::create_dir_all(snapshot::snapshot_folder(&project)).unwrap();
+    marker(task).write(&project).unwrap();
+    project
+}
+
+// req: FR-ART-020 AC 1
+#[test]
+fn cancels_a_task_in_build_and_leaves_its_artifacts() {
+    let fixture = fixture(Folder::spec_approved());
+    let project = snapshot_of(&fixture, "WEB-1");
+    let before = fixture.artifacts();
+    let stage = fixture
+        .actions()
+        .cancel(&fixture.task, Some(" wrong\ndirection "), Via::Cli)
+        .unwrap();
+    assert_eq!(stage, Stage::Cancelled);
+    assert_eq!(
+        fixture.read("cancel.md"),
+        "# Cancelled: Add a contact page\n\nCancelled: 2026-12-05T10:00:00.000Z\n\
+         Via: cli\nReason: wrong direction\n"
+    );
+    let mut after = fixture.artifacts();
+    after.remove(&fixture.task.folder.join("cancel.md"));
+    assert_eq!(after, before);
+    let last = fixture.history().entries.pop().unwrap();
+    assert!(matches!(last.event, Event::Stage { stage, .. } if stage == "cancelled"));
+    // The snapshot is gone, with what was set aside.
+    assert_eq!(Marker::read(&project).unwrap(), None);
+    let left = fs::read_dir(&project).unwrap().flatten();
+    assert!(left.into_iter().all(|entry| {
+        !entry.file_name().to_string_lossy().contains("trash") && entry.file_name() != "snapshot"
+    }));
+}
+
+#[test]
+fn keeps_the_snapshot_of_another_task() {
+    let fixture = fixture(Folder::new());
+    let project = snapshot_of(&fixture, "WEB-2");
+    fixture
+        .actions()
+        .cancel(&fixture.task, None, Via::Office)
+        .unwrap();
+    assert!(fixture.read("cancel.md").ends_with("Via: office\n"));
+    assert!(Marker::read(&project).unwrap().is_some());
+}
+
+#[test]
+fn refuses_to_change_a_cancelled_task() {
+    let fixture = fixture(Folder::spec_approved().with("cancel.md", "x\n"));
+    let before = fixture.tree();
+    let actions = fixture.actions();
+    let task = &fixture.task;
+    assert_eq!(refusal(actions.cancel(task, None, Via::Cli)), closed(true));
+    assert_eq!(refusal(actions.rework(task, "again")), closed(true));
+    assert_eq!(
+        refusal(actions.revise(task, Target::Spec, "again", Via::Cli)),
+        closed(true)
+    );
+    assert_eq!(fixture.tree(), before);
+}
+
+// req: FR-ART-020 AC 5
+#[test]
+fn cancels_a_task_in_stage_error() {
+    let missing = fixture(Folder::spec_approved().without("request.md"));
+    let stage = missing
+        .actions()
+        .cancel(&missing.task, None, Via::Cli)
+        .unwrap();
+    assert_eq!(stage, Stage::Cancelled);
+
+    let broken = Folder::spec_approved().with("review/round-1/checklists.md", "nonsense\n");
+    let broken = fixture(broken);
+    let stage = broken
+        .actions()
+        .cancel(&broken.task, None, Via::Cli)
+        .unwrap();
+    assert!(matches!(stage, Stage::Error(_)));
+    assert!(broken.has("cancel.md"));
+}
+
+#[test]
+fn writes_nothing_while_the_task_or_project_is_locked() {
+    let fixture = fixture(Folder::new());
+    let other = crate::home::testing::locks(&fixture.home);
+    let project = Lock::Project {
+        project: "web".to_owned(),
+    };
+    let held = other.acquire(&project, &holder()).unwrap();
+    let locks = crate::home::testing::locks(&fixture.home)
+        .with_wait_limit(std::time::Duration::from_millis(1));
+    let mut actions = fixture.actions();
+    actions.locks = &locks;
+    let result = actions.cancel(&fixture.task, None, Via::Cli);
+    assert!(matches!(
+        result,
+        Err(Error::Home(crate::home::Error::Lock(_)))
+    ));
+    assert!(!fixture.has("cancel.md"));
+    drop(held);
+}
+
+#[test]
+fn does_not_write_through_a_link() {
+    let fixture = fixture(Folder::new());
+    let outside = fixture.home.root().join("outside");
+    std::os::unix::fs::symlink(&outside, fixture.task.folder.join("cancel.md")).unwrap();
+    let result = fixture.actions().cancel(&fixture.task, None, Via::Cli);
+    assert!(matches!(
+        result,
+        Err(Error::Home(crate::home::Error::Io { .. }))
+    ));
+    assert!(!outside.exists());
+}
+
+/// Ronde 1 is complete, round 2 runs.
+fn in_second_review() -> Folder {
+    Folder::built(&[1])
+        .reviewed(1, "CHANGES", "PASS")
+        .checked(1)
+        .opened(2)
+}
+
+// req: FR-ART-022 AC 1
+#[test]
+fn records_the_note_as_a_new_human_round() {
+    let fixture = fixture(in_second_review());
+    let stage = fixture
+        .actions()
+        .rework(&fixture.task, "Disable the button\nwhile loading")
+        .unwrap();
+    assert_eq!(
+        fixture.read("review/round-3/review-human.md"),
+        "CHANGES\n\n- [Important] What: Disable the button while loading\n\n\
+         === END OF REVIEW ===\n"
+    );
+    assert_eq!(stage.name(), "needs-spec-check");
+    assert_eq!(stage.column(), Column::Build);
+}
+
+// req: FR-ART-022 AC 3
+#[test]
+fn refuses_to_rework_before_a_round_is_complete() {
+    for folder in [Folder::spec_approved(), Folder::built(&[]).opened(1)] {
+        let fixture = fixture(folder);
+        let before = fixture.tree();
+        assert_eq!(
+            refusal(fixture.actions().rework(&fixture.task, "again")),
+            Refusal::ReworkNoReview { task: found_code() }
+        );
+        assert_eq!(fixture.tree(), before);
+    }
+}
+
+// req: FR-ART-022 AC 4
+#[test]
+fn accepts_a_second_note_before_the_first_is_handled() {
+    let fixture = fixture(in_second_review());
+    let actions = fixture.actions();
+    actions.rework(&fixture.task, "note A").unwrap();
+    let stage = actions.rework(&fixture.task, "note B").unwrap();
+    assert!(
+        fixture
+            .read("review/round-4/review-human.md")
+            .contains("note B")
+    );
+    let Stage::NeedsSpecCheck { round, outstanding } = stage else {
+        panic!("{stage:?}");
+    };
+    assert_eq!(round, 4);
+    assert!(outstanding.contains(&crate::stage::Finding::HumanNote { round: 3 }));
+}
+
+#[test]
+fn refuses_rework_outside_build_review_and_approve_and_empty_notes() {
+    let fixture = fixture(Folder::intent_approved());
+    let actions = fixture.actions();
+    assert_eq!(
+        refusal(actions.rework(&fixture.task, "again")),
+        not_allowed(Column::Spec)
+    );
+    assert_eq!(
+        refusal(actions.rework(&fixture.task, " \n ")),
+        Refusal::NoteMissing
+    );
+    assert_eq!(
+        refusal(actions.revise(&fixture.task, Target::Intent, "  ", Via::Cli)),
+        Refusal::NoteMissing
+    );
+}
+
+// req: FR-ART-021 AC 1
+#[test]
+fn archives_the_spec_and_keeps_the_intent() {
+    let fixture = fixture(Folder::built(&[]).reviewed(1, "PASS", "PASS"));
+    let spec = fixture.read("spec.md");
+    let stage = fixture
+        .actions()
+        .revise(&fixture.task, Target::Spec, "Use one column", Via::Cli)
+        .unwrap();
+    assert_eq!(stage, Stage::NeedsSpec);
+    assert_eq!(fixture.read("revisions/1/spec.md"), spec);
+    assert_eq!(
+        fixture.read("revisions/1/revise-note.md"),
+        "# Revision 1: Add a contact page\n\nTarget: spec\nDate: 2026-12-05T10:00:00.000Z\n\
+         Via: cli\n~~~text\nUse one column\n~~~\n"
+    );
+    assert!(fixture.has("intent.md"));
+    for moved in ["spec.md", "plan.md", "build.md", "review"] {
+        assert!(!fixture.has(moved), "{moved}");
+        assert!(fixture.has(&format!("revisions/1/{moved}")), "{moved}");
+    }
+}
+
+fn visit(answered: &str) -> String {
+    format!(
+        "# Needs human: a\n\n## Visit 1\nAsked: now\nReason: agent-question\n\
+         Stage: needs-rework\nRound: 1\nSource: build.md\nQuestion: a?\nContext: b.\n{answered}"
+    )
+}
+
+#[test]
+fn marks_the_open_entry_of_the_archive_as_superseded() {
+    let fixture = fixture(Folder::spec_approved().with("needs-human.md", visit("")));
+    fixture
+        .actions()
+        .revise(&fixture.task, Target::Spec, "note", Via::Cli)
+        .unwrap();
+    assert!(!fixture.has("needs-human.md"));
+    assert!(
+        fixture
+            .read("revisions/1/needs-human.md")
+            .ends_with("Context: b.\nSuperseded: revision 1\n")
+    );
+}
+
+// req: FR-ART-021 AC 6
+#[test]
+fn moves_the_returns_of_the_gates_of_the_target() {
+    for (target, kept, stage) in [
+        (Target::Spec, true, "needs-spec"),
+        (Target::Intent, false, "needs-intake"),
+    ] {
+        let folder = Folder::spec_approved()
+            .with("returns/intent-1.md", RETURN)
+            .with("returns/spec-1.md", RETURN)
+            .with("returns/spec-2.md", RETURN);
+        let fixture = fixture(folder);
+        let after = fixture
+            .actions()
+            .revise(&fixture.task, target, "note", Via::Cli)
+            .unwrap();
+        assert_eq!(after.name(), stage);
+        assert_eq!(fixture.has("returns/intent-1.md"), kept);
+        assert_eq!(fixture.has("revisions/1/returns/intent-1.md"), !kept);
+        assert!(fixture.has("revisions/1/returns/spec-1.md"));
+        assert!(fixture.has("revisions/1/returns/spec-2.md"));
+        assert_eq!(fixture.has("intent.md"), kept);
+    }
+}
+
+// req: FR-ART-021 AC 7
+#[test]
+fn refuses_a_target_without_document_and_uses_an_empty_revision_folder() {
+    let answered = visit("Answer: text\nAnswered: now\nVia: cli\n");
+    let folder = Folder::intent_approved()
+        .with("returns/intent-3.md", RETURN)
+        .with("needs-human.md", answered);
+    let fixture = fixture(folder);
+    let (before, stage) = (fixture.tree(), fixture.stage());
+    assert_eq!(
+        refusal(
+            fixture
+                .actions()
+                .revise(&fixture.task, Target::Spec, "note", Via::Cli)
+        ),
+        not_allowed(stage.column())
+    );
+    assert_eq!((fixture.tree(), fixture.stage()), (before, stage.clone()));
+
+    fs::create_dir_all(fixture.task.folder.join("revisions/1")).unwrap();
+    assert_eq!(fixture.stage(), stage);
+    fixture
+        .actions()
+        .revise(&fixture.task, Target::Intent, "note", Via::Cli)
+        .unwrap();
+    assert!(fixture.has("revisions/1/intent.md"));
+}
+
+#[test]
+fn numbers_each_revision_after_the_one_before() {
+    let folder = Folder::spec_approved().with("revisions/1/revise-note.md", "old\n");
+    let fixture = fixture(folder);
+    fixture
+        .actions()
+        .revise(&fixture.task, Target::Spec, "note", Via::Cli)
+        .unwrap();
+    assert!(fixture.has("revisions/2/spec.md"));
+}
+
+// req: FR-ART-021 AC 5
+#[test]
+fn finishes_a_stopped_revision_for_the_target_that_it_had() {
+    for given in [Target::Intent, Target::Spec] {
+        let fixture = fixture(Folder::spec_approved());
+        fs::create_dir_all(fixture.task.folder.join("revisions/1")).unwrap();
+        fs::rename(
+            fixture.task.folder.join("spec.md"),
+            fixture.task.folder.join("revisions/1/spec.md"),
+        )
+        .unwrap();
+        let stage = fixture
+            .actions()
+            .revise(&fixture.task, given, "note of this call", Via::Cli)
+            .unwrap();
+        assert_eq!(stage, Stage::NeedsSpec);
+        assert!(fixture.has("intent.md"));
+        assert!(
+            fixture
+                .read("revisions/1/revise-note.md")
+                .contains("note of this call")
+        );
+    }
+    // Stopped for the intent: its document is what moved first.
+    let fixture = fixture(Folder::spec_approved());
+    fs::create_dir_all(fixture.task.folder.join("revisions/1")).unwrap();
+    fs::rename(
+        fixture.task.folder.join("intent.md"),
+        fixture.task.folder.join("revisions/1/intent.md"),
+    )
+    .unwrap();
+    let stage = fixture
+        .actions()
+        .revise(&fixture.task, Target::Spec, "note", Via::Cli)
+        .unwrap();
+    assert_eq!(stage, Stage::NeedsIntake);
+}
+
+const CRASH_HOME: &str = "ARGANI_CORE_TEST_ACTIONS_HOME";
+
+/// In a child of the test below: runs the revision that the crash interface stops.
+#[test]
+fn revises_in_a_child_process() {
+    let Some(root) = std::env::var_os(CRASH_HOME) else {
+        return;
+    };
+    let home = ArganiHome::locate(Some(&root), None).unwrap();
+    let locks = crate::home::testing::locks(&home);
+    let actions = Actions {
+        home: &home,
+        locks: &locks,
+        holder: &holder(),
+        now: std::time::SystemTime::now(),
+    };
+    actions
+        .revise(&found(&home), Target::Spec, "note", Via::Cli)
+        .unwrap();
+}
+
+// req: FR-ART-021 AC 3
+#[test]
+fn finishes_a_revision_stopped_after_any_file_operation() {
+    let mut stopped = 0;
+    for operation in 1.. {
+        let folder = Folder::built(&[])
+            .reviewed(1, "PASS", "PASS")
+            .with("returns/spec-1.md", RETURN)
+            .with("needs-human.md", visit(""));
+        let fixture = fixture(folder);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "actions::direction::tests::revises_in_a_child_process",
+                "--exact",
+            ])
+            .env(CRASH_HOME, fixture.home.root())
+            .env(
+                "ARGANI_TEST_CRASH_AFTER_FILE_OPERATION",
+                operation.to_string(),
+            )
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        if status.success() {
+            break;
+        }
+        stopped += 1;
+        let note = fixture.has("revisions/1/revise-note.md");
+        let moved = fixture.has("revisions/1/spec.md");
+        if moved && !note {
+            assert!(matches!(
+                fixture.stage(),
+                Stage::Error(TaskProblem::RevisionStopped { number: 1 })
+            ));
+        }
+        if !note {
+            fixture
+                .actions()
+                .revise(&fixture.task, Target::Spec, "note", Via::Cli)
+                .unwrap();
+        }
+        assert_eq!(fixture.stage(), Stage::NeedsSpec, "after {operation}");
+        for name in ["spec.md", "review", "needs-human.md", "returns/spec-1.md"] {
+            assert!(!fixture.has(name), "after {operation}: {name}");
+            assert!(fixture.has(&format!("revisions/1/{name}")), "{operation}");
+        }
+        let archive = fixture.read("revisions/1/needs-human.md");
+        assert_eq!(archive.matches("Superseded: revision 1\n").count(), 1);
+    }
+    assert!(stopped > 8, "{stopped}");
+}

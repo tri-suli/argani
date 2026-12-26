@@ -31,7 +31,7 @@ mod waiting {
 pub use problem::TaskProblem;
 pub(crate) use problem::{cause_action, label};
 pub use rules::derive;
-pub(crate) use task::review_verdict;
+pub(crate) use task::{open_visit, review_verdict, rounds};
 
 use crate::checker::Gate;
 

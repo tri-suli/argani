@@ -1,3 +1,10 @@
 //! The actions that write the files of a task and of a project.
 
+mod direction;
+mod framework;
 pub mod redaction;
+#[cfg(test)]
+mod testing;
+
+pub use direction::{Target, Via};
+pub use framework::{Actions, Error, Refusal, Result};

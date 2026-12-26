@@ -1,0 +1,250 @@
+//! The actions that change the direction of a task: cancel, revise, and rework (FR-ART-020 to
+//! FR-ART-022).
+
+use crate::home::{FoundTask, Timestamp};
+use crate::stage::{self, Column, Stage, TaskProblem};
+
+use super::framework::{Actions, Current, Plan, Refusal, Result, Write};
+
+/// Where the request of a human came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Via {
+    Cli,
+    Office,
+}
+
+impl Via {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Cli => "cli",
+            Self::Office => "office",
+        }
+    }
+}
+
+/// The document that `revise` sends back to its writer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Intent,
+    Spec,
+}
+
+impl Target {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Intent => "intent",
+            Self::Spec => "spec",
+        }
+    }
+}
+
+/// What `revise` of each target moves besides the gate returns, the document itself first: it is
+/// what says which revision a stopped one was.
+const FROM_SPEC: [&str; 8] = [
+    "spec.md",
+    "verification.md",
+    "plan.md",
+    "build.md",
+    "review",
+    "decision.md",
+    "needs-human.md",
+    "handover.md",
+];
+
+/// A finished task, cancelled or not, is not reopened.
+fn open(task: &FoundTask, current: &Current) -> Result<()> {
+    match current.stage {
+        Stage::Done | Stage::Cancelled => Err(Refusal::TaskClosed {
+            task: task.code.clone(),
+            cancelled: current.stage == Stage::Cancelled,
+        }
+        .into()),
+        _ => Ok(()),
+    }
+}
+
+/// The note as one line; an empty one is refused.
+fn one_line(note: &str) -> Result<String> {
+    let line = note.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return Err(Refusal::NoteMissing.into());
+    }
+    Ok(line)
+}
+
+impl Actions<'_> {
+    /// Writes `cancel.md` and takes the snapshot of the task away.
+    pub fn cancel(&self, task: &FoundTask, reason: Option<&str>, via: Via) -> Result<Stage> {
+        self.write_task(task, |current| {
+            open(task, current)?;
+            let mut content = format!(
+                "# Cancelled: {}\n\nCancelled: {}\nVia: {}\n",
+                task.title,
+                Timestamp::from(self.now),
+                via.name()
+            );
+            if let Some(Ok(reason)) = reason.map(one_line) {
+                content += &format!("Reason: {reason}\n");
+            }
+            Ok(Plan {
+                writes: vec![Write::File {
+                    name: "cancel.md".to_owned(),
+                    content: content.into_bytes(),
+                }],
+                closes_task: true,
+            })
+        })
+    }
+
+    /// Records the note as the finding of a new review round of the human.
+    pub fn rework(&self, task: &FoundTask, note: &str) -> Result<Stage> {
+        self.write_task(task, |current| {
+            let note = one_line(note)?;
+            open(task, current)?;
+            let column = current.stage.column();
+            if !matches!(column, Column::Build | Column::Review | Column::Approve) {
+                return Err(Refusal::NotAllowed {
+                    task: task.code.clone(),
+                    column,
+                }
+                .into());
+            }
+            let rounds = current
+                .project
+                .as_ref()
+                .map(|project| stage::rounds(&current.snapshot, project))
+                .unwrap_or_default();
+            let checked = current
+                .snapshot
+                .files
+                .contains_key("review/round-1/spec-before.md");
+            if !rounds.reviewed && !checked {
+                return Err(Refusal::ReworkNoReview {
+                    task: task.code.clone(),
+                }
+                .into());
+            }
+            Ok(Plan {
+                writes: vec![Write::File {
+                    name: format!("review/round-{}/review-human.md", rounds.last + 1),
+                    content: format!(
+                        "CHANGES\n\n- [Important] What: {note}\n\n=== END OF REVIEW ===\n"
+                    )
+                    .into_bytes(),
+                }],
+                closes_task: false,
+            })
+        })
+    }
+
+    /// Moves `target` and what was made from it to `revisions/<n>/`. A revision that was stopped
+    /// is finished for the target that it had, whatever `target` says.
+    pub fn revise(&self, task: &FoundTask, target: Target, note: &str, via: Via) -> Result<Stage> {
+        self.write_task(task, |current| {
+            let note = note.trim();
+            if note.is_empty() {
+                return Err(Refusal::NoteMissing.into());
+            }
+            open(task, current)?;
+            let files = &current.snapshot.files;
+            let numbers = files.keys().filter_map(|name| {
+                let (number, _) = name.strip_prefix("revisions/")?.split_once('/')?;
+                number.parse::<u32>().ok()
+            });
+            let newest = numbers.max().unwrap_or(0);
+            let (number, target) =
+                if let Stage::Error(TaskProblem::RevisionStopped { number }) = current.stage {
+                    let had_intent = files.contains_key(&format!("revisions/{number}/intent.md"));
+                    let target = if had_intent {
+                        Target::Intent
+                    } else {
+                        Target::Spec
+                    };
+                    (number, target)
+                } else {
+                    if !files.contains_key(&format!("{}.md", target.name())) {
+                        return Err(Refusal::NotAllowed {
+                            task: task.code.clone(),
+                            column: current.stage.column(),
+                        }
+                        .into());
+                    }
+                    (newest + 1, target)
+                };
+            Ok(Plan {
+                writes: self.revision(task, current, number, target, note, via),
+                closes_task: false,
+            })
+        })
+    }
+
+    fn revision(
+        &self,
+        task: &FoundTask,
+        current: &Current,
+        number: u32,
+        target: Target,
+        note: &str,
+        via: Via,
+    ) -> Vec<Write> {
+        let folder = format!("revisions/{number}");
+        let files = &current.snapshot.files;
+        let exists =
+            |name: &str| files.contains_key(name) || current.snapshot.folders.contains(name);
+        let gates: &[&str] = match target {
+            Target::Intent => &["returns/intent-", "returns/spec-"],
+            Target::Spec => &["returns/spec-"],
+        };
+        let returned = files
+            .keys()
+            .filter(|name| gates.iter().any(|gate| name.starts_with(gate)));
+        let moved = (target == Target::Intent)
+            .then_some("intent.md")
+            .into_iter()
+            .chain(FROM_SPEC)
+            .filter(|name| exists(name))
+            .chain(returned.map(String::as_str));
+        let mut writes = vec![Write::Folder(folder.clone())];
+        if files.keys().any(|name| name.starts_with("returns/")) {
+            writes.push(Write::Folder(format!("{folder}/returns")));
+        }
+        writes.extend(moved.map(|name| Write::Move {
+            from: name.to_owned(),
+            to: format!("{folder}/{name}"),
+        }));
+        // The open entry is the last one. It may have moved already.
+        let archived = format!("{folder}/needs-human.md");
+        let entries = files
+            .get("needs-human.md")
+            .or_else(|| files.get(&archived))
+            .and_then(|content| content.as_deref())
+            .and_then(|content| std::str::from_utf8(content).ok());
+        if let Some(entries) = entries
+            && stage::open_visit(entries)
+        {
+            let mark = format!("Superseded: revision {number}\n");
+            if !entries.ends_with(&mark) {
+                writes.push(Write::File {
+                    name: archived,
+                    content: format!("{}\n{mark}", entries.trim_end()).into_bytes(),
+                });
+            }
+        }
+        // Written last: it says that the revision is finished.
+        writes.push(Write::File {
+            name: format!("{folder}/revise-note.md"),
+            content: format!(
+                "# Revision {number}: {}\n\nTarget: {}\nDate: {}\nVia: {}\n~~~text\n{note}\n~~~\n",
+                task.title,
+                target.name(),
+                Timestamp::from(self.now),
+                via.name()
+            )
+            .into_bytes(),
+        });
+        writes
+    }
+}
+
+#[cfg(test)]
+mod tests;

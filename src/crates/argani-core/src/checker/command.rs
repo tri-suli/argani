@@ -1,10 +1,11 @@
 //! The first program of a `Run:` command, found without running anything.
 
-/// Commands of `/bin/sh` itself.
-const BUILTINS: [&str; 31] = [
+/// Commands and reserved words of the POSIX shell itself.
+const BUILTINS: [&str; 45] = [
     ".", ":", "[", "alias", "bg", "break", "cd", "command", "continue", "echo", "eval", "exec",
     "exit", "export", "false", "fg", "getopts", "hash", "kill", "printf", "pwd", "read", "return",
-    "set", "shift", "test", "trap", "true", "type", "umask", "wait",
+    "set", "shift", "test", "trap", "true", "type", "umask", "wait", "unset", "readonly", "times",
+    "ulimit", "unalias", "local", "!", "{", "(", "if", "for", "while", "until", "case",
 ];
 
 /// Splits a command with the quoting rules of the shell; `None` when a quote is not closed.
@@ -26,6 +27,8 @@ fn words(command: &str) -> Option<Vec<String>> {
             }
             '\\' => word.get_or_insert_default().push(characters.next()?),
             '#' if word.is_none() => break,
+            // A `(` that opens a subshell is a word; one inside `$(` only ends the word before it.
+            '(' if word.is_none() => words.push("(".to_owned()),
             ' ' | '\t' | ';' | '&' | '|' | '(' | ')' | '<' | '>' => words.extend(word.take()),
             other => word.get_or_insert_default().push(other),
         }
@@ -43,10 +46,13 @@ fn is_assignment(word: &str) -> bool {
 
 /// The command without the code span that wraps all of it.
 pub(super) fn unwrapped(value: &str) -> &str {
-    value
-        .strip_prefix('`')
-        .and_then(|inner| inner.strip_suffix('`'))
-        .unwrap_or(value)
+    let ticks = value.len() - value.trim_start_matches('`').len();
+    let fence = &value[..ticks];
+    value[ticks..]
+        .strip_suffix(fence)
+        // As CommonMark reads a span: it ends at the first run of the same length.
+        .filter(|inner| ticks > 0 && inner.split(|c| c != '`').all(|run| run.len() != ticks))
+        .map_or(value, str::trim)
 }
 
 /// The first word after the variable assignments; `None` when the command cannot be split.
@@ -73,7 +79,7 @@ mod tests {
             ("\"my tool\" --x", "my tool"),
             ("my\\ tool", "my tool"),
             ("\"a\\\"b\"", "a\"b"),
-            ("(cd web && npm test)", "cd"),
+            ("(cd web && npm test)", "("),
             ("true&&false", "true"),
             ("1=2 x", "1=2"),
             ("a-b=2", "a-b=2"),
@@ -98,5 +104,45 @@ mod tests {
         assert_eq!(unwrapped("`pytest x`"), "pytest x");
         assert_eq!(unwrapped("`open"), "`open");
         assert!(is_builtin("test") && !is_builtin("npm"));
+    }
+
+    #[test]
+    fn knows_the_commands_and_keywords_of_the_shell() {
+        for command in [
+            "! grep -r TODO src",
+            "unset CI; npm test",
+            "readonly A=1; npm test",
+            "times",
+            "ulimit -n 10; npm test",
+            "unalias ll",
+            "local x",
+            "{ npm test; }",
+            "(cd web && npm test)",
+            "((1))",
+            "if grep x y; then exit 1; fi",
+            "for f in a b; do test -f $f; done",
+            "while false; do :; done",
+            "until true; do :; done",
+            "case a in a) true;; esac",
+        ] {
+            assert!(
+                program(command).is_some_and(|program| is_builtin(&program)),
+                "{command}"
+            );
+        }
+        for command in ["source env.sh", "[[ -f x ]]"] {
+            assert!(
+                program(command).is_some_and(|program| !is_builtin(&program)),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn unwraps_a_code_span_of_any_length() {
+        assert_eq!(unwrapped("`` npm test ``"), "npm test");
+        assert_eq!(unwrapped("```a ` b```"), "a ` b");
+        assert_eq!(unwrapped("`a` && `b`"), "`a` && `b`");
+        assert_eq!(unwrapped("``open`"), "``open`");
     }
 }

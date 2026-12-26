@@ -951,17 +951,29 @@ fn reports_an_inconsistent_registry() {
     fixture.task("web", "01-b", &Folder::new());
     let file = fixture.home.project_file("api");
     let api = fs::read_to_string(&file).unwrap();
+    let problems = |board: &Board, project: usize| {
+        let error = board.projects[project].error.clone().unwrap();
+        assert_eq!(error.key, "registry-inconsistent");
+        let home = fixture.home.root().display().to_string();
+        for problem in &error.problems {
+            assert!(problem.suggestion.as_ref().unwrap().contains(&home));
+        }
+        error
+            .problems
+            .into_iter()
+            .map(|problem| (problem.config_key, problem.problem))
+            .collect::<Vec<_>>()
+    };
 
-    assert_eq!(
-        fixture.board().projects[1].error.as_ref().unwrap().key,
-        "registry-inconsistent"
-    );
+    let found = problems(&fixture.board(), 1);
+    assert_eq!(found[0].0, "tasks");
+    assert!(found[0].1.contains("01-a, 01-b"), "{found:?}");
     fs::write(&file, api.replace("\"API\"", "\"WEB\"")).unwrap();
-    let board = fixture.board();
-    assert_eq!(
-        board.projects[0].error.as_ref().unwrap().key,
-        "registry-inconsistent"
-    );
+    let found = problems(&fixture.board(), 0);
+    assert_eq!(found[0].0, "prefix");
+    assert!(found[0].1.contains("api, web"), "{found:?}");
+    // Both problems of one project are listed.
+    assert_eq!(problems(&fixture.board(), 1).len(), 2);
 }
 
 #[test]

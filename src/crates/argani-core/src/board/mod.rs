@@ -157,12 +157,30 @@ fn configuration_error(file: &ProjectFile, language: Language) -> Option<Project
     })
 }
 
-/// The catalog has no text for what is inconsistent, so the error lists no problem.
-fn registry_error() -> ProjectError {
-    ProjectError {
-        key: key::REGISTRY_INCONSISTENT.name(),
-        problems: Vec::new(),
+/// One entry of a `registry-inconsistent` error: what `names` share. The catalog words the
+/// whole of it and has no text for the single kinds, so the names stand for `{problem}`.
+fn registry_problem(
+    home: &ArganiHome,
+    config_key: &str,
+    names: &[&str],
+    language: Language,
+) -> Problem {
+    let home = home.root().display().to_string();
+    let names = names.join(", ");
+    let values = [("home", home.as_str()), ("problem", &names)];
+    let (problem, suggestion) = cause_action(language, key::REGISTRY_INCONSISTENT, &values);
+    Problem {
+        config_key: config_key.to_owned(),
+        problem,
+        suggestion: Some(suggestion),
     }
+}
+
+fn registry_error(problems: Vec<Problem>) -> Option<ProjectError> {
+    (!problems.is_empty()).then(|| ProjectError {
+        key: key::REGISTRY_INCONSISTENT.name(),
+        problems,
+    })
 }
 
 /// One project with its tasks, ordered by number. A damaged task never stops the others.
@@ -180,9 +198,14 @@ fn project_board(
         Vec::new()
     });
     folders.sort_by_key(|folder| (folder.number.is_none(), folder.number));
-    let shared_number = folders
-        .windows(2)
-        .any(|pair| pair[0].number.is_some() && pair[0].number == pair[1].number);
+    let clashes: Vec<Problem> = folders
+        .chunk_by(|first, second| first.number == second.number)
+        .filter(|same| same.len() > 1 && same[0].number.is_some())
+        .map(|same| {
+            let names: Vec<&str> = same.iter().map(|folder| folder.name.as_str()).collect();
+            registry_problem(home, "tasks", &names, language)
+        })
+        .collect();
     let mut tasks: Vec<Task> = folders
         .into_iter()
         .filter_map(|folder| task::read(home, file, folder, now, language))
@@ -195,7 +218,7 @@ fn project_board(
         working_paths: project.map_or_else(Vec::new, |project| strings(project, "workingPaths")),
         related_projects: project
             .map_or_else(Vec::new, |project| strings(project, "relatedProjects")),
-        error: configuration_error(file, language).or_else(|| shared_number.then(registry_error)),
+        error: configuration_error(file, language).or_else(|| registry_error(clashes)),
         warnings,
         tasks,
     }
@@ -206,11 +229,13 @@ fn project_board(
 pub fn compute(home: &ArganiHome, now: SystemTime, language: Language) -> Result<Board> {
     home.check()?;
     let files = home.projects()?;
-    let mut prefixes: BTreeMap<String, usize> = BTreeMap::new();
-    for project in files.iter().filter_map(|file| file.project.as_ref().ok()) {
-        *prefixes
-            .entry(project.prefix.to_ascii_uppercase())
-            .or_default() += 1;
+    // The projects of each prefix, in any letter case.
+    let mut prefixes: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for file in &files {
+        if let Ok(project) = &file.project {
+            let prefix = project.prefix.to_ascii_uppercase();
+            prefixes.entry(prefix).or_default().push(&file.folder);
+        }
     }
     let projects = files
         .iter()
@@ -219,8 +244,19 @@ pub fn compute(home: &ArganiHome, now: SystemTime, language: Language) -> Result
             let shared = board
                 .prefix
                 .as_ref()
-                .is_some_and(|prefix| prefixes[&prefix.to_ascii_uppercase()] > 1);
-            board.error = board.error.or_else(|| shared.then(registry_error));
+                .map(|prefix| &prefixes[&prefix.to_ascii_uppercase()])
+                .filter(|names| names.len() > 1);
+            if let Some(names) = shared {
+                let problem = registry_problem(home, "prefix", names, language);
+                match &mut board.error {
+                    None => board.error = registry_error(vec![problem]),
+                    Some(error) if error.key == key::REGISTRY_INCONSISTENT.name() => {
+                        error.problems.push(problem);
+                    }
+                    // What is wrong in the configuration comes first.
+                    Some(_) => {}
+                }
+            }
             board
         })
         .collect();

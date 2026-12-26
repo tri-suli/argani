@@ -230,6 +230,7 @@ fn lets_a_step_take_a_claim_that_nobody_holds() {
     let taken = claim.resume(at(0), "s", Some("a")).unwrap().claim;
     let kept = claim.resume(at(1), "s", None).unwrap().claim;
     assert_eq!(kept, taken);
+    assert_eq!(taken.agent_session, None);
 
     let busy = claim.resume(at(2), "t", None);
     assert!(matches!(busy, Err(Error::TaskBusy { .. })));
@@ -787,4 +788,44 @@ fn stops_waiting_when_the_factory_is_started_again() {
 
     let after = fixture.claim();
     assert!(!after.waiting && after.wait_until.is_none());
+}
+
+// Edge case "forked session": the fork has a new CLI agent session.
+#[test]
+fn refuses_the_step_of_a_forked_session_on_a_held_and_on_a_lapsed_claim() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let session = claim.start(at(0), &request("a")).unwrap().claim.session;
+    let before = (fixture.claim(), fixture.entries());
+
+    for minute in [1, 40] {
+        let refused = claim.resume(at(minute), &session, Some("fork"));
+        assert!(
+            matches!(refused, Err(Error::TaskBusy { .. })),
+            "minute {minute}: {refused:?}"
+        );
+    }
+
+    assert_eq!((fixture.claim(), fixture.entries()), before);
+    // The original session, and a step that does not name one, go on.
+    claim.resume(at(2), &session, Some("a")).unwrap();
+    claim.resume(at(2), &session, None).unwrap();
+}
+
+#[test]
+fn lets_a_step_go_on_with_a_claim_without_a_cli_session_and_writes_none() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let session = claim
+        .start(at(0), &StartRequest::default())
+        .unwrap()
+        .claim
+        .session;
+
+    for minute in [1, 40] {
+        let resumed = claim.resume(at(minute), &session, Some("b")).unwrap();
+        assert_eq!(resumed.claim.agent_session, None);
+    }
 }

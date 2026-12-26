@@ -513,7 +513,7 @@ fn goes_on_without_the_event_log_and_reports_an_unusable_history() {
         "{report:?}"
     );
     fs::remove_file(fixture.home.claim_file("web", 1)).unwrap();
-    claim.resume(at(2), &session, Some("a")).unwrap();
+    let session = claim.start(at(2), &request("a")).unwrap().claim.session;
     // The claim file was lost, so a new number looks in the event log.
     let second = run(&claim, 2, &session, "builder");
     assert_eq!(second, 2);

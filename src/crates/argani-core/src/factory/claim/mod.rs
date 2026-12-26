@@ -390,7 +390,8 @@ impl TaskClaim<'_> {
     }
 
     /// The check of a factory step of `session`: its held claim stays as it is, and a claim that
-    /// nobody holds is taken again.
+    /// nobody holds is taken again. `agent_session` is only compared, so that a forked CLI
+    /// session is refused; "start the factory" alone writes it.
     pub fn resume(
         &self,
         now: SystemTime,
@@ -399,6 +400,14 @@ impl TaskClaim<'_> {
     ) -> Result<Started> {
         let (old, damaged) = self.load()?;
         let history = self.history()?;
+        // A forked CLI session keeps the orchestrator session, but has a session of its own.
+        let forked = old.as_ref().filter(|claim| {
+            let sessions = claim.agent_session.as_deref().zip(agent_session);
+            claim.session == session && sessions.is_some_and(|(own, caller)| own != caller)
+        });
+        if let Some(claim) = forked {
+            return Err(self.refusal(&history, session, claim));
+        }
         let claim = match old {
             Some(claim) if claim.is_held(now) => {
                 if claim.session != session {
@@ -413,9 +422,8 @@ impl TaskClaim<'_> {
                     return Err(Error::TaskTakenOver { task, time });
                 }
                 let mut claim = self.new_claim(now, session.to_owned());
-                claim.agent_session = agent_session.map(str::to_owned);
                 if let Some(own) = old.as_ref().filter(|old| old.session == session) {
-                    claim.agent_session = claim.agent_session.or_else(|| own.agent_session.clone());
+                    claim.agent_session.clone_from(&own.agent_session);
                     claim.project_dir.clone_from(&own.project_dir);
                     claim.hook_checked_at = Some(own.hook_checked());
                 }

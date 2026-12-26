@@ -32,6 +32,7 @@ pub use history::{
     RunRecord, RunResult, Step, Tokens,
 };
 pub use location::{ArganiHome, HomeState, SCHEMA_VERSION};
+pub(crate) use names::is_project_name;
 pub use registry::{ProjectFile, Resolution};
 pub use slug::title;
 pub use snapshot::TaskSnapshot;

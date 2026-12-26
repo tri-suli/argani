@@ -154,7 +154,7 @@ impl<'run> ProjectTasks<'run> {
         // A claim without a folder is what a stopped creation or a removed task left behind.
         home.remove_orphan_claims(&project.name, &numbers);
         let recorded = ledger::read(home)?;
-        ledger::record_missing(home, &project.name, &recorded, &self.lock)?;
+        ledger::record_missing(home, project, &recorded, &self.lock)?;
         let last = recorded
             .task_numbers()
             .filter(|(prefix, ..)| prefix.eq_ignore_ascii_case(&project.prefix))

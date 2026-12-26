@@ -4,16 +4,18 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 
-use argani_platform::lock::LockGuard;
+use argani_platform::lock::{Lock, LockGuard};
 use argani_platform::{clock, file};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::home::{ArganiHome, Error, LinkKind, Result, TaskCode, at};
+use crate::home::{
+    ArganiHome, Error, LinkKind, Project, Result, TaskCode, TaskFolder, at, is_project_name,
+};
 
 pub const LEDGER_SCHEMA_VERSION: u64 = 1;
 
@@ -84,6 +86,8 @@ pub struct TaskState<'a> {
 #[derive(Debug, Default)]
 pub struct Ledger {
     pub entries: Vec<Entry>,
+    /// The length of the file that was read.
+    pub bytes: u64,
     /// Damaged, unknown, and newer lines (`data-line-skipped`).
     pub skipped_lines: usize,
 }
@@ -125,13 +129,36 @@ impl Ledger {
     }
 }
 
+impl Entry {
+    fn project(&self) -> Option<&str> {
+        match self {
+            Entry::TaskNumber { project, .. } | Entry::TaskMissing { project, .. } => Some(project),
+            Entry::TaskSummary(summary) => Some(&summary.project),
+            Entry::EventsSummary { .. } | Entry::EventsCleanup { .. } => None,
+        }
+    }
+}
+
+/// Whether one of `folders` holds the task: the same number, and the same prefix when the
+/// project has a readable one.
+pub(crate) fn has_folder(folders: &[TaskFolder], prefix: Option<&str>, task: &TaskCode) -> bool {
+    prefix.is_none_or(|prefix| prefix.eq_ignore_ascii_case(&task.prefix))
+        && folders
+            .iter()
+            .any(|folder| folder.number == Some(task.number))
+}
+
 /// An entry of a newer version is left alone, except a task number, which must never be reused.
 fn parse(line: &[u8]) -> Option<Entry> {
     let value: Value = serde_json::from_slice(line).ok().filter(Value::is_object)?;
     let newer = value["schemaVersion"]
         .as_u64()
         .is_some_and(|version| version > LEDGER_SCHEMA_VERSION);
-    let entry = serde_json::from_value(value).ok()?;
+    let entry: Entry = serde_json::from_value(value).ok()?;
+    // A name that is not a project name must never become part of a path.
+    if !entry.project().is_none_or(is_project_name) {
+        return None;
+    }
     (!newer || matches!(entry, Entry::TaskNumber { .. })).then_some(entry)
 }
 
@@ -143,7 +170,10 @@ pub fn read(home: &ArganiHome) -> Result<Ledger> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(error) => return Err(at(&path)(error)),
     };
-    let mut ledger = Ledger::default();
+    let mut ledger = Ledger {
+        bytes: content.len() as u64,
+        ..Ledger::default()
+    };
     let lines = content.strip_suffix(b"\n").unwrap_or(&content);
     for line in lines.split(|byte| *byte == b'\n') {
         match parse(line) {
@@ -204,8 +234,12 @@ pub(crate) fn record_task_number(
 pub fn record_task_summary(
     home: &ArganiHome,
     summary: &TaskSummary,
-    _task_lock: &LockGuard<'_>,
+    task_lock: &LockGuard<'_>,
 ) -> Result<bool> {
+    debug_assert!(
+        matches!(task_lock.lock(), Lock::Task { project, .. } if *project == summary.project),
+        "the task lock of the project is needed"
+    );
     let ledger = read(home)?;
     let task = (summary.project.as_str(), summary.code.as_str());
     let changed = ledger
@@ -222,19 +256,20 @@ pub fn record_task_summary(
 /// project lock, so that no task is being created meanwhile.
 pub fn record_missing(
     home: &ArganiHome,
-    project: &str,
+    project: &Project,
     ledger: &Ledger,
-    _project_lock: &LockGuard<'_>,
+    project_lock: &LockGuard<'_>,
 ) -> Result<()> {
-    let present: BTreeSet<u64> = home
-        .task_folders(project)?
-        .into_iter()
-        .filter_map(|folder| folder.number)
-        .collect();
+    debug_assert!(
+        matches!(project_lock.lock(), Lock::Project { project: held } if *held == project.name),
+        "the project lock is needed"
+    );
+    let folders = home.task_folders(&project.name)?;
+    let prefix = Some(project.prefix.as_str());
     for ((owner, code), state) in ledger.tasks() {
-        let gone = owner == project
+        let gone = owner == project.name
             && !state.missing
-            && TaskCode::parse(code).is_some_and(|task| !present.contains(&task.number));
+            && TaskCode::parse(code).is_some_and(|task| !has_folder(&folders, prefix, &task));
         if gone {
             let entry = Entry::TaskMissing {
                 code: code.to_owned(),
@@ -246,6 +281,13 @@ pub fn record_missing(
     Ok(())
 }
 
+fn debug_assert_registry(lock: &LockGuard<'_>) {
+    debug_assert!(
+        matches!(lock.lock(), Lock::Registry),
+        "the registry lock is needed"
+    );
+}
+
 /// Adds the summary of the event log file of `date` (`YYYY-MM-DD`) once; `false` when the
 /// ledger has it. The file may be deleted only after this succeeded. The guard is the registry
 /// lock.
@@ -253,8 +295,9 @@ pub fn record_events_summary(
     home: &ArganiHome,
     date: &str,
     counts: BTreeMap<String, u64>,
-    _registry_lock: &LockGuard<'_>,
+    registry_lock: &LockGuard<'_>,
 ) -> Result<bool> {
+    debug_assert_registry(registry_lock);
     let known = read(home)?.entries.iter().any(
         |entry| matches!(entry, Entry::EventsSummary { date: recorded, .. } if recorded == date),
     );
@@ -274,8 +317,9 @@ pub fn record_events_cleanup(
     home: &ArganiHome,
     date: &str,
     deleted: u64,
-    _registry_lock: &LockGuard<'_>,
+    registry_lock: &LockGuard<'_>,
 ) -> Result<()> {
+    debug_assert_registry(registry_lock);
     let entry = Entry::EventsCleanup {
         date: date.to_owned(),
         deleted,

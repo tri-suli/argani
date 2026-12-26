@@ -76,7 +76,7 @@ fn writes_every_kind_of_entry_in_one_line_each() -> Result<()> {
     }
     {
         let guard = project_lock(&held);
-        record_missing(&home, "web", &read(&home)?, &guard)?;
+        record_missing(&home, &home.project("web").unwrap(), &read(&home)?, &guard)?;
     }
     let registry = lock(&held, &Lock::Registry);
     let counts = BTreeMap::from([("command".to_owned(), 3)]);
@@ -128,8 +128,8 @@ fn adds_a_summary_only_when_it_differs_or_the_task_was_missing() -> Result<()> {
     assert!(written("Done")?);
     {
         let guard = project_lock(&held);
-        record_missing(&home, "web", &read(&home)?, &guard)?;
-        record_missing(&home, "web", &read(&home)?, &guard)?;
+        record_missing(&home, &home.project("web").unwrap(), &read(&home)?, &guard)?;
+        record_missing(&home, &home.project("web").unwrap(), &read(&home)?, &guard)?;
     }
     assert_eq!(lines(&home).len(), 3);
     assert!(written("Done")?);
@@ -143,7 +143,6 @@ fn marks_only_seen_tasks_of_the_project_whose_folder_is_gone() -> Result<()> {
     let held = locks(&home);
     fs::create_dir_all(home.tasks_folder("web").join("02-kept")).unwrap();
     record_task_number(&home, "t", "WEB", "web", 9)?;
-    let guard = task_lock(&held);
     let mut other = summary("API-1", "Done");
     other.project = "api".to_owned();
     for task in [
@@ -152,12 +151,15 @@ fn marks_only_seen_tasks_of_the_project_whose_folder_is_gone() -> Result<()> {
         summary("not a code", "Done"),
         other,
     ] {
-        record_task_summary(&home, &task, &guard)?;
+        let of_its_project = Lock::Task {
+            project: task.project.clone(),
+            number: 1,
+        };
+        record_task_summary(&home, &task, &lock(&held, &of_its_project))?;
     }
-    drop(guard);
 
     let guard = project_lock(&held);
-    record_missing(&home, "web", &read(&home)?, &guard)?;
+    record_missing(&home, &home.project("web").unwrap(), &read(&home)?, &guard)?;
 
     let missing: Vec<_> = read(&home)?
         .entries
@@ -243,14 +245,17 @@ fn says_whether_the_ledger_can_be_appended_and_read() {
 fn reports_every_writer_that_cannot_append() {
     let (_folder, home) = web();
     let held = locks(&home);
-    let registry = lock(&held, &Lock::Registry);
-    record_task_summary(&home, &summary("WEB-1", "Intake"), &registry).unwrap();
+    record_task_summary(&home, &summary("WEB-1", "Intake"), &task_lock(&held)).unwrap();
     fs::set_permissions(home.ledger_file(), fs::Permissions::from_mode(0o400)).unwrap();
     let ledger = read(&home).unwrap();
 
+    let done = record_task_summary(&home, &summary("WEB-1", "Done"), &task_lock(&held));
+    let project = home.project("web").unwrap();
+    let marked = record_missing(&home, &project, &ledger, &project_lock(&held));
+    let registry = lock(&held, &Lock::Registry);
     let failures = [
-        record_task_summary(&home, &summary("WEB-1", "Done"), &registry).map(drop),
-        record_missing(&home, "web", &ledger, &registry),
+        done.map(drop),
+        marked,
         record_events_summary(&home, "2026-09-01", BTreeMap::new(), &registry).map(drop),
         record_events_cleanup(&home, "2026-12-04", 0, &registry),
     ];
@@ -282,7 +287,12 @@ fn reports_a_task_folder_list_that_cannot_be_read() {
     let held = locks(&home);
     let guard = project_lock(&held);
 
-    let marked = record_missing(&home, "web", &Ledger::default(), &guard);
+    let marked = record_missing(
+        &home,
+        &home.project("web").unwrap(),
+        &Ledger::default(),
+        &guard,
+    );
 
     assert!(matches!(marked, Err(Error::Io { .. })));
     fs::set_permissions(&tasks, fs::Permissions::from_mode(0o700)).unwrap();
@@ -293,14 +303,14 @@ fn reports_a_summary_or_marker_that_cannot_use_the_ledger() {
     let (_folder, home) = web();
     fs::create_dir(home.ledger_file()).unwrap();
     let held = locks(&home);
-    let registry = lock(&held, &Lock::Registry);
 
-    let summarised = record_events_summary(&home, "2026-09-01", BTreeMap::new(), &registry);
-    assert!(matches!(summarised, Err(Error::Io { .. })));
     assert!(matches!(
-        record_task_summary(&home, &summary("WEB-1", "Done"), &registry),
+        record_task_summary(&home, &summary("WEB-1", "Done"), &task_lock(&held)),
         Err(Error::Io { .. })
     ));
+    let registry = lock(&held, &Lock::Registry);
+    let summarised = record_events_summary(&home, "2026-09-01", BTreeMap::new(), &registry);
+    assert!(matches!(summarised, Err(Error::Io { .. })));
 }
 
 /// Eight processes summarise the same event log files at once under the registry lock: each file
@@ -325,4 +335,30 @@ fn summarises_each_event_file_once_across_processes() {
     run_together("summarises_each_event_file_once", HOME, &home, 8);
 
     assert_eq!(lines(&home).len(), DATES as usize);
+}
+
+#[test]
+fn skips_a_line_whose_project_name_is_not_one() -> Result<()> {
+    let (_folder, home) = web();
+    let lines = concat!(
+        "{\"kind\":\"task-number\",\"prefix\":\"WEB\",\"project\":\"../x\",\"number\":1}\n",
+        "{\"kind\":\"task-missing\",\"code\":\"WEB-1\",\"project\":\"/etc\"}\n",
+        "{\"kind\":\"events-cleanup\",\"date\":\"2026-12-04\",\"deleted\":0}\n",
+    );
+    fs::write(home.ledger_file(), lines).unwrap();
+
+    let ledger = read(&home)?;
+
+    assert_eq!((ledger.entries.len(), ledger.skipped_lines), (1, 2));
+    assert_eq!(ledger.bytes, lines.len() as u64);
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "task lock")]
+fn refuses_a_writer_that_holds_another_lock() {
+    let (_folder, home) = web();
+    let held = locks(&home);
+    let _ = record_task_summary(&home, &summary("WEB-1", "Done"), &project_lock(&held));
 }

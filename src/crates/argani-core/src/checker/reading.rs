@@ -1,18 +1,123 @@
 //! What the stage of a task is derived from, read by the same rules that check the files, so that
 //! no second parser is needed.
 //!
-//! The content must already have passed the checker: nothing is judged again here, so an unlawful
-//! `Return:` reads as 0 and a criterion with two entries takes the last one.
+//! The content of an Agent's artifact must already have passed the checker: nothing is judged again
+//! here, so an unlawful `Return:` reads as 0 and a criterion with two entries takes the last one.
 #![cfg_attr(not(test), expect(dead_code, reason = "read by the stage derivation"))]
 
 use std::collections::BTreeMap;
 
 use super::approvable::{self, Approval};
 use super::artifact::positive;
-use super::document::Document;
+use super::document::{Document, field};
 use super::spec_check::{self, Cause};
 use super::verification::{self, Method};
 use super::{acceptance, questions, review};
+
+/// One `## Visit <n>` of `needs-human.md`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Visit {
+    pub(crate) number: u32,
+    pub(crate) reason: String,
+    /// The pending stage, as its `Stage:` line names it.
+    pub(crate) stage: String,
+    pub(crate) round: Option<u32>,
+    pub(crate) source: String,
+    /// An entry without `Answered:` is open.
+    pub(crate) answered: bool,
+    /// Each question block without its answer.
+    pub(crate) questions: Vec<String>,
+    /// The `AC-n PASS|FAIL` answers to a human action, and their note.
+    pub(crate) results: Vec<(u32, bool)>,
+    pub(crate) note: String,
+}
+
+fn human_result(text: &str) -> Option<(u32, bool)> {
+    let (criterion, result) = text.trim().split_once(' ')?;
+    let passed = match result {
+        "PASS" => true,
+        "FAIL" => false,
+        _ => return None,
+    };
+    Some((positive(criterion.strip_prefix("AC-")?)?, passed))
+}
+
+/// Every visit of `needs-human.md`.
+pub(crate) fn visits(content: &str) -> Vec<Visit> {
+    let document = Document::read(content);
+    document
+        .sections()
+        .filter_map(|(_, name, body)| {
+            let number = positive(name.strip_prefix("Visit ")?)?;
+            let value = |key| verification::values(body, key).first().copied();
+            let text = |key| value(key).unwrap_or_default().to_owned();
+            let mut results = Vec::new();
+            let mut note = String::new();
+            for line in body.iter().filter(|line| !line.code) {
+                let answers = field(&line.text, "Answer").and_then(|answer| {
+                    answer
+                        .split(',')
+                        .map(human_result)
+                        .collect::<Option<Vec<_>>>()
+                });
+                if let Some(answers) = answers {
+                    results.extend(answers);
+                    if let Some(block) = document.block_after(line.number) {
+                        note.clone_from(&block.content);
+                    }
+                }
+            }
+            Some(Visit {
+                number,
+                reason: text("Reason"),
+                stage: text("Stage"),
+                round: value("Round").and_then(|round| round.parse().ok()),
+                source: text("Source"),
+                answered: value("Answered").is_some(),
+                questions: questions::recorded_texts(body),
+                results,
+                note,
+            })
+        })
+        .collect()
+}
+
+/// The checklists of `checklists.md` of `round`; `None` when it does not have that form.
+pub(crate) fn checklists(content: &str, round: u32) -> Option<Vec<&str>> {
+    let mut lines = content.lines().map(str::trim_end);
+    if lines.next()? != format!("# Checklists: round {round}") {
+        return None;
+    }
+    let names: Option<Vec<&str>> = lines
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            line.strip_prefix("- ")
+                .filter(|name| !name.is_empty() && !name.contains(['/', ' ']))
+        })
+        .collect();
+    names.filter(|names| !names.is_empty())
+}
+
+/// The one `Round:` of the head, as `decision.md` and `handover.md` name it.
+pub(crate) fn round(content: &str) -> Option<u32> {
+    match Document::read(content).head_values("Round")[..] {
+        [(_, value)] => positive(value),
+        _ => None,
+    }
+}
+
+/// The `Round:` of a `handover.md` that has its `Completed:`.
+pub(crate) fn handover_round(content: &str) -> Option<u32> {
+    let completed = Document::read(content).lines.iter().any(|line| {
+        !line.code && field(&line.text, "Completed").is_some_and(|value| !value.is_empty())
+    });
+    round(content).filter(|_| completed)
+}
+
+/// Whether `build.md` has `## Rework after round <round>`.
+pub(crate) fn reworked(build: &str, round: u32) -> bool {
+    Document::read(build).has_section(&format!("Rework after round {round}"))
+}
 
 /// The status of `intent.md` or `spec.md`; `None` when its line is not lawful.
 pub(crate) fn status(content: &str) -> Option<Approval> {
@@ -62,7 +167,7 @@ pub(crate) fn return_number(content: &str) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Approval, Cause, Method};
+    use super::{Approval, Cause, Method, Visit};
 
     #[test]
     fn reads_what_the_checker_judges() {
@@ -111,5 +216,75 @@ mod tests {
         assert_eq!(super::return_number("Return: 2\n"), 2);
         assert_eq!(super::return_number("Return: x\n"), 0);
         assert_eq!(super::return_number(""), 0);
+        assert_eq!(super::round("APPROVE\nRound: 2\n"), Some(2));
+        assert_eq!(super::round("Round: 1\nRound: 2\n"), None);
+        assert!(super::reworked("## Rework after round 2\n", 2));
+        assert!(!super::reworked("```\n## Rework after round 2\n```\n", 2));
+    }
+
+    #[test]
+    fn reads_the_files_that_only_the_binary_writes() {
+        let listed = "# Checklists: round 2\r\n\n- code\n- ui-design\n";
+        assert_eq!(
+            super::checklists(listed, 2),
+            Some(vec!["code", "ui-design"])
+        );
+        for content in [
+            "",
+            "# Checklists: round 1\n- code\n",
+            "# Checklists: round 2\n",
+            "# Checklists: round 2\ncode\n",
+            "# Checklists: round 2\n- \n",
+            "# Checklists: round 2\n- a/b\n",
+        ] {
+            assert_eq!(super::checklists(content, 2), None, "{content:?}");
+        }
+        let handover = "# Handover: a\n\nRound: 2\n\n## merge\nBy: human\n\nCompleted: x\n";
+        assert_eq!(super::handover_round(handover), Some(2));
+        for content in ["Round: 2\n", "Round: 2\nCompleted:\n", "Completed: x\n"] {
+            assert_eq!(super::handover_round(content), None, "{content:?}");
+        }
+    }
+
+    #[test]
+    fn reads_each_needs_human_visit() {
+        let content = "# Needs human: a\n\n## Visit 1\nReason: agent-question\n\
+            Stage: needs-intake\nSource: intent.md\nQuestion: a?\nContext: b.\n\
+            Choice: single\n1. x\n2. y\nAnswer: 2\nQuestion: c?\nContext: d.\n\
+            Answer: text\n~~~text\n## Visit 9\n~~~\nAnswered: now\nVia: cli\n\n\
+            ## Visit 2\nReason: human-action-needed\nStage: needs-review\nRound: 0\n\
+            Source: verification.md\nAnswer: AC-4 FAIL, AC-5 PASS\n~~~text\nbad\n~~~\n\
+            ## Visit 3\nAnswer: AC-1 PASS\nAnswer: AC-1 WAIT\nAnswer: AC-x PASS\n\
+            Answer: 1 PASS\n## Visit x\n";
+        let visits = super::visits(content);
+        let asked = Visit {
+            number: 1,
+            reason: "agent-question".to_owned(),
+            stage: "needs-intake".to_owned(),
+            round: None,
+            source: "intent.md".to_owned(),
+            answered: true,
+            questions: vec![
+                "Question: a?\nContext: b.\nChoice: single\n1. x\n2. y".to_owned(),
+                "Question: c?\nContext: d.".to_owned(),
+            ],
+            results: Vec::new(),
+            note: String::new(),
+        };
+        let acted = Visit {
+            number: 2,
+            reason: "human-action-needed".to_owned(),
+            stage: "needs-review".to_owned(),
+            round: Some(0),
+            source: "verification.md".to_owned(),
+            answered: false,
+            questions: Vec::new(),
+            results: vec![(4, false), (5, true)],
+            note: "bad\n".to_owned(),
+        };
+        assert_eq!(visits[..2], [asked, acted]);
+        // Only whole `AC-n` results count, and a result needs no note.
+        assert_eq!(visits[2].results, [(1, true)]);
+        assert_eq!((visits.len(), visits[2].note.as_str()), (3, ""));
     }
 }

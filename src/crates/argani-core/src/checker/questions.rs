@@ -57,10 +57,31 @@ fn blocks<'a, 'b>(
 pub(super) fn texts(document: &Document) -> Vec<String> {
     let mut lines = document.section(SECTION);
     lines.retain(|line| !line.code && !line.blank());
+    blocks(&lines, &starts(&lines)).map(joined).collect()
+}
+
+fn joined(block: &[&Line]) -> String {
+    let block: Vec<&str> = block.iter().map(|line| line.text.as_str()).collect();
+    block.join("\n")
+}
+
+/// Each question block of a Needs human visit, up to its answer.
+pub(super) fn recorded_texts(visit: &[Line]) -> Vec<String> {
+    let lines: Vec<&Line> = visit
+        .iter()
+        .filter(|line| !line.code && !line.blank())
+        .collect();
     blocks(&lines, &starts(&lines))
         .map(|block| {
-            let block: Vec<&str> = block.iter().map(|line| line.text.as_str()).collect();
-            block.join("\n")
+            let end = block
+                .iter()
+                .position(|line| {
+                    ["Answer", "Answered", "Via"]
+                        .iter()
+                        .any(|key| field(&line.text, key).is_some())
+                })
+                .unwrap_or(block.len());
+            joined(&block[..end])
         })
         .collect()
 }

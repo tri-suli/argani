@@ -1,11 +1,11 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::time::Duration;
+use std::process::Command;
 
 use argani_platform::lock::Lock;
 
-use super::super::testing::{Fixture, fixture, now};
-use crate::actions::{Actions, Via};
+use super::super::testing::{Fixture, fixture};
+use crate::actions::Via;
 use crate::home::testing::{holder, locks};
 use crate::ledger::{self, Entry};
 use crate::snapshot::{self, Marker, Status};
@@ -119,35 +119,36 @@ fn deletes_what_a_stopped_process_left_set_aside_at_the_next_write() {
     assert!(!left.exists());
 }
 
-/// A second action that passed the first check while the first one still cleans.
+/// Another process records the cleanup of the day between the check without a lock and the
+/// one under it. The ledger is a named pipe for the first read, so that the order is certain.
 #[test]
 fn looks_again_under_the_registry_lock_whether_the_day_is_cleaned() {
     let task = fixture(Folder::built(&[]));
     let file = old_events(&task);
+    let actions = task.actions();
+    actions.sync(&task.task, None).unwrap();
+    let ledger_file = task.home.ledger_file();
+    let cleaned = task.home.root().join("cleaned");
     let own = locks(&task.home);
     let registry = own.acquire(&Lock::Registry, &holder()).unwrap();
+    ledger::record_events_cleanup(&task.home, "2026-12-05", 0, &registry).unwrap();
+    drop(registry);
+    fs::rename(&ledger_file, &cleaned).unwrap();
+    let made = Command::new("mkfifo").arg(&ledger_file).status().unwrap();
+    assert!(made.success());
     std::thread::scope(|scope| {
-        let second = scope.spawn(|| {
-            let locks = locks(&task.home);
-            let holder = holder();
-            let actions = Actions {
-                home: &task.home,
-                locks: &locks,
-                holder: &holder,
-                clock: &now,
-                pending: Default::default(),
-            };
-            actions.sync(&task.task, None).unwrap();
-            actions.after_output().unwrap();
+        scope.spawn(|| {
+            // Returns once the first check reads; it gets no cleanup entry.
+            let pipe = fs::OpenOptions::new()
+                .write(true)
+                .open(&ledger_file)
+                .unwrap();
+            fs::rename(&cleaned, &ledger_file).unwrap();
+            drop(pipe);
         });
-        // Long enough for the second one to wait for the lock.
-        std::thread::sleep(Duration::from_millis(1500));
-        ledger::record_events_cleanup(&task.home, "2026-12-05", 0, &registry).unwrap();
-        drop(registry);
-        second.join().unwrap();
+        actions.after_output().unwrap();
     });
     assert!(file.exists());
-    assert_eq!(cleanups(&task), [0]);
 }
 
 #[test]

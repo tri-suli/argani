@@ -1469,7 +1469,7 @@ fn a_snapshot_is_made_and_compared_without_running_git() {
 fn stops_a_copy_at_the_next_entry_or_block() {
     let fixture = Fixture::new();
     fixture.write("a.txt", b"a");
-    fixture.write("b.bin", &vec![7; 1_000_000]);
+    fixture.write("b.bin", vec![7; 1_000_000]);
     let total = {
         let mut asked = 0;
         let copy = fixture.copy();

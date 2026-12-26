@@ -172,7 +172,7 @@ impl Actions<'_> {
         self.write_task(task, |current| {
             open(task, current)?;
             Ok(Plan {
-                writes: vec![cancellation(task, Timestamp::from(self.now), reason, via)],
+                writes: vec![cancellation(task, Timestamp::from(self.now()), reason, via)],
                 closes_task: true,
                 ..Plan::default()
             })
@@ -350,7 +350,7 @@ impl Actions<'_> {
                 "# Revision {number}: {}\n\nTarget: {}\nDate: {}\nVia: {}\n{}",
                 task.title,
                 target.name(),
-                Timestamp::from(self.now).to_seconds(),
+                Timestamp::from(self.now()).to_seconds(),
                 via.name(),
                 fenced(note)
             )

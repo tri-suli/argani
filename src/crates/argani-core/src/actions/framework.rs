@@ -30,7 +30,7 @@ pub struct Actions<'run> {
     pub home: &'run ArganiHome,
     pub locks: &'run ActionLocks,
     pub holder: &'run Holder,
-    pub now: SystemTime,
+    pub clock: &'run dyn Fn() -> SystemTime,
     /// Left for the caller: warnings, and work for after its output.
     pub pending: Pending,
 }
@@ -57,6 +57,12 @@ pub enum Refusal {
     },
     TimeLimitReasonMissing {
         task: TaskCode,
+    },
+    /// The task stayed locked, so the result of a command that ran is not recorded.
+    AcceptanceResultUnrecorded {
+        task: TaskCode,
+        criterion: String,
+        seconds: u64,
     },
     /// The same action of the task holds its work marker.
     ActionRunning {
@@ -85,6 +91,7 @@ impl Refusal {
             Self::NoteMissing => key::USAGE,
             Self::TimeLimitReasonMissing { .. } => key::TIME_LIMIT_REASON_MISSING,
             Self::Unreadable { .. } => key::TASK_UNREADABLE,
+            Self::AcceptanceResultUnrecorded { .. } => key::ACCEPTANCE_RESULT_UNRECORDED,
             Self::ActionRunning { .. } => key::ACTION_RUNNING,
             Self::NotWaiting { .. } => key::TASK_NOT_WAITING,
             Self::AnswerInvalid { .. } => key::ANSWER_INVALID,
@@ -199,17 +206,30 @@ impl Actions<'_> {
     ) -> Result<Stage> {
         // Creates what is missing and refuses a home that must not be written.
         self.home.ensure()?;
-        let lock = Lock::Task {
-            project: task.project.clone(),
-            number: task.code.number,
-        };
-        let task_lock = self.acquire(&lock)?;
+        let task_lock = self.acquire(&self.task_lock_of(task))?;
         if let Some(session) = session {
             let claim = self.home.task_claim(task, &task_lock);
-            claim.check(self.now, session)?;
+            claim.check(self.now(), session)?;
         }
         let current = self.current(task)?;
         let plan = plan(&current)?;
+        let (stage, refusal) = self.write_under(task, &task_lock, &current, plan)?;
+        drop(task_lock);
+        match refusal {
+            Some(refusal) => Err(refusal.into()),
+            None => Ok(stage),
+        }
+    }
+
+    /// The writes of a plan and what follows them, under the task lock that the caller holds.
+    /// Returns the stage after them and the refusal that the plan ends with.
+    pub(super) fn write_under(
+        &self,
+        task: &FoundTask,
+        task_lock: &LockGuard<'_>,
+        current: &Current,
+        plan: Plan,
+    ) -> Result<(Stage, Option<Refusal>)> {
         // Before the first write, so that a timeout leaves nothing half done.
         let project_lock = if plan.closes_task {
             let project = task.project.clone();
@@ -220,7 +240,7 @@ impl Actions<'_> {
         ledger::ensure_writable(self.home)?;
         self.pending.wrote.set(true);
         for write in plan.writes {
-            self.apply(task, &task_lock, write)?;
+            self.apply(task, task_lock, write)?;
         }
         let project_folder = self.home.project_folder(&task.project);
         if let Some(project_lock) = &project_lock {
@@ -242,7 +262,7 @@ impl Actions<'_> {
                 );
             }
         }
-        let stage = self.record_stage(task, &task_lock)?;
+        let stage = self.record_stage(task, task_lock)?;
         // A folder that is gone is looked for only under the project lock.
         if let (Some(project_lock), Some(project)) = (&project_lock, &current.project) {
             let recorded = ledger::read(self.home)?;
@@ -253,12 +273,19 @@ impl Actions<'_> {
                 project_lock,
             ));
         }
-        self.record_journal(task, &stage, &task_lock)?;
+        self.record_journal(task, &stage, task_lock)?;
         drop(project_lock);
-        drop(task_lock);
-        match plan.then_refuse {
-            Some(refusal) => Err(refusal.into()),
-            None => Ok(stage),
+        Ok((stage, plan.then_refuse))
+    }
+
+    pub(super) fn now(&self) -> SystemTime {
+        (self.clock)()
+    }
+
+    pub(super) fn task_lock_of(&self, task: &FoundTask) -> Lock {
+        Lock::Task {
+            project: task.project.clone(),
+            number: task.code.number,
         }
     }
 
@@ -289,7 +316,7 @@ impl Actions<'_> {
 
     fn apply(&self, task: &FoundTask, task_lock: &LockGuard<'_>, write: Write) -> Result<()> {
         match write {
-            Write::Event(event) => History::append(&task.folder, task_lock, self.now, event)?,
+            Write::Event(event) => History::append(&task.folder, task_lock, self.now(), event)?,
             Write::File { name, content } => {
                 let path = self.path(task, &name)?;
                 path.parent()
@@ -325,7 +352,7 @@ impl Actions<'_> {
         History::record_stage(
             &task.folder,
             task_lock,
-            self.now,
+            self.now(),
             stage.name(),
             column,
             stage.reason(),

@@ -56,7 +56,7 @@ impl Actions<'_> {
                 || format!("# Time limit: {}\n", task.title).into_bytes(),
                 <[u8]>::to_vec,
             );
-            let at = Timestamp::from(self.now).to_seconds();
+            let at = Timestamp::from(self.now()).to_seconds();
             content.extend_from_slice(
                 format!("\n## {at}\nFrom: {from}m\nTo: {to}\nReason: {reason}\n").as_bytes(),
             );

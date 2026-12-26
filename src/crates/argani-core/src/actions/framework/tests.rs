@@ -8,7 +8,7 @@ use argani_platform::lock::Lock;
 
 use super::super::direction::Target;
 use super::super::testing::{Fixture, environment, finishes_in_child, fixture, found, in_child};
-use super::super::{Via, long::Effects};
+use super::super::{Via, long::LongAction};
 use super::{Actions, AnswerProblem, Error, Refusal, Write};
 use crate::home::{self, Event, FoundTask, TaskCode};
 use crate::snapshot::{self, Marker, Status};
@@ -30,10 +30,12 @@ fn task_lock<'a>(actions: &'a Actions<'_>) -> argani_platform::lock::LockGuard<'
 fn quick(fixture: &Fixture) -> super::Result<Stage> {
     fixture.actions().long_action(
         &fixture.task,
-        "run",
-        Effects::None,
+        &LongAction {
+            name: "run",
+            ..LongAction::default()
+        },
         |_| Ok(()),
-        |_, _| Ok(()),
+        |_| Ok(()),
         |_, ()| Ok(Default::default()),
     )
 }
@@ -123,10 +125,12 @@ fn stops_at_a_task_or_a_work_folder_that_cannot_be_used() {
     assert!(is_home_error(actions.cancel(&gone, None, Via::Cli)));
     assert!(is_home_error(actions.long_action(
         &gone,
-        "run",
-        Effects::None,
+        &LongAction {
+            name: "run",
+            ..LongAction::default()
+        },
         |_| Ok(()),
-        |_, _| Ok(()),
+        |_| Ok(()),
         |_, ()| Ok(Default::default()),
     )));
     let lock = task_lock(&actions);

@@ -251,7 +251,7 @@ fn effects(
         name,
         content: content.into_bytes(),
     };
-    let timestamp = Timestamp::from(actions.now);
+    let timestamp = Timestamp::from(actions.now());
     match &answer.reply {
         // Written already when an earlier cancellation left its entry open.
         Reply::Cancel if current.snapshot.files.contains_key("cancel.md") => Vec::new(),
@@ -387,7 +387,7 @@ impl Actions<'_> {
             if !shown(&visit) {
                 return Err(not_waiting.into());
             }
-            let timestamp = Timestamp::from(self.now);
+            let timestamp = Timestamp::from(self.now());
             let (lines, end) = match answer.reply {
                 Reply::Cancel => (Vec::new(), "Answer: CANCEL\n"),
                 _ => (answer_lines(&visit, &answer.reply)?, ""),

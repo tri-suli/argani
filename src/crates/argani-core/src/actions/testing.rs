@@ -81,7 +81,7 @@ impl Fixture {
             home: &self.home,
             locks: &self.locks,
             holder: &self.holder,
-            now: now(),
+            clock: &now,
             pending: Default::default(),
         }
     }

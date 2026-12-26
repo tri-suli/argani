@@ -134,7 +134,7 @@ impl Actions<'_> {
             "{head}\n\n## Visit {number}\nReason: {}\nStage: {}\n{round}Asked: {}\nSource: {}\n{}",
             condition.reason(),
             condition.pending_stage(),
-            Timestamp::from(self.now).to_seconds(),
+            Timestamp::from(self.now()).to_seconds(),
             condition.source(),
             body(condition, task, current)
         )

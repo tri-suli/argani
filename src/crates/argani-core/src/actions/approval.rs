@@ -75,7 +75,7 @@ impl Actions<'_> {
                 return Err(refused().into());
             }
             let draft = text(current, name);
-            let date = Timestamp::from(self.now).date();
+            let date = Timestamp::from(self.now()).date();
             Ok(Plan {
                 writes: vec![Write::File {
                     name: name.to_owned(),

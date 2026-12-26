@@ -1,11 +1,14 @@
 use std::cell::Cell;
 use std::fs::{self, File};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use super::super::testing::{Fixture, fixture, refusal};
+use super::super::testing::{Fixture, fixture, now, refusal};
 use super::*;
 use crate::actions::{Error, Via};
-use crate::home::{Event, TaskCode};
+use crate::factory::{ClaimFile, SessionId};
+use crate::home::testing::{holder, locks};
+use crate::home::{self, Event, TaskCode};
 use crate::runner::{self, Invocation, Program};
 use crate::snapshot::{self, Marker};
 use crate::stage::tests::Folder;
@@ -24,9 +27,16 @@ fn note(content: &str) -> Plan {
     }
 }
 
-fn outside() -> Effects {
+fn outside(criterion: &str) -> Effects {
     Effects::Outside {
-        criteria: Some(vec!["AC-1".to_owned()]),
+        criteria: Some(vec![criterion.to_owned()]),
+    }
+}
+
+fn run() -> LongAction<'static> {
+    LongAction {
+        name: "run",
+        ..LongAction::default()
     }
 }
 
@@ -34,10 +44,9 @@ fn outside() -> Effects {
 fn quick(fixture: &Fixture) -> Result<Stage> {
     fixture.actions().long_action(
         &fixture.task,
-        "run",
-        Effects::None,
+        &run(),
         |_| Ok(()),
-        |_, _| Ok(()),
+        |_| Ok(()),
         |_, ()| Ok(note("done")),
     )
 }
@@ -63,10 +72,11 @@ fn applies_the_result_of_work_on_an_unchanged_task() {
         .actions()
         .long_action(
             &fixture.task,
-            "run",
-            outside(),
+            &run(),
             |_| Ok(()),
-            |folder, changed| {
+            |running| {
+                running.effects = outside("AC-1");
+                let folder = running.folder();
                 let output = folder.join("out");
                 let invocation = Invocation {
                     program: Program::Shell("sleep 1.3; echo hello"),
@@ -75,7 +85,7 @@ fn applies_the_result_of_work_on_an_unchanged_task() {
                     stdout: &output,
                     stderr: None,
                 };
-                runner::run(&invocation, changed).unwrap();
+                runner::run(&invocation, &mut || false).unwrap();
                 Ok(fs::read_to_string(output).unwrap())
             },
             |_, output| Ok(note(&output)),
@@ -94,13 +104,13 @@ fn drops_the_result_and_records_the_command_when_the_task_is_cancelled() {
     let stopped = Cell::new(false);
     let result = fixture.actions().long_action(
         &fixture.task,
-        "run",
-        outside(),
+        &run(),
         |_| Ok(()),
-        |_, changed| {
-            assert!(!changed());
+        |running| {
+            running.effects = outside("AC-1");
+            assert!(!running.should_stop());
             fixture.actions().cancel(&fixture.task, None, Via::Cli)?;
-            stopped.set(changed());
+            stopped.set(running.should_stop());
             Ok(())
         },
         |_, ()| Ok(note("done")),
@@ -129,10 +139,9 @@ fn refuses_after_another_change_without_a_record_of_harmless_work() {
     let fixture = fixture(Folder::spec_approved());
     let result = fixture.actions().long_action(
         &fixture.task,
-        "run",
-        Effects::None,
+        &run(),
         |_| Ok(()),
-        |_, _| {
+        |_| {
             fixture.put("plan.md", "changed\n");
             Ok(())
         },
@@ -150,10 +159,9 @@ fn runs_the_same_action_of_a_task_only_once_at_a_time() {
         .actions()
         .long_action(
             &fixture.task,
-            "run",
-            Effects::None,
+            &run(),
             |_| Ok(()),
-            |_, _| {
+            |_| {
                 assert_eq!(
                     refusal(quick(&fixture)),
                     Refusal::ActionRunning { task: code() }
@@ -170,19 +178,17 @@ fn leaves_no_work_folder_after_a_refusal_or_a_failure() {
     let fixture = fixture(Folder::spec_approved());
     let refused = fixture.actions().long_action(
         &fixture.task,
-        "run",
-        Effects::None,
+        &run(),
         |_| Err(Refusal::NoteMissing.into()),
-        |_, _| -> Result<()> { panic!("work after a refusal") },
+        |_| -> Result<()> { panic!("work after a refusal") },
         |_, ()| Ok(Plan::default()),
     );
     assert_eq!(refusal(refused), Refusal::NoteMissing);
     let failed = fixture.actions().long_action(
         &fixture.task,
-        "run",
-        Effects::None,
+        &run(),
         |_| Ok(()),
-        |_, _| -> Result<()> { Err(Refusal::NoteMissing.into()) },
+        |_| -> Result<()> { Err(Refusal::NoteMissing.into()) },
         |_, ()| Ok(Plan::default()),
     );
     assert!(matches!(failed, Err(Error::Refused(_))));
@@ -229,12 +235,11 @@ fn never_applies_the_result_of_work_that_was_told_to_stop() {
     let fixture = fixture(Folder::spec_approved());
     let refused = refusal(fixture.actions().long_action(
         &fixture.task,
-        "run",
-        Effects::None,
+        &run(),
         |_| Ok(()),
-        |_, changed| {
+        |running| {
             fixture.put("cancel.md", "x\n");
-            assert!(changed());
+            assert!(running.should_stop());
             // Back as it was, after the work has already given up.
             fs::remove_file(fixture.task.folder.join("cancel.md")).unwrap();
             Ok(())
@@ -259,12 +264,11 @@ fn does_not_take_a_task_that_cannot_be_read_for_a_changed_one() {
         .actions()
         .long_action(
             &fixture.task,
-            "run",
-            Effects::None,
+            &run(),
             |_| Ok(()),
-            |_, changed| {
+            |running| {
                 mode(0o000);
-                let stop = changed();
+                let stop = running.should_stop();
                 mode(0o755);
                 assert!(!stop);
                 Ok(())
@@ -273,4 +277,244 @@ fn does_not_take_a_task_that_cannot_be_read_for_a_changed_one() {
         )
         .unwrap();
     assert!(fixture.has("notes/result.log"));
+}
+
+const SESSION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/// Actions whose time the test moves.
+fn at_clock<'a>(fixture: &'a Fixture, clock: &'a dyn Fn() -> SystemTime) -> Actions<'a> {
+    Actions {
+        clock,
+        ..fixture.actions()
+    }
+}
+
+fn last_activity(fixture: &Fixture) -> SystemTime {
+    match fixture.home.read_claim("web", 1).unwrap() {
+        ClaimFile::Present(claim) => claim.last_activity().time(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn modified(folder: &Path) -> SystemTime {
+    fs::metadata(folder).unwrap().modified().unwrap()
+}
+
+// req: FR-ARC-005 AC 7
+#[test]
+fn keeps_the_claim_and_the_work_folder_fresh_during_long_work() {
+    let fixture = fixture(Folder::spec_approved());
+    fixture.claim(SESSION);
+    let session = SessionId::parse(SESSION).unwrap();
+    let time = Cell::new(now());
+    let clock = || time.get();
+    let actions = at_clock(&fixture, &clock);
+    let action = LongAction {
+        session: Some(&session),
+        ..run()
+    };
+    actions
+        .long_action(
+            &fixture.task,
+            &action,
+            |_| Ok(()),
+            |running| {
+                let long_ago = SystemTime::now() - Duration::from_secs(600);
+                for second in 1..=130 {
+                    time.set(now() + Duration::from_secs(second));
+                    if second % 60 == 0 {
+                        let folder = File::open(running.folder()).unwrap();
+                        folder.set_modified(long_ago).unwrap();
+                        assert!(!running.should_stop());
+                        assert_eq!(last_activity(&fixture), time.get());
+                        assert!(modified(running.folder()) > long_ago);
+                    }
+                }
+                // Another session takes over: its claim is left alone, the work goes on.
+                fixture.claim(&"b".repeat(32));
+                time.set(now() + Duration::from_secs(200));
+                assert!(!running.should_stop());
+                assert_eq!(last_activity(&fixture), now());
+                Ok(())
+            },
+            |_, ()| Ok(note("done")),
+        )
+        .unwrap();
+    // The claim is not checked again when the result is applied.
+    assert!(fixture.has("notes/result.log"));
+}
+
+#[test]
+fn refuses_a_session_that_another_one_holds_the_task_against() {
+    let fixture = fixture(Folder::spec_approved());
+    fixture.claim(&"b".repeat(32));
+    let session = SessionId::parse(SESSION).unwrap();
+    let action = LongAction {
+        session: Some(&session),
+        ..run()
+    };
+    let result = fixture.actions().long_action(
+        &fixture.task,
+        &action,
+        |_| Ok(()),
+        |_| -> Result<()> { panic!("work after a refusal") },
+        |_, ()| Ok(Plan::default()),
+    );
+    assert!(
+        matches!(result, Err(Error::Home(home::Error::TaskBusy { .. }))),
+        "{result:?}"
+    );
+}
+
+// req: FR-ARC-005 AC 8
+#[test]
+fn records_nothing_when_the_work_folder_was_taken_as_stale() {
+    let fixture = fixture(Folder::spec_approved());
+    let before = fixture.artifacts();
+    let result = fixture.actions().long_action(
+        &fixture.task,
+        &run(),
+        |_| Ok(()),
+        |running| {
+            fs::remove_dir_all(running.folder()).unwrap();
+            let part = running.apply_part("AC-1", |_| Ok(note("part")));
+            assert!(
+                matches!(part, Err(Error::Home(home::Error::Io { .. }))),
+                "{part:?}"
+            );
+            Ok(())
+        },
+        |_, ()| Ok(note("done")),
+    );
+    assert!(
+        matches!(result, Err(Error::Home(home::Error::Io { .. }))),
+        "{result:?}"
+    );
+    assert_eq!(fixture.artifacts(), before);
+}
+
+#[test]
+fn ignores_the_time_limit_and_the_file_that_others_write_meanwhile() {
+    let fixture = fixture(Folder::built(&[]));
+    let action = LongAction {
+        ignored: Some("review/round-1/review-code.md".to_owned()),
+        ..run()
+    };
+    fixture
+        .actions()
+        .long_action(
+            &fixture.task,
+            &action,
+            |_| Ok(()),
+            |running| {
+                fixture.put("time-limit.md", "x\n");
+                fixture.put("review/round-1/review-code.md", "x\n");
+                assert!(!running.should_stop());
+                Ok(())
+            },
+            |_, ()| Ok(note("done")),
+        )
+        .unwrap();
+    assert!(fixture.has("notes/result.log"));
+}
+
+#[test]
+fn reports_a_failure_of_work_on_a_cancelled_task_as_closed() {
+    let fixture = fixture(Folder::spec_approved());
+    let result = fixture.actions().long_action(
+        &fixture.task,
+        &run(),
+        |_| Ok(()),
+        |running| -> Result<()> {
+            running.effects = outside("AC-1");
+            fixture.actions().cancel(&fixture.task, None, Via::Cli)?;
+            Err(Refusal::NoteMissing.into())
+        },
+        |_, ()| Ok(Plan::default()),
+    );
+    assert!(matches!(refusal(result), Refusal::TaskClosed { .. }));
+    assert_eq!(notices(&fixture).len(), 1);
+}
+
+fn part(name: &str) -> Plan {
+    Plan {
+        writes: vec![Write::File {
+            name: format!("{name}.log"),
+            content: name.as_bytes().to_vec(),
+        }],
+        ..Plan::default()
+    }
+}
+
+#[test]
+fn records_each_part_and_only_discards_what_was_not_recorded() {
+    let fixture = fixture(Folder::spec_approved());
+    let result = fixture.actions().long_action(
+        &fixture.task,
+        &run(),
+        |_| Ok(()),
+        |running| {
+            running.effects = outside("AC-1");
+            running.apply_part("AC-1", |_| Ok(part("first")))?;
+            // What the action wrote itself is not a change.
+            assert!(!running.should_stop());
+            running.effects = outside("AC-2");
+            fixture.actions().cancel(&fixture.task, None, Via::Cli)?;
+            running.apply_part("AC-2", |_| Ok(part("second")))?;
+            panic!("work goes on after a refusal")
+        },
+        |_, ()| -> Result<Plan> { panic!("applied after a refusal") },
+    );
+    assert!(matches!(refusal(result), Refusal::TaskClosed { .. }));
+    assert!(fixture.has("first.log"));
+    assert!(!fixture.has("second.log"));
+    assert_eq!(
+        notices(&fixture),
+        [Event::Notice {
+            key: "command-result-discarded".to_owned(),
+            criteria: Some(vec!["AC-2".to_owned()]),
+        }]
+    );
+}
+
+#[test]
+fn waits_a_minute_for_the_task_lock_before_it_gives_a_part_up() {
+    let fixture = fixture(Folder::spec_approved());
+    let locks = locks(&fixture.home).with_wait_limit(Duration::from_millis(1));
+    let time = Cell::new(now());
+    // Each look at the clock is 25 seconds later than the one before.
+    let clock = || {
+        time.set(time.get() + Duration::from_secs(25));
+        time.get()
+    };
+    let actions = Actions {
+        locks: &locks,
+        ..at_clock(&fixture, &clock)
+    };
+    let other = crate::home::testing::locks(&fixture.home);
+    let result = actions.long_action(
+        &fixture.task,
+        &run(),
+        |_| Ok(()),
+        |running| {
+            running.effects = outside("AC-1");
+            let lock = Lock::Task {
+                project: "web".to_owned(),
+                number: 1,
+            };
+            let _held = other.acquire(&lock, &holder()).unwrap();
+            running.apply_part("AC-1", |_| Ok(part("first")))
+        },
+        |_, ()| Ok(Plan::default()),
+    );
+    assert_eq!(
+        refusal(result),
+        Refusal::AcceptanceResultUnrecorded {
+            task: code(),
+            criterion: "AC-1".to_owned(),
+            seconds: 60,
+        }
+    );
+    assert!(!fixture.has("first.log"));
+    assert_eq!(notices(&fixture), []);
 }

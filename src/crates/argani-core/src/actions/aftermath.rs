@@ -40,7 +40,7 @@ impl Actions<'_> {
     /// Once a UTC day, under the registry lock. A file is removed only after the ledger has its
     /// counts.
     fn clean_event_log(&self) -> Result<()> {
-        let today = Timestamp::from(self.now).date();
+        let today = Timestamp::from(self.now()).date();
         let cleaned = || {
             let entries = ledger::read(self.home)?.entries;
             let last = entries.iter().rev().find_map(|entry| match entry {
@@ -56,11 +56,13 @@ impl Actions<'_> {
         if cleaned()? {
             return Ok(());
         }
-        let removed = self.home.clean_event_log(&lock, self.now, &mut |date, _| {
-            let (found, damaged) = self.home.read_events(date)?;
-            let counts = events::counts(&found, damaged);
-            ledger::record_events_summary(self.home, date, counts, &lock).map(drop)
-        })?;
+        let removed = self
+            .home
+            .clean_event_log(&lock, self.now(), &mut |date, _| {
+                let (found, damaged) = self.home.read_events(date)?;
+                let counts = events::counts(&found, damaged);
+                ledger::record_events_summary(self.home, date, counts, &lock).map(drop)
+            })?;
         ledger::record_events_cleanup(self.home, &today, removed.len() as u64, &lock)?;
         Ok(())
     }

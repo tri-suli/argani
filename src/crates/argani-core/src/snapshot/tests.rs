@@ -703,6 +703,10 @@ fn everything_is_on_disk_before_the_snapshot_moves_into_place() {
         })
         .collect();
     assert!(order.is_sorted(), "{order:?}");
+    // `ready` is written only once the folder is in place (FR-BRD-021 AC 9).
+    let marker_file = project_folder.join("snapshot.json");
+    let written = steps.iter().position(|step| step.path == marker_file);
+    assert!(written.unwrap() > moved, "{steps:?}");
 }
 
 // req: FR-TEC-006 AC 17
@@ -1356,4 +1360,24 @@ fn a_recorded_file_that_is_now_an_unreadable_pipe_or_folder_is_removed() {
     let patch = String::from_utf8(patch.unwrap()).unwrap();
     assert_eq!(changed(&patch), ["now-folder", "now-pipe"]);
     assert_eq!(patch.matches("deleted file mode 100644\n").count(), 2);
+}
+
+#[test]
+fn a_line_comparison_that_ran_past_the_time_limit_is_thrown_away() {
+    let side = |content: &str| patch::Side {
+        mode: patch::Mode::File,
+        sha256: sha256(content.as_bytes()),
+        content: Some(content.into()),
+    };
+    // The only check of a comparison that is written from memory comes after the line comparison.
+    let mut expired = || true;
+    let mut time = Time {
+        deadline: Instant::now(),
+        expired: &mut expired,
+    };
+    let (old, new) = (side("a\n"), side("b\n"));
+
+    let result = patch::write(&mut Vec::new(), b"f", Some(&old), Some(&new), &mut time);
+
+    assert!(matches!(result, Err(Error::DiffTimeout)));
 }

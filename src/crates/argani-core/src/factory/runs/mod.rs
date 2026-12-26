@@ -6,11 +6,12 @@ mod tests;
 
 use std::time::SystemTime;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::claim::{RunningAgent, TaskClaim};
 use crate::home::{
-    AgentRun, Error, Event, History, Outcome, Result, RunRecord, Step, Timestamp, Tokens,
+    AgentRun, ClaimAction, Error, Event, History, Outcome, Result, RunRecord, Step, Timestamp,
+    Tokens,
 };
 
 /// A step may return one run this often without a report.
@@ -90,7 +91,10 @@ impl TaskClaim<'_> {
         } else {
             let numbers = claim.running_agents.iter().map(|agent| agent.run.run);
             let last = numbers
-                .chain([history.last_run_number(), claim.recovered_run])
+                .chain([
+                    history.last_run_number(),
+                    self.lost_run_number(now, &history)?,
+                ])
                 .max()
                 .unwrap_or(0);
             let run = last.saturating_add(1);
@@ -103,6 +107,7 @@ impl TaskClaim<'_> {
                 },
                 return_count: 1,
                 write,
+                unknown: Map::new(),
             });
             ReturnedRun {
                 run,
@@ -197,8 +202,31 @@ impl TaskClaim<'_> {
         self.save(&claim)
     }
 
+    /// The highest run number that only the event log knows. An `acquire` without a previous
+    /// claim that follows any `claim` entry but a `release` means that a claim file was lost.
+    fn lost_run_number(&self, now: SystemTime, history: &History) -> Result<u32> {
+        let mut last_action = None;
+        let mut before: Timestamp = now.into();
+        for entry in &history.entries {
+            if let Event::Claim {
+                action, previous, ..
+            } = &entry.event
+            {
+                if *action == ClaimAction::Acquire
+                    && previous.is_none()
+                    && last_action.is_some_and(|last| last != ClaimAction::Release)
+                {
+                    return self.logged_run_number(before.time(), now);
+                }
+                last_action = Some(*action);
+            }
+            before = entry.ts;
+        }
+        Ok(0)
+    }
+
     /// The highest run number of this task in the event log from `since` on.
-    pub(super) fn logged_run_number(&self, since: SystemTime, now: SystemTime) -> Result<u32> {
+    fn logged_run_number(&self, since: SystemTime, now: SystemTime) -> Result<u32> {
         let code = self.code.to_string();
         let (events, _) = self.home.events_between(since, now)?;
         let numbers = events.iter().filter_map(|event| {

@@ -370,9 +370,76 @@ fn takes_the_next_number_from_the_event_log_when_the_claim_file_was_lost() {
     claim.resume(at(3), &session, None).unwrap();
 
     assert_eq!(run(&claim, 3, &session, "builder"), 5);
-    // The number stays known when the next session takes the claim.
-    claim.start(at(40), &request("b")).unwrap();
-    assert_eq!(fixture.claim().recovered_run, 4);
+}
+
+#[test]
+fn still_knows_the_lost_numbers_after_the_next_release() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let session = claimed(&claim);
+    fixture.agent_stop(2, 4, Value::Null);
+    fs::remove_file(fixture.home.claim_file("web", 1)).unwrap();
+    claim.resume(at(3), &session, None).unwrap();
+    claim.release(at(4), &session).unwrap();
+
+    let next = claimed(&claim);
+
+    assert_eq!(run(&claim, 5, &next, "builder"), 5);
+}
+
+/// An `agent-stop` line that names `project` and `task`.
+fn stop_of(fixture: &Fixture, minutes: u64, project: &str, task: &str, run: u32) {
+    let envelope = Envelope {
+        event: "agent-stop",
+        source: Source::Hook,
+        session: Some("a"),
+        project: Some(project),
+        task: Some(task),
+    };
+    let fields = json!({"run": run, "tokens": tokens(7)});
+    let fields = fields.as_object().cloned().unwrap();
+    assert!(
+        fixture
+            .home
+            .write_event(at(minutes), &envelope, fields)
+            .unwrap()
+    );
+}
+
+#[test]
+fn takes_nothing_from_the_lines_of_another_task_or_project() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let session = claimed(&claim);
+    run(&claim, 1, &session, "builder");
+    stop_of(&fixture, 2, "web", "WEB-2", 1);
+    stop_of(&fixture, 2, "api", "WEB-1", 1);
+
+    claim.report_run(at(3), &session, 1, false).unwrap();
+
+    assert_eq!(records(&fixture)[0].tokens, None);
+    stop_of(&fixture, 3, "web", "WEB-2", 8);
+    stop_of(&fixture, 3, "api", "WEB-1", 9);
+    fs::remove_file(fixture.home.claim_file("web", 1)).unwrap();
+    claim.resume(at(4), &session, None).unwrap();
+    assert_eq!(run(&claim, 4, &session, "builder"), 2);
+}
+
+#[test]
+fn takes_nothing_from_a_stop_line_older_than_the_run() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let session = claimed(&claim);
+    fixture.agent_stop(1, 1, tokens(99));
+    run(&claim, 2, &session, "builder");
+
+    claim.report_run(at(3), &session, 1, false).unwrap();
+
+    let record = &records(&fixture)[0];
+    assert_eq!((record.tokens, record.ended_at), (None, Some(at(3).into())));
 }
 
 #[test]
@@ -405,9 +472,14 @@ fn reports_an_event_log_or_history_that_cannot_be_used() {
     fs::create_dir(&event_file).unwrap();
     assert!(claim.report_run(at(2), &session, 1, false).is_err());
     fs::remove_file(fixture.home.claim_file("web", 1)).unwrap();
-    assert!(claim.resume(at(2), &session, None).is_err());
-    fs::remove_dir(&event_file).unwrap();
     claim.resume(at(2), &session, Some("a")).unwrap();
+    // The claim file was lost, so a new number needs the event log.
+    assert!(
+        claim
+            .start_run(at(2), &session, step("builder"), None, Vec::new())
+            .is_err()
+    );
+    fs::remove_dir(&event_file).unwrap();
     let second = run(&claim, 2, &session, "builder");
 
     mode(&history, 0o400);

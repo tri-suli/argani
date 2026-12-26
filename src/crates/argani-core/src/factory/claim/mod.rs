@@ -1,6 +1,7 @@
 //! The claim of one task, `claims/<number>.json` (FR-BRD-013): one orchestrator session holds a
 //! task, and the claim lapses by itself. Only the binary writes it, under the task lock.
 
+mod activity;
 #[cfg(test)]
 mod tests;
 
@@ -12,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use argani_platform::file;
 use argani_platform::lock::LockGuard;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::home::error::at;
 use crate::home::{
@@ -40,6 +41,9 @@ pub struct RunningAgent {
     pub return_count: u32,
     /// The absolute paths of the task folder that the run may write.
     pub write: Vec<String>,
+    /// Fields of a newer version, kept when the file is written again.
+    #[serde(flatten)]
+    pub unknown: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,21 +62,12 @@ pub struct Claim {
     pub waiting: bool,
     pub wait_until: Option<Timestamp>,
     pub running_agents: Vec<RunningAgent>,
-    /// The highest run number that only the event log knew when the claim was made again after
-    /// its file was lost.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub recovered_run: u32,
     /// Fields of a newer version, kept when the file is written again.
     #[serde(flatten)]
     pub unknown: Map<String, Value>,
     /// `at` of the activity file, when it has the same CLI agent session.
     #[serde(skip)]
     pub activity_at: Option<Timestamp>,
-}
-
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "the form serde calls")]
-fn is_zero(number: &u32) -> bool {
-    *number == 0
 }
 
 impl Claim {
@@ -134,13 +129,6 @@ pub enum ClaimFile {
     Present(Box<Claim>),
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Activity {
-    agent_session: Option<String>,
-    at: Timestamp,
-}
-
 /// A new identity of an orchestrator session: 32 hexadecimal characters.
 pub fn new_session() -> io::Result<String> {
     file::random_number()
@@ -180,11 +168,14 @@ impl ArganiHome {
         let Ok(mut claim) = serde_json::from_value::<Claim>(value) else {
             return Ok(ClaimFile::Damaged);
         };
-        claim.activity_at = fs::read(self.activity_file(project, number))
-            .ok()
-            .and_then(|content| serde_json::from_slice::<Activity>(&content).ok())
-            .filter(|activity| activity.agent_session == claim.agent_session)
-            .map(|activity| activity.at);
+        for agent in &mut claim.running_agents {
+            // The flattened `run` does not take its keys, so `unknown` holds them as well.
+            let mut unknown = std::mem::take(&mut agent.unknown);
+            let known = json!(agent);
+            unknown.retain(|key, _| known.get(key).is_none());
+            agent.unknown = unknown;
+        }
+        claim.activity_at = self.activity_of(&claim, project, number);
         Ok(ClaimFile::Present(Box::new(claim)))
     }
 
@@ -366,6 +357,7 @@ impl TaskClaim<'_> {
         let claim = match old {
             Some(mut claim) if claim.is_held(now) && same(&claim) => {
                 self.abandon(&mut claim, &history, now, |_| true)?;
+                self.record_again(now, &claim.session, &history)?;
                 claim.stop_waiting();
                 claim.project_dir.clone_from(&request.project_dir);
                 self.save(&claim).map(|()| claim)
@@ -412,6 +404,7 @@ impl TaskClaim<'_> {
                 if claim.session != session {
                     return Err(self.refusal(&history, session, &claim));
                 }
+                self.record_again(now, session, &history)?;
                 claim
             }
             old => {
@@ -444,7 +437,6 @@ impl TaskClaim<'_> {
             waiting: false,
             wait_until: None,
             running_agents: Vec::new(),
-            recovered_run: 0,
             unknown: Map::new(),
             activity_at: None,
         }
@@ -455,23 +447,19 @@ impl TaskClaim<'_> {
         &self,
         now: SystemTime,
         action: ClaimAction,
-        mut claim: Claim,
+        claim: Claim,
         old: Option<Claim>,
         history: &History,
     ) -> Result<Claim> {
         let previous = match old {
             Some(mut old) => {
                 self.abandon(&mut old, history, now, |_| true)?;
-                claim.recovered_run = old.recovered_run;
                 Some(PreviousClaim {
                     previous_last_activity_at: old.last_activity(),
                     previous_session: old.session,
                 })
             }
-            None => {
-                claim.recovered_run = self.recover_run_number(now, history)?;
-                None
-            }
+            None => None,
         };
         let event = Event::Claim {
             action,
@@ -482,6 +470,21 @@ impl TaskClaim<'_> {
         self.remove(&self.home.activity_file(&self.project, self.code.number))?;
         self.save(&claim)?;
         Ok(claim)
+    }
+
+    /// A stop between the `release` entry and the removal of the files leaves a held claim.
+    fn record_again(&self, now: SystemTime, session: &str, history: &History) -> Result<()> {
+        match last_claim_entry(history) {
+            Some((ClaimAction::Release, _)) => {
+                let event = Event::Claim {
+                    action: ClaimAction::Acquire,
+                    session: session.to_owned(),
+                    previous: None,
+                };
+                self.append(now, event)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Moves the runs that `ended` picks into the history as `abandoned`.
@@ -594,7 +597,10 @@ impl TaskClaim<'_> {
                 })
             }
             None => {
-                if last_claim_entry(&history) == Some((ClaimAction::Release, session)) {
+                let had_it = history.entries.iter().any(|entry| {
+                    matches!(&entry.event, Event::Claim { session: actor, .. } if actor == session)
+                });
+                if !had_it || last_claim_entry(&history) == Some((ClaimAction::Release, session)) {
                     return Ok(());
                 }
                 if let Some(time) = taken_over(&history, session) {
@@ -612,16 +618,5 @@ impl TaskClaim<'_> {
         self.append(now, event)?;
         self.remove(&self.home.activity_file(&self.project, self.code.number))?;
         self.remove(&self.home.claim_file(&self.project, self.code.number))
-    }
-
-    /// Whether the last `claim` entry leaves the next run number open: then the event log is the
-    /// only one that may know it.
-    fn recover_run_number(&self, now: SystemTime, history: &History) -> Result<u32> {
-        let released =
-            last_claim_entry(history).is_some_and(|(action, _)| action == ClaimAction::Release);
-        match history.entries.last() {
-            Some(last) if !released => self.logged_run_number(last.ts.time(), now),
-            _ => Ok(0),
-        }
     }
 }

@@ -1,7 +1,6 @@
 //! The event log, `events/<date>.jsonl` (FR-BRD-016): one JSON object per line, written with one
 //! call and no lock, without file content or command output.
 
-mod activity;
 #[cfg(test)]
 mod tests;
 

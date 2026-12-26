@@ -647,3 +647,125 @@ fn numbers_the_runs_of_processes_that_write_one_claim_at_once() {
 fn the_claim_helper_names_what_it_found_instead_of_a_claim() {
     fixture().claim();
 }
+
+#[test]
+fn writes_the_unknown_fields_of_a_running_agent_back_once() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let session = claim.start(at(0), &request("a")).unwrap().claim.session;
+    claim
+        .start_run(at(0), &session, step("builder"), None, Vec::new())
+        .unwrap();
+    let path = fixture.home.claim_file("web", 1);
+    let text = fs::read_to_string(&path).unwrap();
+    fixture.write_claim_file(&text.replace("\"returnCount\"", "\"future\":1,\"returnCount\""));
+
+    assert!(claim.renew(at(1), &session).unwrap());
+
+    let text = fs::read_to_string(&path).unwrap();
+    for key in ["future", "role", "run", "startedAt", "returnCount", "write"] {
+        assert_eq!(
+            text.matches(&format!("\"{key}\":")).count(),
+            1,
+            "{key}: {text}"
+        );
+    }
+}
+
+#[test]
+fn records_the_claim_again_when_a_stop_left_it_after_the_release() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let session = claim.start(at(0), &request("a")).unwrap().claim.session;
+    let left = fs::read_to_string(fixture.home.claim_file("web", 1)).unwrap();
+    let release_and_leave_the_file = |minutes| {
+        claim.release(at(minutes), &session).unwrap();
+        fixture.write_claim_file(&left);
+    };
+    let acquired = (ClaimAction::Acquire, session.clone(), None);
+
+    release_and_leave_the_file(1);
+    claim.start(at(2), &request("a")).unwrap();
+    assert_eq!(claim_entries(&fixture).last(), Some(&acquired));
+
+    release_and_leave_the_file(3);
+    claim.resume(at(4), &session, None).unwrap();
+    claim.resume(at(5), &session, None).unwrap();
+    assert_eq!(claim_entries(&fixture).last(), Some(&acquired));
+    assert_eq!(claim_entries(&fixture).len(), 5);
+
+    // Another entry after the release does not hide it, and a history that cannot take the
+    // claim stops the action.
+    release_and_leave_the_file(6);
+    fixture
+        .append_to_history(b"{\"ts\":\"2026-12-05T10:06:00.000Z\",\"kind\":\"build-started\"}\n");
+    let history = fixture.task.folder.join("history.jsonl");
+    fs::set_permissions(&history, fs::Permissions::from_mode(0o400)).unwrap();
+    assert!(claim.start(at(7), &request("a")).is_err());
+    assert!(claim.resume(at(7), &session, None).is_err());
+}
+
+#[test]
+fn writes_no_release_for_a_session_that_never_had_the_claim() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+
+    claim.release(at(0), "never").unwrap();
+    assert_eq!(fixture.events(), []);
+    let session = claim.start(at(1), &request("a")).unwrap().claim.session;
+    claim.release(at(2), &session).unwrap();
+    claim.release(at(3), "never").unwrap();
+
+    assert_eq!(claim_entries(&fixture).len(), 2);
+}
+
+#[test]
+fn takes_no_activity_of_another_session_or_of_no_session() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let activity = |agent_session: &str| {
+        let content = format!(
+            "{{\"schemaVersion\":1,\"agentSession\":{agent_session},\"at\":\"2026-12-05T10:50:00.000Z\"}}"
+        );
+        fs::write(fixture.home.activity_file("web", 1), content).unwrap();
+    };
+
+    claim.start(at(0), &request("a")).unwrap();
+    activity("\"z\"");
+    assert_eq!(fixture.claim().last_activity(), at(0).into());
+
+    let session = claim
+        .start(at(40), &StartRequest::default())
+        .unwrap()
+        .claim
+        .session;
+    claim
+        .start_run(at(40), &session, step("builder"), None, Vec::new())
+        .unwrap();
+    assert!(
+        !fixture
+            .home
+            .record_activity("web", 1, None, at(41))
+            .unwrap()
+    );
+    activity("null");
+    assert_eq!(fixture.claim().last_activity(), at(40).into());
+}
+
+#[test]
+fn stops_waiting_when_the_factory_is_started_again() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let session = claim.start(at(0), &request("a")).unwrap().claim.session;
+    assert!(claim.wait(at(1), &session, at(9)).unwrap());
+
+    claim.start(at(2), &request("a")).unwrap();
+
+    let after = fixture.claim();
+    assert!(!after.waiting && after.wait_until.is_none());
+}

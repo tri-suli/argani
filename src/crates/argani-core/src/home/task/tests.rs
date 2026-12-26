@@ -147,6 +147,10 @@ fn shows_the_folder_only_after_its_history_has_the_first_stage() -> Result<()> {
     let history = fs::read_to_string(task.folder.join("history.jsonl")).unwrap();
     let entry: Value = serde_json::from_str(history.trim_end()).unwrap();
     assert_eq!(history.lines().count(), 1);
+    assert!(
+        entry["ts"].as_str().is_some_and(|ts| ts.ends_with('Z')),
+        "{entry}"
+    );
     assert_eq!(
         (
             &entry["kind"],

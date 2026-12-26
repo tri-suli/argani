@@ -1,19 +1,43 @@
 //! `claims/<number>.activity.json`: a hook keeps the claim of a long agent run alive, without a
 //! lock and without touching the claim file (FR-BRD-013).
 
+use std::fs;
 use std::time::{Duration, SystemTime};
 
 use argani_platform::file;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 
-use crate::factory::{CLAIM_SCHEMA_VERSION, ClaimFile};
+use super::{CLAIM_SCHEMA_VERSION, Claim, ClaimFile};
 use crate::home::error::at;
 use crate::home::{ArganiHome, Result, Timestamp};
 
 /// One write a minute is enough to hold a claim.
 const WRITE_EVERY: Duration = Duration::from_secs(60);
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Activity {
+    #[serde(default)]
+    schema_version: u64,
+    agent_session: Option<String>,
+    at: Timestamp,
+}
+
 impl ArganiHome {
+    /// When the hooks last saw the CLI agent session of `claim`. A claim without a session has
+    /// no activity of its own.
+    pub(super) fn activity_of(
+        &self,
+        claim: &Claim,
+        project: &str,
+        number: u64,
+    ) -> Option<Timestamp> {
+        claim.agent_session.as_ref()?;
+        let content = fs::read(self.activity_file(project, number)).ok()?;
+        let activity: Activity = serde_json::from_slice(&content).ok()?;
+        (activity.agent_session == claim.agent_session).then_some(activity.at)
+    }
+
     /// Called for any hook event of a session; `true` when the file was written. It is written
     /// only for a held claim of this session with a running agent, so a lapsed or taken over
     /// claim never comes back.
@@ -31,20 +55,23 @@ impl ArganiHome {
             now.duration_since(at.time())
                 .is_ok_and(|age| age < WRITE_EVERY)
         });
-        if claim.agent_session.as_deref() != agent_session
+        if agent_session.is_none()
+            || claim.agent_session.as_deref() != agent_session
             || claim.running_agents.is_empty()
             || !claim.is_held(now)
             || fresh
         {
             return Ok(false);
         }
-        let content = json!({
-            "schemaVersion": CLAIM_SCHEMA_VERSION,
-            "agentSession": agent_session,
-            "at": Timestamp::from(now),
-        });
+        let activity = Activity {
+            schema_version: CLAIM_SCHEMA_VERSION,
+            agent_session: claim.agent_session,
+            at: now.into(),
+        };
         let path = self.activity_file(project, number);
-        file::write_atomic(&path, content.to_string().as_bytes(), false)
+        serde_json::to_vec(&activity)
+            .map_err(std::io::Error::from)
+            .and_then(|content| file::write_atomic(&path, &content, false))
             .map_err(at(&path))
             .map(|()| true)
     }

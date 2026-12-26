@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use argani_messages::{Key, Language, key, refusal};
+use argani_messages::{Key, Language, cause_action, key, refusal};
 use serde_json::{Value, json};
 
 const EVENTS: [&str; 7] = [
@@ -320,9 +320,14 @@ fn refuses_only_writes_into_a_home_that_must_not_be_written() {
         }
         let outside = fixture.write(agent, "src/a.rs", "x");
         assert_eq!(fixture.decision("before-write", &outside), None);
-        let inside = fixture.write(agent, &fixture.file("build.md"), "x");
+        let path = fixture.file("build.md");
+        let inside = fixture.write(agent, &path, "x");
         let reason = denial(fixture.decision("before-write", &inside));
-        assert!(reason.starts_with("Writing "), "{reason}");
+        let texts = |key, values: &[_]| cause_action(Language::En, key, values).unwrap();
+        let (rule, allowed) = texts(key::WRITE_DENIED_BINARY_ONLY, &[]);
+        let values = [("path", &*path), ("rule", &*rule), ("allowed", &*allowed)];
+        let (cause, action) = texts(key::WRITE_DENIED, &values);
+        assert_eq!(reason, format!("{cause}\n{action}"));
 
         assert_eq!(fixture.files(), before, "{home_file:?} {only_office}");
     }

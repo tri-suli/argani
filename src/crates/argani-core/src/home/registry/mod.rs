@@ -46,6 +46,10 @@ impl ArganiHome {
         self.root().join("ledger.jsonl")
     }
 
+    pub fn board_file(&self) -> PathBuf {
+        self.root().join("board.json")
+    }
+
     pub fn index_file(&self) -> PathBuf {
         self.root().join("index.db")
     }

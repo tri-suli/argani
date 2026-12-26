@@ -30,11 +30,12 @@ use std::thread;
 use std::time::SystemTime;
 
 use argani_messages::{Language, key};
+use argani_platform::file;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::home::{
-    ArganiHome, Project, ProjectFile, Result, SCHEMA_VERSION, Timestamp, Unreadable,
+    ArganiHome, Project, ProjectFile, Result, SCHEMA_VERSION, Timestamp, Unreadable, at,
 };
 use crate::stage::{Column, cause_action};
 
@@ -252,6 +253,13 @@ fn project_board(
         warnings,
         tasks,
     }
+}
+
+/// Writes `board` to `board.json` of its Argani home as a whole (FR-BRD-018).
+pub fn export(home: &ArganiHome, board: &Value) -> Result<()> {
+    home.ensure()?;
+    let path = home.board_file();
+    file::write_atomic(&path, format!("{board}\n").as_bytes(), true).map_err(at(&path))
 }
 
 /// The board of every project, sorted by name, at `now`. The same files and time give the same

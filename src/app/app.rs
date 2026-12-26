@@ -12,7 +12,7 @@ use clap::error::ErrorKind;
 
 use crate::cli::answer::Answer;
 use crate::cli::arguments::{
-    Arguments, Bin, Factory, HookEvent, Office, Project, Rating, Subcommands, Task,
+    Arguments, Bin, Factory, HookEvent, Office, Project, Rating, Subcommands, Task, TaskArgument,
 };
 use crate::cli::call::{self, Call};
 use crate::cli::forms::{self, Matched};
@@ -158,17 +158,23 @@ fn subcommand(command: Subcommands, call: &mut Call) -> Result<Answer, Answer> {
             {
                 return Err(call.usage());
             }
-            call.task(&crate::cli::arguments::TaskArgument { task, directory })?;
+            call.task(&TaskArgument { task, directory })?;
             commands::check::run(call)
         }
         Subcommands::Project { action } => project(action, call)?,
-        Subcommands::Board { from_skill, .. } => {
+        Subcommands::Board {
+            all,
+            write,
+            directory,
+            from_skill,
+        } => {
             let text = call.text(from_skill)?;
             let words: Vec<&str> = text.split(' ').filter(|word| !word.is_empty()).collect();
             if !matches!(words[..], [] | ["--all"]) {
                 return Err(call.usage());
             }
-            commands::board::run(call)
+            let all = all || !words.is_empty();
+            commands::board::run(call, all, write, directory.dir.as_deref())
         }
         Subcommands::Rating { action } => rating(action, call)?,
         // `run` never brings a hook here.

@@ -1,8 +1,69 @@
-//! `argani board`: computes the board.
+//! `argani board`: computes the board, and writes it to `board.json` on request.
+
+use std::path::Path;
+
+use argani_core::board::{self, Board, Warning};
+use argani_core::home::Error;
+use argani_messages::{Language, key};
+use argani_platform::clock;
+use serde_json::{Value, json};
 
 use crate::cli::answer::Answer;
-use crate::cli::call::Call;
+use crate::cli::call::{Call, language_of};
+use crate::cli::result::{ResultKind, Role};
 
-pub fn run(call: &Call) -> Answer {
-    call.not_built()
+/// `all` shows every project, else only the one of `directory`; `write` exports every project.
+pub fn run(call: &Call, all: bool, write: bool, directory: Option<&Path>) -> Answer {
+    let language = language_of(&call.home, directory);
+    let mut board = match board::compute(&call.home, clock::now(), language) {
+        Ok(board) => board,
+        Err(error) => return call.failed(&error),
+    };
+    if !all && !write {
+        let directory = directory
+            .map(Path::to_owned)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        match call.home.resolve(&directory) {
+            Ok(found) => board
+                .projects
+                .retain(|project| project.name == found.project),
+            Err(error) => return call.failed(&error),
+        }
+    }
+    let data = json!(board);
+    if write && let Err(error) = board::export(&call.home, &data) {
+        return export_failed(call, language, &error);
+    }
+    let mut answer = Answer::new(ResultKind::Ok);
+    warn_about_skipped_lines(&mut answer, language, &board);
+    // The export is in the file, not in the output.
+    if let (false, Value::Object(data)) = (write, data) {
+        answer.data = data;
+    }
+    answer
+}
+
+fn export_failed(call: &Call, language: Language, error: &Error) -> Answer {
+    let Error::Io { source, .. } = error else {
+        return call.failed(error);
+    };
+    let file = call.home.board_file().display().to_string();
+    let problem = source.to_string();
+    let values = [("file", file.as_str()), ("problem", &problem)];
+    Answer::report(language, key::BOARD_EXPORT_FAILED, Role::Cause, &values)
+}
+
+/// One warning for each damaged file that the board was read from.
+fn warn_about_skipped_lines(answer: &mut Answer, language: Language, board: &Board) {
+    let of_a_line = |warning: &&Warning| warning.key == key::DATA_LINE_SKIPPED.name();
+    let warnings = board.projects.iter().flat_map(|project| {
+        let tasks = project.tasks.iter().flat_map(|task| &task.warnings);
+        project.warnings.iter().chain(tasks)
+    });
+    for warning in warnings.filter(of_a_line) {
+        let count = warning.detail["count"].to_string();
+        let file = warning.detail["file"].as_str().unwrap_or_default();
+        let values = [("count", count.as_str()), ("file", file)];
+        answer.add(language, key::DATA_LINE_SKIPPED, &values);
+    }
 }

@@ -1,7 +1,7 @@
 //! The subcommands whose action is not built yet. Each answers with `internal-error` and writes no
 //! data. To build one, give its file in `commands` a body and remove its name here.
 
-pub const NOT_BUILT: [&str; 32] = [
+pub const NOT_BUILT: [&str; 31] = [
     "factory start",
     "factory step",
     "factory report-run",
@@ -22,7 +22,6 @@ pub const NOT_BUILT: [&str; 32] = [
     "task report-handover-step",
     "task needs-human",
     "check",
-    "board",
     "project propose",
     "project components",
     "project register",

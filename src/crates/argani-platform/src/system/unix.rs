@@ -168,3 +168,10 @@ pub fn set_non_blocking(reader: &PipeReader) -> io::Result<()> {
 pub fn pending_bytes(reader: &PipeReader) -> u64 {
     rustix::io::ioctl_fionread(reader).unwrap_or(0)
 }
+
+/// Whether two paths name the same file or folder, however they are spelled.
+pub fn same_file(first: &Path, second: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let identity = |path| std::fs::metadata(path).map(|found| (found.dev(), found.ino()));
+    matches!((identity(first), identity(second)), (Ok(first), Ok(second)) if first == second)
+}

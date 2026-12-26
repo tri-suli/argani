@@ -371,3 +371,28 @@ fn finds_no_task_below_a_name_that_is_not_utf8() {
         "{target:?}"
     );
 }
+
+#[test]
+fn finds_the_home_behind_a_second_name_of_its_folder() {
+    let folder = tempfile::tempdir().unwrap();
+    let real = folder.path().join("real");
+    fs::create_dir_all(real.join("a")).unwrap();
+    let other = folder.path().join("other");
+    symlink(&real, &other).unwrap();
+
+    let found = |path: &Path| super::path::below(&other, path);
+
+    assert_eq!(found(&real.join("a/b")), Some("a/b".into()));
+    assert_eq!(found(&real), Some("".into()));
+    assert_eq!(found(&other.join("a")), Some("a".into()));
+    assert_eq!(found(folder.path()), None);
+}
+
+#[test]
+fn tells_a_name_from_another_spelling_of_it() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::create_dir(folder.path().join("web")).unwrap();
+
+    assert!(super::path::is_listed(folder.path(), "web"));
+    assert!(!super::path::is_listed(folder.path(), "WEB"));
+}

@@ -41,6 +41,24 @@ pub(crate) fn resolve(base: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(resolved)
 }
 
+/// The part of `path` below `root`, also when an ancestor of `path` is `root` under another
+/// name, as on a file system that ignores letter case or normalizes names.
+pub(super) fn below(root: &Path, path: &Path) -> Option<PathBuf> {
+    let ancestor = if path.starts_with(root) {
+        root
+    } else {
+        path.ancestors()
+            .find(|ancestor| argani_platform::file::same_file(ancestor, root))?
+    };
+    path.strip_prefix(ancestor).ok().map(Path::to_owned)
+}
+
+/// Whether `folder` has an entry that is written exactly `name`.
+pub(super) fn is_listed(folder: &Path, name: &str) -> bool {
+    fs::read_dir(folder)
+        .is_ok_and(|entries| entries.flatten().any(|entry| entry.file_name() == name))
+}
+
 fn push_front(pending: &mut VecDeque<OsString>, path: &Path) {
     for part in path.components().rev() {
         pending.push_front(part.as_os_str().to_owned());

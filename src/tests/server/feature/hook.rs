@@ -913,3 +913,35 @@ fn never_permits_after_a_panic() {
     let read = fixture.read(&fixture.file("spec.md"));
     assert_eq!(fixture.decision("before-read", &read), None);
 }
+
+#[test]
+fn counts_every_event_of_a_run_as_activity() {
+    let mut fixture = Fixture::new();
+    fixture.set_time("2026-03-01T10:10:00.000Z");
+    fixture.claim("s1", &[("argani:builder", None, &["build.md"])]);
+    let agent = Some("argani:builder");
+
+    for (event, input) in [
+        ("before-shell", fixture.shell(agent, "ls")),
+        ("before-write", fixture.write(agent, "src/a", "x")),
+        ("agent-start", fixture.input("s1", agent, json!({}))),
+    ] {
+        let _ = fs::remove_file(fixture.activity_file());
+        fixture.hook(event, &input);
+        assert!(fixture.activity_file().exists(), "{event}");
+    }
+}
+
+#[test]
+fn judges_an_input_with_half_a_character_in_a_text() {
+    let fixture = Fixture::new();
+    let write = fixture.write(None, &fixture.file("spec.md"), "HALF");
+    let shell = fixture.shell(None, "cat HALF ~/.argani/a");
+    fixture.claim("s1", &[]);
+
+    for (event, input) in [("before-write", write), ("before-shell", shell)] {
+        let raw = input.to_string().replace("HALF", "\\ud83d");
+        let (stdout, _) = fixture.raw(event, &raw);
+        assert!(stdout.contains("\"deny\""), "{event}: {stdout}");
+    }
+}

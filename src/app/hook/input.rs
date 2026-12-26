@@ -2,6 +2,7 @@
 //! files outside the Argani home that a hook touches.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
@@ -9,12 +10,61 @@ use std::path::Path;
 use argani_core::events::AgentEnd;
 use argani_core::guard::{Actor, Caller, Change};
 use argani_core::home::Tokens;
+use serde::de::{Deserializer, Visitor};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 use super::Context;
 
 /// One JSON object of the hook input.
 pub struct Input(Value);
+
+/// A text that may hold half of a surrogate pair, which no `String` can; it is replaced.
+struct Lossy(String);
+
+impl<'de> Deserialize<'de> for Lossy {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Text;
+        impl Visitor<'_> for Text {
+            type Value = Lossy;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a text")
+            }
+
+            fn visit_bytes<E>(self, bytes: &[u8]) -> Result<Lossy, E> {
+                Ok(Lossy(String::from_utf8_lossy(bytes).into_owned()))
+            }
+        }
+        deserializer.deserialize_bytes(Text)
+    }
+}
+
+impl Serialize for Lossy {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+/// What a decision still needs of an input with such a text. The new content is left out, so a
+/// file that is judged by it counts as unknown.
+#[derive(Deserialize, Serialize)]
+struct Readable {
+    session_id: Option<Lossy>,
+    cwd: Option<Lossy>,
+    agent_type: Option<Lossy>,
+    agent_id: Option<Lossy>,
+    agent_transcript_path: Option<Lossy>,
+    tool_name: Option<Lossy>,
+    tool_input: Option<ReadableTool>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ReadableTool {
+    file_path: Option<Lossy>,
+    notebook_path: Option<Lossy>,
+    command: Option<Lossy>,
+}
 
 /// The session of an input that is damaged elsewhere (FR-HOK-016 (c)).
 pub fn session_of(raw: &str) -> Option<String> {
@@ -36,6 +86,10 @@ impl Input {
     pub fn parse(raw: &str) -> Option<Self> {
         serde_json::from_str(raw)
             .ok()
+            .or_else(|| {
+                let readable: Readable = serde_json::from_str(raw).ok()?;
+                serde_json::to_value(readable).ok()
+            })
             .filter(Value::is_object)
             .map(Self)
     }
@@ -139,6 +193,27 @@ fn counts(usage: &Value) -> Option<[u64; 4]> {
         .then(|| found.map(Option::unwrap_or_default))
 }
 
+/// What is counted of a transcript line, without reading its content.
+#[derive(Default, Deserialize)]
+struct Reported {
+    message: Option<Counted>,
+}
+
+#[derive(Deserialize)]
+struct Counted {
+    id: Option<Value>,
+    usage: Option<Value>,
+}
+
+/// The text of a user message.
+fn user_input(line: &[u8]) -> Option<String> {
+    let entry: Value = serde_json::from_slice(line).ok()?;
+    if entry.get("type")?.as_str()? != "user" {
+        return None;
+    }
+    entry.get("message")?.get("content").and_then(message_text)
+}
+
 /// The first message of the agent and its token usage, from the whole transcript. A message that
 /// is reported more than once counts once, with its last report.
 pub fn read_transcript(path: &Path) -> io::Result<AgentEnd> {
@@ -149,16 +224,14 @@ pub fn read_transcript(path: &Path) -> io::Result<AgentEnd> {
     let mut number: u64 = 0;
     while reader.read_until(b'\n', &mut line)? > 0 {
         number += 1;
-        let entry: Value = serde_json::from_slice(&line).unwrap_or_default();
+        input = input.or_else(|| user_input(&line));
+        let entry: Reported = serde_json::from_slice(&line).unwrap_or_default();
         line.clear();
-        let Some(message) = entry.get("message") else {
+        let Some(message) = entry.message else {
             continue;
         };
-        if input.is_none() && entry.get("type").and_then(Value::as_str) == Some("user") {
-            input = message.get("content").and_then(message_text);
-        }
-        if let Some(found) = message.get("usage").and_then(counts) {
-            let identity = message.get("id").and_then(Value::as_str);
+        if let Some(found) = message.usage.as_ref().and_then(counts) {
+            let identity = message.id.as_ref().and_then(Value::as_str);
             let identity = identity.map_or_else(|| format!("line {number}"), str::to_owned);
             messages.insert(identity, found);
         }

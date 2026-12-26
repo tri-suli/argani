@@ -70,3 +70,7 @@ pub fn set_non_blocking(_reader: &PipeReader) -> io::Result<()> {
 pub fn pending_bytes(_reader: &PipeReader) -> u64 {
     0
 }
+
+pub fn same_file(first: &Path, second: &Path) -> bool {
+    matches!((first.canonicalize(), second.canonicalize()), (Ok(first), Ok(second)) if first == second)
+}

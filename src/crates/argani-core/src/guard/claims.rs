@@ -38,31 +38,54 @@ pub(super) fn read_claim(home: &ArganiHome, project: &str, number: u64) -> io::R
 /// Every claim whose `agentSession` is `session`. A claim that is damaged or of a newer version
 /// does not say whose it is, so it is not one of them.
 pub fn session_claims(home: &ArganiHome, session: &str) -> io::Result<Vec<SessionClaim>> {
+    let (claims, outcome) = readable_session_claims(home, session);
+    outcome.map(|()| claims)
+}
+
+/// Like [`session_claims`] for a recorder: a claim that cannot be read is left out, and the
+/// error stands beside the others.
+pub(crate) fn readable_session_claims(
+    home: &ArganiHome,
+    session: &str,
+) -> (Vec<SessionClaim>, io::Result<()>) {
     let mut claims = Vec::new();
-    for project in names(&home.root().join("projects"))? {
+    let mut outcome = Ok(());
+    let projects = names(&home.root().join("projects")).unwrap_or_else(|error| {
+        outcome = Err(error);
+        Vec::new()
+    });
+    for project in projects {
         let folder = home.project_folder(&project);
         if !folder.is_dir() {
             continue;
         }
-        for name in names(&folder.join("claims"))? {
+        let files = names(&folder.join("claims")).unwrap_or_else(|error| {
+            outcome = Err(error);
+            Vec::new()
+        });
+        for name in files {
             let Some(number) = name
                 .strip_suffix(".json")
                 .and_then(|number| number.parse().ok())
             else {
                 continue;
             };
-            if let ClaimFile::Present(claim) = read_claim(home, &project, number)?
-                && claim.agent_session.as_deref() == Some(session)
-            {
-                claims.push(SessionClaim {
-                    project: project.clone(),
-                    number,
-                    claim: *claim,
-                });
+            match read_claim(home, &project, number) {
+                Ok(ClaimFile::Present(claim))
+                    if claim.agent_session.as_deref() == Some(session) =>
+                {
+                    claims.push(SessionClaim {
+                        project: project.clone(),
+                        number,
+                        claim: *claim,
+                    });
+                }
+                Ok(_) => {}
+                Err(error) => outcome = Err(error),
             }
         }
     }
-    Ok(claims)
+    (claims, outcome)
 }
 
 /// Whether the caller works on a claimed task: an Argani agent always does, another subagent

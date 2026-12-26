@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use serde_json::{Map, Value, json};
 
 use super::{Envelope, Source};
-use crate::guard::{Denial, SessionClaim, TaskPath, project_info, session_claims};
+use crate::guard::{Denial, SessionClaim, TaskPath, project_info, readable_session_claims};
 use crate::home::{ArganiHome, HomeState, Timestamp, Tokens};
 
 const MOST_PATH_CHARACTERS: usize = 1024;
@@ -132,8 +132,8 @@ pub fn record_session_activity(
     if !current(home) {
         return Ok(());
     }
-    let mut outcome = Ok(());
-    for found in session_claims(home, session)? {
+    let (claims, mut outcome) = readable_session_claims(home, session);
+    for found in claims {
         let written = home.record_activity(&found.project, found.number, Some(session), now);
         if written.is_err() {
             outcome = Err(io::Error::other(
@@ -151,19 +151,25 @@ pub fn export_session(env_file: &Path, session: &str) -> io::Result<()> {
     argani_platform::file::append_line(env_file, &line, false)
 }
 
-/// The claims of the session, and `None` when the agent is not one that is recorded.
-fn recorded(home: &ArganiHome, event: &AgentEvent<'_>) -> io::Result<Option<Vec<SessionClaim>>> {
+/// The claims of the session, `None` when the agent is not one that is recorded, and what
+/// could not be read on the way.
+fn recorded(
+    home: &ArganiHome,
+    event: &AgentEvent<'_>,
+) -> (Option<Vec<SessionClaim>>, io::Result<()>) {
     if !current(home) {
-        return Ok(None);
+        return (None, Ok(()));
     }
-    let claims = event
-        .session
-        .map_or_else(|| Ok(Vec::new()), |session| session_claims(home, session))?;
+    let (claims, outcome) = event.session.map_or_else(
+        || (Vec::new(), Ok(())),
+        |session| readable_session_claims(home, session),
+    );
     let bound = claims
         .iter()
         .flat_map(|found| &found.claim.running_agents)
         .any(|running| running.run.step.agent == event.agent);
-    Ok((bound || event.agent.starts_with(OWN_AGENT)).then_some(claims))
+    let kept = (bound || event.agent.starts_with(OWN_AGENT)).then_some(claims);
+    (kept, outcome)
 }
 
 /// What the running runs say about an agent event.
@@ -211,17 +217,16 @@ fn named_task(
     home: &ArganiHome,
     event: &AgentEvent<'_>,
     input: &str,
-) -> io::Result<Option<Binding>> {
-    let Some(folder) = input_value(input, "Task folder") else {
-        return Ok(None);
-    };
+    outcome: &mut io::Result<()>,
+) -> Option<Binding> {
+    let folder = input_value(input, "Task folder")?;
     // Any file below the folder tells which task it is.
     let file = Path::new(folder).join("request.md");
     let crate::guard::Target::Home {
         task: Some(task), ..
     } = crate::guard::locate(home, home.root(), &file.display().to_string())
     else {
-        return Ok(None);
+        return None;
     };
     let scope = input_value(input, "Checklist")
         .and_then(|value| value.split_whitespace().next())
@@ -237,7 +242,10 @@ fn named_task(
     let claim = match home.read_claim(&task.project, task.number) {
         Ok(crate::factory::ClaimFile::Present(claim)) => Some(claim),
         Ok(_) => None,
-        Err(_) => return Err(io::Error::other("the claim file cannot be read")),
+        Err(_) => {
+            *outcome = Err(io::Error::other("the claim file cannot be read"));
+            None
+        }
     };
     let sorted = |list: &[String]| {
         let mut list = list.to_vec();
@@ -261,13 +269,13 @@ fn named_task(
         (Some(run), None) => Some(run.run),
         _ => None,
     };
-    Ok(Some(Binding {
+    Some(Binding {
         task: Some(EventTask::from(&task)),
         scope,
         criteria,
         round,
         run,
-    }))
+    })
 }
 
 pub fn record_agent_start(
@@ -275,8 +283,9 @@ pub fn record_agent_start(
     now: SystemTime,
     event: &AgentEvent<'_>,
 ) -> io::Result<()> {
-    let Some(claims) = recorded(home, event)? else {
-        return Ok(());
+    let (claims, outcome) = recorded(home, event);
+    let Some(claims) = claims else {
+        return outcome;
     };
     let binding = only_candidate(&claims, event.agent);
     let fields = json!({"agent": event.agent, "agentInstance": event.instance,
@@ -288,7 +297,8 @@ pub fn record_agent_start(
         event.session,
         binding.task.as_ref(),
         fields,
-    )
+    )?;
+    outcome
 }
 
 /// `end` is asked only for an agent that is recorded, because it reads the transcript.
@@ -298,12 +308,13 @@ pub fn record_agent_stop(
     event: &AgentEvent<'_>,
     end: impl FnOnce() -> AgentEnd,
 ) -> io::Result<()> {
-    let Some(claims) = recorded(home, event)? else {
-        return Ok(());
+    let (claims, mut outcome) = recorded(home, event);
+    let Some(claims) = claims else {
+        return outcome;
     };
     let end = end();
     let named = match end.input.as_deref() {
-        Some(input) => named_task(home, event, input)?,
+        Some(input) => named_task(home, event, input, &mut outcome),
         None => None,
     };
     let binding = named.unwrap_or_else(|| only_candidate(&claims, event.agent));
@@ -318,7 +329,8 @@ pub fn record_agent_stop(
         event.session,
         binding.task.as_ref(),
         fields,
-    )
+    )?;
+    outcome
 }
 
 #[cfg(test)]

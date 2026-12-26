@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::claims::read_claim;
-use super::path::resolve;
+use super::path::{below, is_listed, resolve};
 use super::{Actor, Caller, Decision, Denial, Rule, TaskPath};
 use crate::checker::{Artifact, has_verdict, is_binary_written, status};
 use crate::factory::ClaimFile;
@@ -42,22 +42,36 @@ pub enum Target {
 pub fn locate(home: &ArganiHome, cwd: &Path, path: &str) -> Target {
     let root = resolve(cwd, home.root()).unwrap_or_else(|_| home.root().to_owned());
     match resolve(cwd, Path::new(path)) {
-        Ok(path) => match path.strip_prefix(&root) {
-            Ok(inside) => Target::Home {
-                task: task_path(&root, inside),
+        Ok(path) => match below(&root, &path) {
+            // Another spelling of the home or of a name below it never leads to a permission.
+            Some(inside) => Target::Home {
+                task: task_path(&root, &inside).filter(|task| {
+                    path.starts_with(&root)
+                        && task.folder.ancestors().step_by(2).take(2).all(as_listed)
+                }),
                 path,
             },
-            Err(_) => Target::Outside,
+            None => Target::Outside,
         },
         Err(_) => {
             let written = cwd.join(path);
-            if written.starts_with(&root) || written.starts_with(home.root()) {
+            if below(&root, &written).is_some() || written.starts_with(home.root()) {
                 Target::Unresolved { path: written }
             } else {
                 Target::Outside
             }
         }
     }
+}
+
+/// Whether an existing folder is spelled as its parent lists it.
+fn as_listed(folder: &Path) -> bool {
+    !folder.exists()
+        || folder
+            .file_name()
+            .and_then(|name| name.to_str())
+            .zip(folder.parent())
+            .is_some_and(|(name, parent)| is_listed(parent, name))
 }
 
 /// `inside` is the part below the home: `projects/<project>/tasks/<nn>-<slug>/<file>`.
@@ -240,8 +254,8 @@ fn judge_content(path: &Path, relative: &str, change: Change<'_>) -> io::Result<
             Some(content) => content,
             None => return Ok(Some(Rule::ContentUnknown)),
         },
-        // A reader without the content leaves the check to the artifact checker.
-        _ => return Ok(None),
+        // What cannot be checked is not allowed.
+        _ => return Ok(Some(Rule::ContentUnknown)),
     };
     if !words.is_empty() {
         return Ok((!has_verdict(&content, words)).then_some(Rule::VerdictLine));

@@ -90,9 +90,29 @@ fn reports_what_it_cannot_read_or_write() {
     for outcome in [activity, named, listed, started, stopped, all] {
         assert!(outcome.is_err(), "{outcome:?}");
     }
-    assert!(logged(&fixture).is_empty());
+    let before = logged(&fixture).len();
 
     fs::write(&claim, "{").unwrap();
     stop(&fixture, None, Some(input)).unwrap();
-    assert_eq!(logged(&fixture)[0]["run"], Value::Null);
+    assert_eq!(logged(&fixture)[before]["run"], Value::Null);
+}
+
+#[test]
+fn records_the_other_claims_when_one_cannot_be_read() {
+    let fixture = Fixture::new();
+    fixture.claim(Some("s1"), &[(AGENT, &[])]);
+    let unreadable = fixture.home.claim_file("web", 11);
+    fs::write(&unreadable, "{}").unwrap();
+    set_mode(&unreadable, 0o000);
+    let now = UNIX_EPOCH + Duration::from_secs(1_767_225_660);
+
+    let activity = record_session_activity(&fixture.home, now, "s1");
+    let started = record_agent_start(&fixture.home, now, &agent(Some("s1")));
+    let guarded = crate::guard::session_claims(&fixture.home, "s1");
+    set_mode(&unreadable, 0o600);
+
+    assert!(activity.is_err() && started.is_err() && guarded.is_err());
+    assert!(fixture.home.activity_file("web", 12).exists());
+    let events = logged(&fixture);
+    assert_eq!((events.len(), &events[0]["run"]), (1, &json!(1)));
 }

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 pub use crate::system::{
     is_executable, is_network_file_system, open_within, open_without_following, path_bytes,
-    path_from_bytes,
+    path_from_bytes, same_file,
 };
 use crate::system::{private_directory, private_file, sync_to_disk};
 use crate::{Operation, clock, completed};

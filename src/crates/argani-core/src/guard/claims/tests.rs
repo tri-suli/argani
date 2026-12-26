@@ -104,7 +104,7 @@ fn lists_every_output_of_the_callers_runs_once() {
     );
 }
 
-// req: FR-HOK-005 AC 1, FR-HOK-005 AC 3, FR-HOK-005 AC 6
+// req: FR-HOK-005 AC 1, FR-HOK-005 AC 3
 #[test]
 fn refuses_the_agents_of_a_session_that_lost_the_claim() {
     let fixture = Fixture::new();
@@ -309,8 +309,9 @@ fn refuses_content_it_cannot_work_out() {
     assert_eq!(edit("a", "b", false), "content-unknown");
 }
 
+// req: FR-HOK-006 AC 3
 #[test]
-fn leaves_content_it_does_not_get_to_the_checker() {
+fn refuses_a_judged_file_whose_new_content_it_does_not_get() {
     let fixture = Fixture::new();
     fixture.claim(Some("s1"), &[("argani:approver", &["decision.md"])]);
     let approver = Caller::Subagent("argani:approver");
@@ -323,11 +324,27 @@ fn leaves_content_it_does_not_get_to_the_checker() {
             all: false,
         },
     ] {
-        assert_eq!(
-            fixture.judge(approver, "decision.md", change),
-            Decision::Allow
-        );
+        let decision = fixture.judge(approver, "decision.md", change);
+        assert_eq!(fixture.name(decision), "content-unknown", "{change:?}");
     }
+}
+
+#[test]
+fn applies_an_edit_once_or_everywhere_as_the_tool_does() {
+    let fixture = Fixture::new();
+    fixture.claim(Some("s1"), &[("argani:spec-writer", &["intent.md"])]);
+    fs::write(fixture.task.join("intent.md"), "# draft\n\nStatus: draft\n").unwrap();
+    let edit = |all| {
+        let change = Change::Edit {
+            old: Some("draft"),
+            new: Some("approved"),
+            all,
+        };
+        fixture.name(fixture.judge(WRITER, "intent.md", change))
+    };
+
+    assert_eq!(edit(false), "allow");
+    assert_eq!(edit(true), "status-changed");
 }
 
 #[test]

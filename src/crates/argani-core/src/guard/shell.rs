@@ -4,6 +4,8 @@
 use std::io;
 use std::path::Path;
 
+use argani_platform::PATHS_IGNORE_CASE;
+
 use super::path::resolve;
 use super::{Actor, Caller, Decision, Denial, Rule};
 use crate::home::{ArganiHome, HomeState};
@@ -112,9 +114,37 @@ fn spellings(home: &ArganiHome, user_home: Option<&Path>, cwd: &Path) -> Vec<Str
     spellings
 }
 
+/// Whether `rest`, which follows a path of the home, makes it the start of a longer file name.
+fn continues_name(rest: &str) -> bool {
+    let of_name = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
+    let mut next = rest.chars();
+    match next.next() {
+        Some('.') => next.next().is_some_and(of_name),
+        first => first.is_some_and(of_name),
+    }
+}
+
 /// The first path of the home that `text` writes, up to the end of its word.
-fn mention<'a>(text: &'a str, spellings: &[String]) -> Option<&'a str> {
-    let start = spellings.iter().filter_map(|path| text.find(path)).min()?;
+fn mention<'a>(text: &'a str, spellings: &[String], ignore_case: bool) -> Option<&'a str> {
+    // ASCII folding keeps every byte where it is.
+    let fold = |text: &str| {
+        if ignore_case {
+            text.to_ascii_lowercase()
+        } else {
+            text.to_owned()
+        }
+    };
+    let folded = fold(text);
+    let start = spellings
+        .iter()
+        .filter_map(|path| {
+            let path = fold(path);
+            folded
+                .match_indices(&path)
+                .map(|(start, _)| start)
+                .find(|start| !continues_name(&folded[start + path.len()..]))
+        })
+        .min()?;
     let rest = &text[start..];
     let end = rest.find([
         ' ', '\t', '\n', '\'', '"', ';', '|', '&', '<', '>', '(', ')', '`',
@@ -154,7 +184,9 @@ fn runs_argani(segment: &str) -> bool {
 fn touches_home(text: &str, spellings: &[String]) -> bool {
     text.split([';', '|', '\n'])
         .flat_map(|part| part.split("&&"))
-        .any(|segment| mention(segment, spellings).is_some() && !runs_argani(segment))
+        .any(|segment| {
+            mention(segment, spellings, PATHS_IGNORE_CASE).is_some() && !runs_argani(segment)
+        })
 }
 
 /// Whether quotes of `text` are all closed, given that it has no backslash.
@@ -181,12 +213,11 @@ fn is_launcher_call(command: &str, cwd: &Path, launcher: &Path) -> bool {
     let heredoc = after
         .strip_suffix('\'')
         .and_then(|rest| rest.rsplit_once("<<'"))
-        .filter(|(before, marker)| {
+        .filter(|(_, marker)| {
             !marker.is_empty()
                 && marker
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && quotes_closed(before)
         });
     let arguments = heredoc.map_or(after, |(before, _)| before);
     let separated = after.is_empty() || after.starts_with([' ', '\t']);
@@ -224,7 +255,8 @@ pub fn failed_shell(installation: &Installation<'_>, event: &ShellEvent<'_>) -> 
         _ => event.command,
     };
     let spellings = spellings(home, installation.user_home, event.cwd);
-    mention(visible, &spellings).map(|path| Decision::deny(Rule::GuardError, path))
+    mention(visible, &spellings, PATHS_IGNORE_CASE)
+        .map(|path| Decision::deny(Rule::GuardError, path))
 }
 
 /// The home rule, rows 1 to 4. `bound` tells whether the caller works on a claimed task.
@@ -236,7 +268,7 @@ fn judge_home(
 ) -> Option<Decision> {
     let home = installation.home?;
     let spellings = spellings(home, installation.user_home, event.cwd);
-    let path = mention(visible, &spellings)?;
+    let path = mention(visible, &spellings, PATHS_IGNORE_CASE)?;
     if !touches_home(visible, &spellings) {
         return None;
     }

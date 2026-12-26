@@ -598,3 +598,54 @@ fn refuses_on_failure_only_a_command_that_names_a_home() {
     let root = absent.home.root().display().to_string();
     assert_eq!(failed(Some(&absent.home), &root), None);
 }
+
+#[test]
+fn takes_a_longer_file_name_for_another_folder() {
+    let fixture = Fixture::new();
+    let root = fixture.home.root().display().to_string();
+
+    for command in [
+        "ls ~/.argani-backup".to_owned(),
+        "ls ~/.argani_old ~/.argani.bak ~/.argani2".to_owned(),
+        "ls ~/.argani\u{e9}".to_owned(),
+        format!("npm --prefix {root}-web test"),
+        "ls $ARGANI_HOME_OLD".to_owned(),
+    ] {
+        assert_eq!(fixture.judge(HOLDER, &command), "none", "{command}");
+    }
+    for command in [
+        "ls ~/.argani",
+        "Remove ~/.argani.",
+        "rm ~/.argani*",
+        "ls ~/.argani/",
+        "ls ~/.argani-backup ~/.argani/a",
+        "/x/notargani ~/.argani/a",
+    ] {
+        assert_eq!(
+            fixture.judge(HOLDER, command),
+            "shell-touches-home",
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn compares_without_letter_case_where_the_file_system_does() {
+    let spellings = vec!["/h/.argani".to_owned()];
+
+    assert_eq!(
+        mention("cat /H/.ARGANI/a b", &spellings, true),
+        Some("/H/.ARGANI/a")
+    );
+    assert_eq!(mention("cat /H/.ARGANI/a", &spellings, false), None);
+}
+
+// req: FR-HOK-017 AC 6
+#[test]
+fn wants_the_skill_option_on_the_opening_line_itself() {
+    let fixture = Fixture::new();
+    let command =
+        "sh \"/p/native/argani\" factory start <<'ARGANI_TEXT'\n--from-skill\nARGANI_TEXT";
+
+    assert_eq!(fixture.judge(HOLDER, command), "from-skill-form");
+}

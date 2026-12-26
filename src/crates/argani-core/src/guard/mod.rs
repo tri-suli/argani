@@ -13,6 +13,7 @@ mod write;
 
 use std::path::PathBuf;
 
+pub(crate) use claims::readable_session_claims;
 pub use claims::{SessionClaim, is_bound, session_claims};
 pub use project::{ProjectInfo, project_info};
 pub use shell::{Installation, ShellEvent, allows_shell, failed_shell, refuse_shell};

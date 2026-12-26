@@ -125,9 +125,17 @@ pub struct ActionLocks {
 
 /// A held lock; dropping it releases the lock.
 pub struct LockGuard<'run> {
+    lock: Lock,
     file: File,
     level: Level,
     held: &'run RefCell<Vec<Level>>,
+}
+
+impl LockGuard<'_> {
+    /// Which lock is held, so that a writer can check that it is the one it needs.
+    pub fn lock(&self) -> &Lock {
+        &self.lock
+    }
 }
 
 impl Drop for LockGuard<'_> {
@@ -255,6 +263,7 @@ impl ActionLocks {
             self.held.borrow_mut().push(level);
         }
         Ok(LockGuard {
+            lock: lock.clone(),
             file,
             level,
             held: &self.held,

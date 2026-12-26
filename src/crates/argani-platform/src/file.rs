@@ -131,17 +131,40 @@ pub fn append_line(path: &Path, line: &str, sync: bool) -> io::Result<()> {
     Ok(())
 }
 
+/// Renames a folder within its parent and makes the new name durable.
+pub fn rename_directory(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)?;
+    completed(Operation::Rename, to);
+    if let Some(parent) = to.parent() {
+        sync_to_disk(&File::open(parent)?)?;
+        completed(Operation::SyncDirectory, parent);
+    }
+    Ok(())
+}
+
+/// Removes the folders that an unfinished creation left behind: the name starts with `prefix`
+/// and the folder is older than an hour. Best effort.
+pub fn remove_stale_directories(directory: &Path, prefix: &str) {
+    for_each_stale(directory, prefix, |path| {
+        let _ = fs::remove_dir_all(path);
+    });
+}
+
 /// Best effort: a leftover that cannot be removed does not fail the write.
 fn remove_stale_temporaries(directory: &Path) {
+    for_each_stale(directory, TEMPORARY_PREFIX, |path| {
+        let _ = fs::remove_file(path);
+    });
+}
+
+fn for_each_stale(directory: &Path, prefix: &str, remove: impl Fn(&Path)) {
     let Ok(entries) = fs::read_dir(directory) else {
         return;
     };
     let now = clock::file_age_now();
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let stale = name
-            .as_encoded_bytes()
-            .starts_with(TEMPORARY_PREFIX.as_bytes())
+        let stale = name.as_encoded_bytes().starts_with(prefix.as_bytes())
             && entry
                 .metadata()
                 .and_then(|metadata| metadata.modified())
@@ -150,12 +173,13 @@ fn remove_stale_temporaries(directory: &Path) {
                         .is_ok_and(|age| age > TEMPORARY_LIFETIME)
                 });
         if stale {
-            let _ = fs::remove_file(entry.path());
+            remove(&entry.path());
         }
     }
 }
 
-fn random_number() -> io::Result<u64> {
+/// A random part for the name of a temporary file or folder.
+pub fn random_number() -> io::Result<u64> {
     let mut bytes = [0; 8];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(u64::from_ne_bytes(bytes))
@@ -314,6 +338,37 @@ mod tests {
         assert_eq!(created, expected);
         fs::write(folder.path().join("file"), "")?;
         assert!(create_directory(&folder.path().join("file")).is_err());
+        Ok(())
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn renames_a_folder_durably_and_removes_only_old_leftovers() -> io::Result<()> {
+        use crate::Operation::*;
+        use crate::test_interface::record;
+
+        let folder = tempfile::tempdir()?;
+        let old = folder.path().join(".new-1");
+        let fresh = folder.path().join(".new-2");
+        let other = folder.path().join("01-a");
+        for path in [&old, &fresh, &other] {
+            fs::create_dir(path)?;
+        }
+        for path in [&old, &other] {
+            File::open(path)?.set_modified(SystemTime::now() - Duration::from_secs(3660))?;
+        }
+
+        remove_stale_directories(folder.path(), ".new-");
+        remove_stale_directories(&folder.path().join("missing"), ".new-");
+        assert_eq!(names(folder.path())?, [".new-2", "01-a"]);
+
+        let target = folder.path().join("02-b");
+        let (result, steps) = record(|| rename_directory(&fresh, &target));
+        result?;
+        let operations: Vec<_> = steps.iter().map(|step| step.operation).collect();
+        assert_eq!(operations, [Rename, SyncDirectory]);
+        assert!(rename_directory(&fresh, &target).is_err());
+        assert_ne!(random_number()?, random_number()?);
         Ok(())
     }
 

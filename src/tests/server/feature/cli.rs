@@ -615,6 +615,10 @@ fn keeps_the_input_out_of_everything_a_panic_leaves() {
     assert_eq!(events[0]["subcommand"], "board");
     let location = events[0]["location"].as_str().unwrap_or_default();
     assert!(location.contains(".rs:"), "{location}");
+    assert!(
+        location.ends_with(|c: char| c.is_ascii_digit()),
+        "{location}"
+    );
     for trace in [
         text(&output.stdout),
         text(&output.stderr),
@@ -1097,4 +1101,20 @@ fn reports_a_home_whose_path_is_not_utf_8_on_the_board() {
         assert_eq!((exit, key(&value)), (3, "io-error"), "{value}");
     }
     assert!(!home.join("board.json").exists());
+}
+
+#[test]
+fn warns_on_standard_error_when_the_event_log_cannot_be_written() {
+    let fixture = Fixture::new();
+    let events = fixture.home().join("events");
+    fs::set_permissions(&events, fs::Permissions::from_mode(0o500)).unwrap();
+
+    let output = fixture.call(&["task", "sync", "WEB-12"], b"");
+
+    fs::set_permissions(&events, fs::Permissions::from_mode(0o700)).unwrap();
+    let (exit, value) = line(&output);
+    assert_eq!((exit, key(&value)), (4, "internal-error"));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("argani task sync"), "{stderr}");
+    assert!(stderr.contains(&events.display().to_string()), "{stderr}");
 }

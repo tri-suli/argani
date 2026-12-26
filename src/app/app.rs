@@ -111,7 +111,7 @@ fn answer(parsed: Result<Arguments, clap::Error>, matched: Matched) -> Answer {
                     home.as_ref().ok(),
                     language,
                     &matched.name(),
-                    file!(),
+                    concat!(file!(), ":", line!()),
                     clock::now(),
                 ),
                 _ => report::usage(language, &matched),

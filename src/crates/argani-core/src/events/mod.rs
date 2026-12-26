@@ -92,7 +92,7 @@ pub struct LoggedEvent {
 }
 
 impl ArganiHome {
-    fn events_folder(&self) -> PathBuf {
+    pub fn events_folder(&self) -> PathBuf {
         self.root().join("events")
     }
 

@@ -33,7 +33,8 @@ pub fn core(
     home: Option<&ArganiHome>,
     name: &str,
 ) -> Answer {
-    let internal = || internal_error(home, language, name, file!(), clock::now());
+    let location = concat!(file!(), ":", line!());
+    let internal = || internal_error(home, language, name, location, clock::now());
     let report = |values: &[(&str, &str)]| {
         let message = error.key().unwrap_or(key::INTERNAL_ERROR);
         Answer::report(language, message, Role::Cause, values)

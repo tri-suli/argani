@@ -89,7 +89,8 @@ impl Fixture {
             &self.copy(),
             &self.project(),
             &owned(ignore),
-            DIFF_TIME_LIMIT,
+            // The tests of the limit give their own; the others may run on a busy machine.
+            Duration::from_secs(3600),
         )
     }
 

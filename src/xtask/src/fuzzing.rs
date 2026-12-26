@@ -26,10 +26,7 @@ const CARGO_FUZZ: Tool = Tool {
 /// The readers of PRD-14 FR-QAS-023 whose code does not exist yet, with the release phase that brings
 /// it. The part prints them, so that a pass is not read as covering them. Remove an item in the change
 /// that adds its target.
-const NOT_YET: [(u8, &str); 5] = [
-    (3, "the CLI answers 'Qn:' to Needs human"),
-    (3, "the text of '--from-skill' on stdin (PRD-09 FR-ARC-009)"),
-    (3, "the JSON input of an agent on stdin (PRD-09 FR-ARC-009)"),
+const NOT_YET: [(u8, &str); 2] = [
     (
         4,
         "the Claude Code settings and '.mcp.json' (PRD-09 FR-ARC-026)",

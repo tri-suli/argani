@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 mod arguments;
 #[path = "cli/actions.rs"]
 mod cli_actions;
+#[path = "cli/answer.rs"]
+mod cli_answer;
 #[path = "cli/board.rs"]
 mod cli_board;
 #[path = "cli/command.rs"]

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use argani_core::actions::{
-    Actions, Answer as Reply, Error, LinkChange, Refusal, Reply as Said, Target, Via,
+    Actions, Answer as Reply, AnswerProblem, Error, LinkChange, Refusal, Reply as Said, Target, Via,
 };
 use argani_core::home::{self, FoundTask, TaskCode, TaskData};
 use argani_core::stage::Stage;
@@ -106,10 +106,18 @@ fn success(call: &Call, message: argani_messages::Key, values: &[(&str, &str)]) 
     Answer::report(call.language, message, Role::Notice, values)
 }
 
+/// The reason of the open entry and the answers that it takes.
+#[derive(Default)]
+struct Asked {
+    reason: String,
+    forms: String,
+}
+
 enum Answered {
     Recorded(Stage),
-    /// The question at fault, the reason of the entry, and what is wrong.
-    Invalid(u32, String),
+    Cancelled,
+    /// The question at fault, what is wrong, and what was asked.
+    Invalid(u32, AnswerProblem, Asked),
 }
 
 fn answer(call: &Call, task: &FoundTask, command: &Text<'_>) -> Answer {
@@ -119,7 +127,13 @@ fn answer(call: &Call, task: &FoundTask, command: &Text<'_>) -> Answer {
     }
     let act = |actions: &Actions<'_>| {
         let open = actions.open_entry(task)?;
-        let reason = open.as_ref().map(|open| open.reason.clone());
+        let asked = open
+            .as_ref()
+            .map(|open| Asked {
+                reason: open.reason.clone(),
+                forms: forms(&open.reason, &open.choices),
+            })
+            .unwrap_or_default();
         // Without the entry that it is for, the action refuses before it looks at the reply.
         let fitting = open.filter(|open| visit.is_none_or(|number| number == open.number));
         let said = match &fitting {
@@ -128,10 +142,13 @@ fn answer(call: &Call, task: &FoundTask, command: &Text<'_>) -> Answer {
         };
         let said = match said {
             Ok(said) => said,
-            Err(question) => {
-                return Ok(Answered::Invalid(question, reason.unwrap_or_default()));
+            // A cancelled task is refused as closed, whatever the answer says.
+            Err(_) if task.folder.join("cancel.md").exists() => Said::Retry,
+            Err((question, problem)) => {
+                return Ok(Answered::Invalid(question, problem, asked));
             }
         };
+        let cancels = matches!(said, Said::Cancel);
         let reply = Reply {
             visit: visit.or(fitting.map(|open| open.number)),
             reply: said,
@@ -140,9 +157,10 @@ fn answer(call: &Call, task: &FoundTask, command: &Text<'_>) -> Answer {
         match with_environment(task, |environment| {
             actions.answer(task, &reply, environment)
         }) {
+            Ok(_) if cancels => Ok(Answered::Cancelled),
             Ok(stage) => Ok(Answered::Recorded(stage)),
-            Err(Error::Refused(Refusal::AnswerInvalid { question, .. })) => {
-                Ok(Answered::Invalid(question, reason.unwrap_or_default()))
+            Err(Error::Refused(Refusal::AnswerInvalid { question, problem })) => {
+                Ok(Answered::Invalid(question, problem, asked))
             }
             Err(error) => Err(error),
         }
@@ -154,33 +172,39 @@ fn answer(call: &Call, task: &FoundTask, command: &Text<'_>) -> Answer {
             let values = about.values(&[("next", &next)]);
             success(call, key::ANSWER_RECORDED, &values)
         }
-        Answered::Invalid(question, reason) => invalid(call, question, &reason, body),
+        Answered::Cancelled => cancelled(call, task, None),
+        Answered::Invalid(question, problem, asked) => invalid(call, question, problem, &asked),
     })
 }
 
-/// `answer-invalid`. The catalog has no words for what is wrong, so the answer stands for it.
-fn invalid(call: &Call, question: u32, reason: &str, body: &str) -> Answer {
+/// `answer-invalid`. The catalog has no words for the kind and the problem, so their names stand.
+fn invalid(call: &Call, question: u32, problem: AnswerProblem, asked: &Asked) -> Answer {
+    let problem = match problem {
+        AnswerProblem::Form => "form",
+        AnswerProblem::Missing => "missing",
+        AnswerProblem::Unknown => "unknown",
+        AnswerProblem::Choice => "choice",
+        AnswerProblem::Empty => "empty",
+    };
     let values = [
         ("question", &*question.to_string()),
-        ("kind", reason),
-        ("problem", body),
-        ("forms", forms(reason)),
+        ("kind", &asked.reason),
+        ("problem", problem),
+        ("forms", &asked.forms),
     ];
     Answer::report(call.language, key::ANSWER_INVALID, Role::Cause, &values)
 }
 
-/// The answers that a reason takes (PRD-02 10.4).
-fn forms(reason: &str) -> &'static str {
-    match reason {
-        "agent-question" => "Q1: <n> | <n>,<n> | other \"<text>\" | \"<text>\"; CANCEL",
-        "human-action-needed" => "AC-<n> PASS|FAIL ... [\"<note>\"]; CANCEL",
-        "handover-uncertain" => "DONE [<link>] [\"<note>\"]; RETRY; CANCEL",
-        "agent-failed" => "RETRY; CANCEL",
-        "project-agent-issue" => "RETRY; ARGANI; CANCEL",
-        "protocol-approval" => "APPROVE; CANCEL",
-        "time-limit-above-maximum" => "ACCEPT; LIMIT <duration>; CANCEL",
-        _ => "\"<note>\"; CANCEL",
-    }
+/// `task-cancelled`.
+fn cancelled(call: &Call, task: &FoundTask, reason: Option<&str>) -> Answer {
+    let none = label(call.language, key::TASK_CANCELLED_REASON_NONE, &[]);
+    let shown = reason.map_or_else(
+        || none.unwrap_or_default(),
+        |reason| reason.split_whitespace().collect::<Vec<_>>().join(" "),
+    );
+    let about = About::new(task);
+    let values = about.values(&[("reason", &shown)]);
+    success(call, key::TASK_CANCELLED, &values)
 }
 
 fn cancel(call: &Call, task: &FoundTask, rest: &str) -> Answer {
@@ -190,17 +214,35 @@ fn cancel(call: &Call, task: &FoundTask, rest: &str) -> Answer {
         task,
         "cancel",
         |actions| actions.cancel(task, reason, Via::Cli),
-        |_| {
-            let none = label(call.language, key::TASK_CANCELLED_REASON_NONE, &[]);
-            let shown = reason.map_or_else(
-                || none.unwrap_or_default(),
-                |reason| reason.split_whitespace().collect::<Vec<_>>().join(" "),
-            );
-            let about = About::new(task);
-            let values = about.values(&[("reason", &shown)]);
-            success(call, key::TASK_CANCELLED, &values)
-        },
+        |_| cancelled(call, task, reason),
     )
+}
+
+/// The answers that a reason takes, as PRD-04 10.7.2 and 10.7.3 write them.
+fn forms(reason: &str, choices: &[Option<bool>]) -> String {
+    let fixed: &[&str] = match reason {
+        "agent-question" => &[],
+        "human-action-needed" => &["AC-<n> PASS|FAIL [AC-<n> PASS|FAIL ...] [\"<catatan>\"]"],
+        "handover-uncertain" => &["DONE [<tautan>] [\"<catatan>\"]", "RETRY"],
+        "agent-failed" => &["RETRY"],
+        "project-agent-issue" => &["RETRY", "ARGANI"],
+        "protocol-approval" => &["APPROVE"],
+        "time-limit-above-maximum" => &["ACCEPT", "LIMIT <durasi>"],
+        _ => &["\"<catatan>\""],
+    };
+    let mut forms: Vec<String> = fixed.iter().map(|form| (*form).to_owned()).collect();
+    if reason == "agent-question" {
+        for (number, choice) in (1..).zip(choices) {
+            let own: [&str; 2] = match choice {
+                Some(false) => ["<n>", "other \"<teks>\""],
+                Some(true) => ["<n>,<n>[,...]", "other \"<teks>\""],
+                None => ["\"<teks>\"", "<satu-kata>"],
+            };
+            forms.extend(own.map(|form| format!("Q{number}: {form}")));
+        }
+    }
+    forms.push("CANCEL".to_owned());
+    forms.join(", ")
 }
 
 fn rework(call: &Call, task: &FoundTask, note: &str) -> Answer {
@@ -256,7 +298,11 @@ fn link(call: &Call, task: &FoundTask, rest: &str) -> Answer {
             .map(|found| found.code)
     };
     let change = match wanted {
-        Link::Add(word, kind) => origin(word).map(|origin| LinkChange::Add { origin, kind }),
+        // A code goes to the action, which says why it is no origin.
+        Link::Add(word, kind) => match TaskCode::parse(word).map_or_else(|| origin(word), Ok) {
+            Err(home::Error::TaskNotFound { .. }) => return no_origin(call, word),
+            found => found.map(|origin| LinkChange::Add { origin, kind }),
+        },
         Link::Retype(kind) => Ok(LinkChange::Retype(kind)),
         Link::Remove(word) => TaskCode::parse(word)
             .map_or_else(|| origin(word), Ok)
@@ -282,6 +328,17 @@ fn link(call: &Call, task: &FoundTask, rest: &str) -> Answer {
             Ok(false) => Answer::new(ResultKind::Ok),
             Err(error) => link_refused(call, task, &change, &error),
         },
+    )
+}
+
+/// `fixes-origin-invalid` of a word that names no task.
+fn no_origin(call: &Call, word: &str) -> Answer {
+    let values = [("task", word), ("problem", word)];
+    Answer::report(
+        call.language,
+        key::FIXES_ORIGIN_INVALID,
+        Role::Cause,
+        &values,
     )
 }
 

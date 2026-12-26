@@ -270,8 +270,13 @@ fn refuses_an_origin_that_cannot_be_one() {
 
     let (exit, value) = command(&fixture, "link WEB-12 --to WEB-12 --type fix");
     assert_eq!((exit, key(&value)), (1, "fixes-origin-invalid"), "{value}");
-    let (exit, value) = command(&fixture, "link WEB-12 --to WEB-99 --type fix");
-    assert_eq!((exit, key(&value)), (3, "task-not-found"), "{value}");
+    let before = data(&fixture);
+    for origin in ["WEB-99", "no-such-task"] {
+        let (exit, value) = command(&fixture, &format!("link WEB-12 --to {origin} --type fix"));
+        assert_eq!((exit, key(&value)), (1, "fixes-origin-invalid"), "{value}");
+        assert!(message(&value).contains(origin), "{value}");
+    }
+    assert_eq!(data(&fixture), before);
 }
 
 /// What the board says of the tasks `WEB-7` and `WEB-12`.

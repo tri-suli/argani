@@ -328,8 +328,8 @@ fn missing_entry(actions: &Actions<'_>, task: &FoundTask, current: &Current) -> 
 pub struct OpenEntry {
     pub number: u32,
     pub reason: String,
-    /// For each question, whether it offers choices.
-    pub choices: Vec<bool>,
+    /// For each question that offers choices, whether it takes more than one.
+    pub choices: Vec<Option<bool>>,
 }
 
 impl Actions<'_> {
@@ -345,7 +345,7 @@ impl Actions<'_> {
                 choices: visit
                     .questions
                     .iter()
-                    .map(|block| reading::choice(block).0.is_some())
+                    .map(|block| reading::choice(block).0.map(|word| word != "single"))
                     .collect(),
                 reason: visit.reason,
             }))

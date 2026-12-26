@@ -1,0 +1,202 @@
+//! `task command` with `answer`: the grammar of PRD-04 10.7.3 and what a refusal says.
+
+use super::cli_actions::*;
+use super::*;
+
+const NOTE_REASONS: [&str; 4] = [
+    "review-rounds-used-up",
+    "change-outside-task",
+    "repeated-change-outside-task",
+    "returns-used-up",
+];
+
+/// A task with one open entry of `reason`, whose questions are `questions`.
+pub(crate) fn waiting(reason: &str, questions: &str) -> Fixture {
+    let fixture = task_fixture();
+    let entry = format!(
+        "# Needs human: a\n\n## Visit 1\nReason: {reason}\nStage: needs-review\nRound: 2\n\
+         Asked: 2026-03-01T09:00:00Z\nSource: verification.md\n{questions}\n\n"
+    );
+    put(&fixture, "needs-human.md", &entry);
+    fixture
+}
+
+fn answer(fixture: &Fixture, text: &str) -> (i32, Value) {
+    fixture.json(
+        &["task", "command", "--from-skill"],
+        &format!("answer WEB-12 {text}\n"),
+    )
+}
+
+fn refused(fixture: &Fixture, text: &str) -> Value {
+    let before = data(fixture);
+    let (exit, value) = answer(fixture, text);
+    assert_eq!(
+        (exit, key(&value)),
+        (1, "answer-invalid"),
+        "{text}: {value}"
+    );
+    assert_eq!(data(fixture), before, "{text}");
+    value
+}
+
+fn recorded(fixture: &Fixture, text: &str) -> String {
+    let (exit, value) = answer(fixture, text);
+    assert_eq!(
+        (exit, key(&value)),
+        (0, "answer-recorded"),
+        "{text}: {value}"
+    );
+    read(fixture, "needs-human.md")
+}
+
+#[test]
+fn takes_no_answer_word_and_no_wrong_marker_as_a_note() {
+    for reason in NOTE_REASONS {
+        let fixture = waiting(reason, "- problem");
+        for text in [
+            "RETRY",
+            "ARGANI",
+            "APPROVE",
+            "ACCEPT",
+            "LIMIT 2h",
+            "DONE",
+            "DONE https://example.test/1 \"by hand\"",
+            "AC-4 PASS",
+            "Q1: RETRY",
+            "Q1: AC-4 PASS",
+            "Q1: a Q1: b",
+            "Q1: a Q2: b",
+            "Q2: a",
+            "Q1: two words",
+            "fix it Q1: now",
+        ] {
+            refused(&fixture, text);
+        }
+    }
+}
+
+#[test]
+fn takes_a_quoted_word_and_free_text_as_a_note() {
+    for (text, note) in [
+        ("\"RETRY\"", "RETRY"),
+        ("Q1: \"two words\"", "two words"),
+        ("Q1: short", "short"),
+        (
+            "DONE with the header, please",
+            "DONE with the header, please",
+        ),
+        ("retry", "retry"),
+    ] {
+        let fixture = waiting("review-rounds-used-up", "- problem");
+        let entry = recorded(&fixture, text);
+        assert!(entry.contains(&format!("~~~text\n{note}\n~~~")), "{entry}");
+    }
+}
+
+#[test]
+fn takes_the_marker_of_the_first_question_for_every_reason() {
+    for (reason, questions, text, line) in [
+        ("agent-failed", "- x", "Q1: RETRY", "Answer: RETRY"),
+        ("handover-uncertain", "- x", "Q1: DONE", "Answer: DONE"),
+        (
+            "human-action-needed",
+            "Question: restart?\nAC-2: layout",
+            "Q1: AC-2 PASS",
+            "Answer: AC-2 PASS",
+        ),
+    ] {
+        let fixture = waiting(reason, questions);
+        for text in ["Q2: RETRY", "Q1: RETRY Q1: RETRY"] {
+            refused(&fixture, text);
+        }
+        let entry = recorded(&fixture, text);
+        assert!(entry.contains(line), "{entry}");
+    }
+}
+
+#[test]
+fn names_the_problem_and_never_repeats_the_answer() {
+    let fixture = waiting("review-rounds-used-up", "- problem");
+    let long = format!("DONE \"{}\"", "secret ".repeat(100_000));
+    for text in ["AC-4 PASS", "Q2: secret", &long] {
+        let value = refused(&fixture, text);
+        let said = messages(&value);
+        assert!(!said.contains("secret") && !said.contains("AC-4"), "{said}");
+        assert!(said.len() < 1000, "{}", said.len());
+    }
+}
+
+#[test]
+fn names_the_valid_forms_as_the_prd_writes_them() {
+    for (reason, forms) in [
+        ("review-rounds-used-up", "\"<catatan>\", CANCEL"),
+        (
+            "human-action-needed",
+            "AC-<n> PASS|FAIL [AC-<n> PASS|FAIL ...] [\"<catatan>\"], CANCEL",
+        ),
+        (
+            "handover-uncertain",
+            "DONE [<tautan>] [\"<catatan>\"], RETRY, CANCEL",
+        ),
+        ("agent-failed", "RETRY, CANCEL"),
+        ("project-agent-issue", "RETRY, ARGANI, CANCEL"),
+        ("protocol-approval", "APPROVE, CANCEL"),
+        ("time-limit-above-maximum", "ACCEPT, LIMIT <durasi>, CANCEL"),
+    ] {
+        let fixture = waiting(reason, "- x");
+        let value = refused(&fixture, "Q9: x");
+        let said = message(&value);
+        assert!(said.ends_with(&format!(": {forms}.")), "{reason}: {said}");
+    }
+}
+
+#[test]
+fn names_the_forms_of_every_question_that_was_asked() {
+    let questions = "Question: a?\nContext: b.\nChoice: single\n1. x\n2. y\n\n\
+        Question: c?\nContext: d.\nChoice: multiple\n1. x\n2. y\n\n\
+        Question: e?\nContext: f.";
+    let fixture = waiting("agent-question", questions);
+
+    let value = refused(&fixture, "Q1: 9 Q2: 1 Q3: a");
+
+    let forms = "Q1: <n>, Q1: other \"<teks>\", Q2: <n>,<n>[,...], Q2: other \"<teks>\", \
+        Q3: \"<teks>\", Q3: <satu-kata>, CANCEL.";
+    assert!(message(&value).ends_with(forms), "{value}");
+}
+
+#[test]
+fn cancels_the_task_that_an_answer_cancels() {
+    let fixture = waiting("agent-failed", "- x");
+
+    let (exit, value) = answer(&fixture, "CANCEL");
+
+    assert_eq!((exit, key(&value)), (0, "task-cancelled"), "{value}");
+    assert!(fixture.task().join("cancel.md").exists());
+}
+
+#[test]
+fn says_that_a_cancelled_task_is_closed_whatever_the_answer() {
+    let fixture = waiting("agent-failed", "- x");
+    put(&fixture, "cancel.md", "# Cancelled: x\n");
+    let before = data(&fixture);
+
+    for text in ["MAYBE", "Q2: x", "RETRY"] {
+        let (exit, value) = answer(&fixture, text);
+        assert_eq!((exit, key(&value)), (1, "task-closed"), "{text}: {value}");
+    }
+    assert_eq!(data(&fixture), before);
+}
+
+/// The answer names the visit that it was written for, so that a newer entry does not take it.
+#[test]
+fn keeps_an_answer_of_another_visit_out_of_the_open_one() {
+    let fixture = waiting("agent-failed", "- x");
+    let before = data(&fixture);
+
+    let (exit, value) = answer(&fixture, "V2 RETRY");
+
+    assert_eq!((exit, key(&value)), (1, "task-not-waiting"), "{value}");
+    assert_eq!(data(&fixture), before);
+    assert!(recorded(&fixture, "V1 RETRY").contains("Answer: RETRY"));
+}

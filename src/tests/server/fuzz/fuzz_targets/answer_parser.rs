@@ -25,7 +25,7 @@ fuzz_target!(|data: &[u8]| {
     for reason in REASONS {
         common::repeatable(|| {
             let (visit, body) = grammar::visit(text);
-            let reply = grammar::reply(reason, &[true, false, true], body);
+            let reply = grammar::reply(reason, &[Some(false), Some(true), None], body);
             format!("{visit:?} {reply:?}")
         });
     }

@@ -1,7 +1,7 @@
 //! The text of the human: the arguments of `task command` (PRD-02 10.1.1) and the answer to Needs
 //! human (PRD-04 10.7.3). Pure functions; the fuzz targets compile this file.
 
-use argani_core::actions::{QuestionReply, Reply};
+use argani_core::actions::{AnswerProblem, QuestionReply, Reply};
 use argani_core::home::{LinkKind, TaskCode};
 
 /// The first words of `task command`.
@@ -141,22 +141,28 @@ fn question(text: &str, offers_choices: bool, marked: bool) -> Option<QuestionRe
     (!needs_quotes).then(|| QuestionReply::Text(text.to_owned()))
 }
 
-/// The replies to the questions of an `agent-question` entry. `Err` is the question at fault.
-fn questions(body: &str, choices: &[bool]) -> Result<Reply, u32> {
+/// The question at fault and what is wrong with its answer.
+pub type Wrong = (u32, AnswerProblem);
+
+/// The replies to the questions of an `agent-question` entry, whose markers are `found`.
+fn questions(
+    body: &str,
+    found: &[(usize, usize, u32)],
+    choices: &[Option<bool>],
+) -> Result<Reply, Wrong> {
     let offers = |number: u32| {
         let index = usize::try_from(number).ok().and_then(|n| n.checked_sub(1));
-        index.and_then(|index| choices.get(index)) == Some(&true)
+        matches!(index.and_then(|index| choices.get(index)), Some(Some(_)))
     };
-    let found = markers(body);
-    if found.is_empty() {
+    let Some(&(first, ..)) = found.first() else {
         if choices.len() != 1 {
-            return Err(1);
+            return Err((1, AnswerProblem::Missing));
         }
-        let reply = question(body, offers(1), false).ok_or(1_u32)?;
+        let reply = question(body, offers(1), false).ok_or((1, AnswerProblem::Form))?;
         return Ok(Reply::Questions(vec![(1, reply)]));
-    }
-    if found[0].0 != 0 {
-        return Err(1);
+    };
+    if first != 0 {
+        return Err((1, AnswerProblem::Form));
     }
     let ends = found.iter().skip(1).map(|next| next.0).chain([body.len()]);
     found
@@ -164,14 +170,27 @@ fn questions(body: &str, choices: &[bool]) -> Result<Reply, u32> {
         .zip(ends)
         .map(|(&(_, start, number), end)| {
             let reply = question(body[start..end].trim(), offers(number), true);
-            Ok((number, reply.ok_or(number)?))
+            Ok((number, reply.ok_or((number, AnswerProblem::Form))?))
         })
         .collect::<Result<_, _>>()
         .map(Reply::Questions)
 }
 
+/// The answer of an entry of one question, without its `Q1:`; whether it had one.
+fn only<'a>(body: &'a str, found: &[(usize, usize, u32)]) -> Result<(&'a str, bool), Wrong> {
+    match found {
+        [] => Ok((body, false)),
+        [(0, start, 1)] => Ok((body[*start..].trim(), true)),
+        _ => Err(match found.iter().find(|marker| marker.2 != 1) {
+            Some(marker) => (marker.2, AnswerProblem::Unknown),
+            None if found.len() > 1 => (1, AnswerProblem::Missing),
+            None => (1, AnswerProblem::Form),
+        }),
+    }
+}
+
 /// `AC-<n> PASS|FAIL ... ["<note>"]`.
-fn results(body: &str) -> Result<Reply, u32> {
+fn results(body: &str) -> Result<Reply, Wrong> {
     let mut results = Vec::new();
     let mut rest = body;
     while let (criterion, after) = word(rest)
@@ -181,23 +200,23 @@ fn results(body: &str) -> Result<Reply, u32> {
         let passed = match result {
             "PASS" => true,
             "FAIL" => false,
-            _ => return Err(number),
+            _ => return Err((number, AnswerProblem::Form)),
         };
         results.push((number, passed));
         rest = after;
     }
     let note = match rest.trim() {
         "" => None,
-        note => Some(quoted(note).ok_or(1_u32)?.to_owned()),
+        note => Some(quoted(note).ok_or((1, AnswerProblem::Form))?.to_owned()),
     };
     if results.is_empty() {
-        return Err(1);
+        return Err((1, AnswerProblem::Form));
     }
     Ok(Reply::Results { results, note })
 }
 
-/// `DONE [<link>] ["<note>"]`.
-fn done(rest: &str) -> Result<Reply, u32> {
+/// `DONE [<link>] ["<note>"]`; `None` when what follows the word does not have this form.
+fn done(rest: &str) -> Option<Reply> {
     let (link, note) = if rest.starts_with('"') {
         ("", rest)
     } else {
@@ -205,38 +224,67 @@ fn done(rest: &str) -> Result<Reply, u32> {
     };
     let note = match note {
         "" => None,
-        note => Some(quoted(note).ok_or(1_u32)?.to_owned()),
+        note => Some(quoted(note)?.to_owned()),
     };
-    Ok(Reply::Done {
+    Some(Reply::Done {
         link: (!link.is_empty()).then(|| link.to_owned()),
         note,
     })
 }
 
-/// What `body` says to an entry of `reason` whose questions offer `choices`. `Err` is the question
-/// at fault. A word that the reason does not take is left for the action to refuse.
-pub fn reply(reason: &str, choices: &[bool], body: &str) -> Result<Reply, u32> {
+/// The reply of an answer word, with its argument.
+fn answer_word(body: &str) -> Option<Reply> {
+    match word(body) {
+        ("RETRY", "") => Some(Reply::Retry),
+        ("ARGANI", "") => Some(Reply::Argani),
+        ("APPROVE", "") => Some(Reply::Approve),
+        ("DONE", rest) => done(rest),
+        _ => None,
+    }
+}
+
+/// Whether `body` is an answer that only some other reason takes, so it is no note.
+fn is_answer_word(body: &str) -> bool {
+    let limit = |duration: &str| {
+        duration
+            .strip_suffix(['m', 'h'])
+            .and_then(positive)
+            .is_some()
+    };
+    answer_word(body).is_some()
+        || results(body).is_ok()
+        || matches!(word(body), ("CANCEL" | "ACCEPT", ""))
+        || matches!(word(body), ("LIMIT", duration) if limit(duration))
+}
+
+/// The free note of an entry that asks for one.
+fn note(body: &str, marked: bool) -> Result<Reply, Wrong> {
+    let needs_quotes = marked && quoted(body).is_none() && body.contains(char::is_whitespace);
+    if needs_quotes || is_answer_word(body) {
+        return Err((1, AnswerProblem::Form));
+    }
+    Ok(Reply::Note(unquoted(body).to_owned()))
+}
+
+/// What `body` says to an entry of `reason` whose questions offer `choices`. A word that the
+/// reason does not take is left for the action to refuse.
+pub fn reply(reason: &str, choices: &[Option<bool>], body: &str) -> Result<Reply, Wrong> {
     let body = body.trim();
     if body == "CANCEL" {
         return Ok(Reply::Cancel);
     }
+    let found = markers(body);
+    if reason == "agent-question" {
+        return questions(body, &found, choices);
+    }
+    let (body, marked) = only(body, &found)?;
     match reason {
-        "agent-question" => questions(body, choices),
         "review-rounds-used-up"
         | "change-outside-task"
         | "repeated-change-outside-task"
-        | "returns-used-up" => {
-            let note = body.strip_prefix("Q1:").unwrap_or(body).trim();
-            Ok(Reply::Note(unquoted(note).to_owned()))
-        }
+        | "returns-used-up" => note(body, marked),
         "human-action-needed" => results(body),
-        _ => match word(body) {
-            ("RETRY", "") => Ok(Reply::Retry),
-            ("ARGANI", "") => Ok(Reply::Argani),
-            ("APPROVE", "") => Ok(Reply::Approve),
-            ("DONE", rest) => done(rest),
-            _ => Err(1),
-        },
+        _ => answer_word(body).ok_or((1, AnswerProblem::Form)),
     }
 }
 
@@ -259,7 +307,7 @@ mod tests {
 
     #[test]
     fn reads_the_answers_of_the_questions() {
-        let choices = [true, true, false];
+        let choices = [Some(false), Some(true), None];
         let found = reply(
             "agent-question",
             &choices,
@@ -273,10 +321,10 @@ mod tests {
         assert!(matches!(&replies[2], (3, QuestionReply::Text(t)) if t == "main Q1: color"));
         assert_eq!(
             reply("agent-question", &choices, "Q3: two words").err(),
-            Some(3)
+            Some((3, AnswerProblem::Form))
         );
-        assert_eq!(reply("agent-question", &choices, "2").err(), Some(1));
-        let whole = reply("agent-question", &[false], "the main color");
+        assert!(reply("agent-question", &choices, "2").is_err());
+        let whole = reply("agent-question", &[None], "the main color");
         assert!(matches!(whole, Ok(Reply::Questions(replies))
             if matches!(&replies[0].1, QuestionReply::Text(t) if t == "the main color")));
     }

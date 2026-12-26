@@ -1232,3 +1232,21 @@ fn hides_nothing_in_a_folder_that_cannot_be_searched() {
     }
 }
 
+#[test]
+fn adds_up_damaged_numbers_without_overflow() {
+    let fixture = Fixture::new();
+    let files = Folder::new()
+        .with("review/round-4294967295/a.md", "x")
+        .with("revisions/1/review/round-4294967295/a.md", "x");
+    fixture.task("web", "01-a", &files);
+    let mut entry = run(1, "ended", Some(u64::MAX));
+    entry["durationMs"] = json!(u64::MAX);
+    fixture.history("web", "01-a", &[entry.clone(), entry]);
+
+    let metrics = fixture.found("WEB-1").metrics;
+
+    assert_eq!(metrics.review_rounds, u32::MAX);
+    assert_eq!(metrics.agent_milliseconds, u64::MAX);
+    assert_eq!(metrics.tokens.map(|tokens| tokens.total), Some(u64::MAX));
+}
+

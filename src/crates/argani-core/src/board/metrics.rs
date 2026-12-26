@@ -119,7 +119,9 @@ fn review_rounds(snapshot: &TaskSnapshot) -> u32 {
             *found = (*found).max(round);
         }
     }
-    largest.values().sum()
+    largest
+        .values()
+        .fold(0, |sum, round| sum.saturating_add(*round))
 }
 
 fn add(total: Option<Tokens>, more: Tokens) -> Tokens {
@@ -131,11 +133,11 @@ fn add(total: Option<Tokens>, more: Tokens) -> Tokens {
         total: 0,
     });
     Tokens {
-        input: total.input + more.input,
-        output: total.output + more.output,
-        cache_creation: total.cache_creation + more.cache_creation,
-        cache_read: total.cache_read + more.cache_read,
-        total: total.total + more.total,
+        input: total.input.saturating_add(more.input),
+        output: total.output.saturating_add(more.output),
+        cache_creation: total.cache_creation.saturating_add(more.cache_creation),
+        cache_read: total.cache_read.saturating_add(more.cache_read),
+        total: total.total.saturating_add(more.total),
     }
 }
 
@@ -155,7 +157,7 @@ pub(super) fn read(
             .iter()
             .filter(|duration| !matches!(duration.column, Column::NeedsHuman | Column::Done))
             .map(|duration| duration.milliseconds)
-            .sum(),
+            .fold(0, u64::saturating_add),
         ..Metrics::default()
     };
     visits(snapshot, now, &mut metrics, warnings);
@@ -164,7 +166,8 @@ pub(super) fn read(
             Event::Run(record) => {
                 if record.outcome == Outcome::Ended {
                     metrics.agent_runs += 1;
-                    metrics.agent_milliseconds += record.duration_ms.unwrap_or(0);
+                    let ran = record.duration_ms.unwrap_or(0);
+                    metrics.agent_milliseconds = metrics.agent_milliseconds.saturating_add(ran);
                 }
                 if let Some(tokens) = record.tokens {
                     metrics.tokens = Some(add(metrics.tokens, tokens));

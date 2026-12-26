@@ -212,9 +212,43 @@ fn suggests_the_key_that_a_wrong_one_was_meant_to_be() {
         (0, "project-config-invalid"),
         "{value}"
     );
+    let file = fixture.home().join("projects/web/project.json");
+    let expected = format!(
+        "Konfigurasi proyek web tidak valid: kunci verifycommand: tidak dikenal (mungkin \
+         maksudnya verifyCommand).\nPerbaiki nilai itu lewat /argani:init, atau sunting {} lalu \
+         ulangi perintah.",
+        file.display()
+    );
+    assert_eq!(message(&value), expected);
+}
+
+#[test]
+fn keeps_a_key_with_a_line_break_on_the_line_of_the_cause() {
+    let fixture = Fixture::new();
+    configure(&fixture, json!({"a\nb": 1}));
+
+    let (_, value) = fixture.json(&["board"], "");
+
     let shown = message(&value);
-    assert!(shown.contains("verifycommand"), "{shown}");
-    assert!(shown.contains("verifyCommand"), "{shown}");
+    let cause = shown.lines().next().unwrap_or_default();
+    assert!(cause.contains("kunci a b:"), "{shown}");
+    assert_eq!(shown.lines().count(), 2, "{shown}");
+}
+
+#[test]
+fn warns_of_no_project_that_the_board_does_not_show() {
+    let fixture = Fixture::new();
+    let other = fixture.root.join("api");
+    fs::create_dir(&other).unwrap();
+    fixture.project("api", "API", &other);
+    let file = fixture.home().join("projects/api/project.json");
+    fs::write(file, "{").unwrap();
+
+    let (exit, value) = fixture.json(&["board"], "");
+
+    assert_eq!((exit, &value["messages"]), (0, &json!([])), "{value}");
+    let (_, all) = fixture.json(&["board", "--all"], "");
+    assert_eq!(key(&all), "project-config-invalid", "{all}");
 }
 
 // req: FR-BRD-006 AC 3

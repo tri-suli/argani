@@ -199,9 +199,10 @@ pub(crate) fn add_violations(
     for other in others {
         suggestion = format!("{suggestion}; {}", other.text(language));
     }
-    // A key of the file may hold a line break.
-    let (name, problem) = (one_line(&first.key), first.problem_text(language));
-    let (problem, suggestion) = (one_line(&problem), one_line(&suggestion));
+    // A key of the file may hold a line break. Not trimmed: a suggestion starts with a space.
+    let flat = |text: &str| text.replace(char::is_control, " ");
+    let (name, problem) = (flat(&first.key), flat(&first.problem_text(language)));
+    let suggestion = flat(&suggestion);
     let values = [
         ("project", project),
         ("key", &name),

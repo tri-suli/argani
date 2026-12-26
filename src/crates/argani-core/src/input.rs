@@ -26,11 +26,23 @@ fn folder() -> Result<PathBuf> {
 }
 
 /// Reads a file of the input folder and removes it. `None`, with the file kept, when it lies
-/// elsewhere or holds more than `limit` bytes.
+/// elsewhere, is no regular file, or holds more than `limit` bytes.
 pub fn take(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
     let folder = folder()?;
-    let real = path.canonicalize().map_err(at(path))?;
-    if !real.starts_with(&folder) {
+    let inside = |real: &Path| real.starts_with(&folder);
+    let real = match path.canonicalize() {
+        Ok(real) => real,
+        // Of a path that leads nowhere only the parent can tell whether it lies in the folder.
+        Err(error) => {
+            let parent = path.parent().and_then(|parent| parent.canonicalize().ok());
+            return match parent {
+                Some(parent) if inside(&parent) => Err(at(path)(error)),
+                _ => Ok(None),
+            };
+        }
+    };
+    // Opening a pipe would wait for its writer.
+    if !inside(&real) || !fs::metadata(&real).map_err(at(path))?.is_file() {
         return Ok(None);
     }
     let mut content = Vec::new();

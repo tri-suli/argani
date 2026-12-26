@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -1027,4 +1027,52 @@ fn names_the_damaged_project_files_when_a_directory_has_no_project() {
     fs::write(&file, "{\"schemaVersion\":2}").unwrap();
     let (_, value) = fixture.json(&["board"], "");
     assert_eq!(value["messages"][1]["key"], "home-schema-newer", "{value}");
+}
+
+#[test]
+fn takes_no_input_from_outside_the_folder_or_from_what_is_no_file() {
+    let fixture = Fixture::new();
+    let user = fs::metadata(&fixture.root).unwrap().uid();
+    let folder = fixture.root.join(format!("tmp/argani-{user}/input"));
+    let call = |path: &Path| {
+        let path = path.display().to_string();
+        let report = ["factory", "report-run", "WEB-12", "--session", SESSION];
+        fixture.json(&[&report[..], &["--input-file", &path]].concat(), "")
+    };
+    let outside = fixture.root.join("report.json");
+    fs::write(&outside, "{}").unwrap();
+    // Makes the folder.
+    assert_eq!(call(&outside).0, 2);
+
+    let link = folder.join("link.json");
+    symlink(&outside, &link).unwrap();
+    let pipe = folder.join("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::create_dir(folder.join("folder")).unwrap();
+    let locked = fixture.root.join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0)).unwrap();
+
+    for path in [
+        link.as_path(),
+        &folder.join("../../../report.json"),
+        &pipe,
+        &folder.join("folder"),
+        &fixture.root.join("missing.json"),
+        &fixture.root.join("missing/report.json"),
+        &locked.join("report.json"),
+    ] {
+        let (exit, value) = call(path);
+        assert_eq!((exit, key(&value)), (2, "usage"), "{}", path.display());
+    }
+    assert!(outside.is_file() && link.is_symlink());
+    let (exit, value) = call(&folder.join("missing.json"));
+    assert_eq!((exit, key(&value)), (3, "io-error"), "{value}");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
 }

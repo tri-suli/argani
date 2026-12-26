@@ -122,11 +122,15 @@ fn private_keys(text: &[u8]) -> Vec<Range<usize>> {
     blocks
 }
 
-/// Where the last `opening` with a label that ends with `PRIVATE KEY` and then five dashes is.
+/// Where the last `opening` of a private key is: a PEM label ends with `PRIVATE KEY`, and PGP has
+/// its own one. Five dashes close either.
 fn last_boundary(line: &[u8], opening: &[u8]) -> Option<usize> {
     (0..line.len()).rev().find(|&at| {
         line[at..].strip_prefix(opening).is_some_and(|label| {
-            position(label, b"-----").is_some_and(|end| label[..end].ends_with(b"PRIVATE KEY"))
+            position(label, b"-----").is_some_and(|end| {
+                let label = &label[..end];
+                label.ends_with(b"PRIVATE KEY") || label == b"PGP PRIVATE KEY BLOCK"
+            })
         })
     })
 }

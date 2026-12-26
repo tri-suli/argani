@@ -202,3 +202,17 @@ fn takes_time_in_proportion_to_the_text_and_not_to_the_square_of_its_secrets() {
     assert_eq!(redacted, "[redacted:TOKEN]\n".repeat(100_000));
     assert!(started.elapsed() < Duration::from_secs(60));
 }
+
+#[test]
+fn redacts_a_pgp_private_key_block_like_a_pem_one() {
+    let block = b"before\n  log: -----BEGIN PGP PRIVATE KEY BLOCK-----\nAAAA\n\
+        -----END PGP PRIVATE KEY BLOCK----- x\nafter\n";
+    assert_eq!(
+        redact(block, &[]),
+        "before\n[redacted:private-key]\nafter\n"
+    );
+    let open = b"ok\n> -----BEGIN PGP PRIVATE KEY BLOCK-----\nAAAA\nBBB";
+    assert_eq!(redact(open, &[]), "ok\n[redacted:private-key]");
+    let public = "-----BEGIN PGP PUBLIC KEY BLOCK-----\nA\n-----END PGP PUBLIC KEY BLOCK-----\n";
+    assert_eq!(redact(public.as_bytes(), &[]), public);
+}

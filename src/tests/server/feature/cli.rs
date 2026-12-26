@@ -1,6 +1,6 @@
 //! `argani <group> <action>` as skills, Agents, and people call it, on a throwaway Argani home.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
@@ -9,7 +9,15 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use clap::CommandFactory;
 use serde_json::{Value, json};
+
+// The binary has no library: the tests read its subcommands and its list from the same files.
+#[allow(dead_code)]
+#[path = "../../../app/cli/arguments.rs"]
+mod arguments;
+#[path = "../../../app/cli/pending.rs"]
+mod pending;
 
 const SESSION: &str = "0123456789abcdef0123456789abcdef";
 const CLOCK: &str = "2026-03-01T10:00:00.000Z";
@@ -1667,4 +1675,55 @@ fn never_panics_on_a_home_whose_path_is_not_utf_8() {
     assert_eq!(code(&output), 0);
     assert!(!home.join("board.json").exists());
     assert!(!home.join("projects/api").exists());
+}
+
+/// Every subcommand that clap declares and a person or a skill runs, without `hook` and `help`.
+fn declared() -> Vec<String> {
+    let mut found = Vec::new();
+    for group in arguments::Arguments::command().get_subcommands() {
+        if group.get_name() == "hook" {
+            continue;
+        }
+        // `argani office` runs by itself and also has actions.
+        if !group.has_subcommands() || group.get_name() == "office" {
+            found.push(group.get_name().to_owned());
+        }
+        for action in group.get_subcommands() {
+            found.push(format!("{} {}", group.get_name(), action.get_name()));
+        }
+    }
+    found
+}
+
+#[test]
+fn lists_as_not_built_exactly_the_subcommands_that_answer_so() {
+    let mut calls = every_subcommand();
+    calls.push((vec!["office", "stop"], ""));
+    calls.push((vec!["bin", "uninstall"], ""));
+    let mut answering = BTreeSet::new();
+    for name in declared() {
+        let words: Vec<&str> = name.split(' ').collect();
+        let (arguments, input) = calls
+            .iter()
+            .find(|(arguments, _)| {
+                // The words of the name, followed by no other action.
+                arguments.starts_with(&words)
+                    && arguments
+                        .get(words.len())
+                        .is_none_or(|next| name != "office" || next.starts_with('-'))
+            })
+            .unwrap_or_else(|| panic!("no call for `{name}`"));
+        let fixture = Fixture::new();
+
+        let output = fixture.call(arguments, input.as_bytes());
+
+        let shown = text(&output.stdout);
+        assert_ne!(code(&output), 2, "{name}: {shown}");
+        if code(&output) == 4 {
+            answering.insert(name);
+        }
+    }
+
+    let listed: BTreeSet<String> = pending::NOT_BUILT.map(str::to_owned).into();
+    assert_eq!(answering, listed);
 }

@@ -239,10 +239,13 @@ impl Actions<'_> {
         };
         ledger::ensure_writable(self.home)?;
         self.pending.wrote.set(true);
+        let project_folder = self.home.project_folder(&task.project);
+        // Also what a stopped process left set aside.
+        let trash = Discarded::Trash(project_folder.clone());
+        self.pending.discarded.borrow_mut().push(trash);
         for write in plan.writes {
             self.apply(task, task_lock, write)?;
         }
-        let project_folder = self.home.project_folder(&task.project);
         if let Some(project_lock) = &project_lock {
             let owner = task.code.to_string();
             // A damaged marker names no task, so it stays.
@@ -250,12 +253,10 @@ impl Actions<'_> {
                 && marker.task == owner
             {
                 snapshot::remove(&project_folder, project_lock)?;
-                let mut discarded = self.pending.discarded.borrow_mut();
-                discarded.push(Discarded::Trash(project_folder.clone()));
                 let work = marker
                     .work_dir
                     .filter(|_| marker.status == Status::Reserved);
-                discarded.extend(
+                self.pending.discarded.borrow_mut().extend(
                     work.map(|work| {
                         Discarded::Work(self.home.root().join(WORK_FOLDERS).join(work))
                     }),

@@ -102,3 +102,17 @@ fn removes_the_snapshot_and_the_work_folder_of_a_cancelled_reservation() {
     assert_eq!(trash(), 0);
     assert!(!work.exists());
 }
+
+#[test]
+fn deletes_what_a_stopped_process_left_set_aside_at_the_next_write() {
+    let task = fixture(Folder::built(&[]));
+    let left = task
+        .home
+        .project_folder("web")
+        .join(".trash-0000000000000001");
+    fs::create_dir_all(left.join("files")).unwrap();
+    let actions = task.actions();
+    actions.sync(&task.task, None).unwrap();
+    actions.after_output().unwrap();
+    assert!(!left.exists());
+}

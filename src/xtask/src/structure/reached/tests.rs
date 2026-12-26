@@ -39,6 +39,27 @@ fn follows_path_attributes_folders_and_test_targets() {
     repository.reports(&format!("structure: '{flow}' {UNREACHED}"));
 }
 
+#[test]
+fn follows_a_file_module_inside_inline_modules() {
+    let repository = TestRepository::new();
+    let core = "src/crates/argani-core/src";
+    let nested = format!("{core}/corpus/inner/tests.rs");
+    repository.write(
+        &format!("{core}/lib.rs"),
+        "//! Core.\nmod corpus {\n    fn a() {}\n    mod inner {\n        mod tests;\n    }\n}\nmod last;\n",
+    );
+    repository.write(
+        &format!("{core}/last.rs"),
+        "mod outer {\n    mod file;\n}\n",
+    );
+    repository.write(&format!("{core}/last/outer/file.rs"), "");
+    repository.write(&nested, TEST);
+    repository.omits(UNREACHED);
+    let misplaced = format!("{core}/tests.rs");
+    repository.write(&misplaced, TEST);
+    repository.reports(&format!("structure: '{misplaced}' {UNREACHED}"));
+}
+
 // req: FR-QAS-001 AC 1
 #[test]
 fn reports_an_office_test_in_a_file_that_vitest_skips() {

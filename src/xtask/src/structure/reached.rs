@@ -94,7 +94,7 @@ fn crate_roots(repository: &Repository) -> Vec<String> {
 }
 
 /// The files that the `mod name;` declarations of a file may load.
-// shortcut: a file module inside an inline module is not followed; extend when one appears.
+// shortcut: a `path` attribute inside an inline module is resolved as if outside; extend when one appears.
 fn modules(path: &str, tokens: &[Token]) -> Vec<String> {
     let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
     let stem = file.trim_end_matches(".rs");
@@ -110,6 +110,8 @@ fn modules(path: &str, tokens: &[Token]) -> Vec<String> {
     };
     let mut found = Vec::new();
     let mut attributes: Vec<&Token> = Vec::new();
+    // The open braces, each with the folder part that an inline module adds.
+    let mut open: Vec<String> = Vec::new();
     let mut index = 0;
     while index < tokens.len() {
         if follows(tokens, index, &["#", "["]) {
@@ -123,7 +125,9 @@ fn modules(path: &str, tokens: &[Token]) -> Vec<String> {
             && tokens.get(index + 2).is_some_and(|t| t.is(";"))
             && let Some(name) = name
         {
+            let inline = open.concat();
             for folder in folders {
+                let folder = format!("{folder}{inline}");
                 found.push(format!("{folder}/{}.rs", name.text));
                 found.push(format!("{folder}/{}/mod.rs", name.text));
             }
@@ -131,6 +135,16 @@ fn modules(path: &str, tokens: &[Token]) -> Vec<String> {
                 .windows(3)
                 .filter(|part| part[0].is("path") && part[1].is("=") && part[2].kind == Kind::Text);
             found.extend(named.map(|part| resolve(path, &part[2].text)));
+        }
+        if tokens[index].is("{") {
+            let is_module = index > 1 && tokens[index - 2].is("mod");
+            open.push(if is_module {
+                format!("/{}", tokens[index - 1].text)
+            } else {
+                String::new()
+            });
+        } else if tokens[index].is("}") {
+            open.pop();
         }
         // Attributes belong to the next item; a visibility may stand between them.
         if tokens[index].is(";") || tokens[index].is("{") || tokens[index].is("}") {

@@ -154,7 +154,9 @@ fn questions(
         let index = usize::try_from(number).ok().and_then(|n| n.checked_sub(1));
         matches!(index.and_then(|index| choices.get(index)), Some(Some(_)))
     };
-    let Some(&(first, ..)) = found.first() else {
+    // With one question, only a text that starts with a marker is marked (PRD-04 10.7.3).
+    let marked = |marker: &&(usize, usize, u32)| marker.0 == 0 || choices.len() != 1;
+    let Some(&(first, ..)) = found.first().filter(marked) else {
         if choices.len() != 1 {
             return Err((1, AnswerProblem::Missing));
         }
@@ -180,11 +182,11 @@ fn questions(
 fn only<'a>(body: &'a str, found: &[(usize, usize, u32)]) -> Result<(&'a str, bool), Wrong> {
     match found {
         [] => Ok((body, false)),
+        [first, ..] if first.0 != 0 => Ok((body, false)),
         [(0, start, 1)] => Ok((body[*start..].trim(), true)),
         _ => Err(match found.iter().find(|marker| marker.2 != 1) {
             Some(marker) => (marker.2, AnswerProblem::Unknown),
-            None if found.len() > 1 => (1, AnswerProblem::Missing),
-            None => (1, AnswerProblem::Form),
+            None => (1, AnswerProblem::Missing),
         }),
     }
 }

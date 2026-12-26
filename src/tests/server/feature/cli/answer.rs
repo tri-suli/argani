@@ -1,6 +1,7 @@
 //! `task command` with `answer`: the grammar of PRD-04 10.7.3 and what a refusal says.
 
 use super::cli_actions::*;
+use super::cli_rounds::QUESTION;
 use super::*;
 
 const NOTE_REASONS: [&str; 4] = [
@@ -69,7 +70,6 @@ fn takes_no_answer_word_and_no_wrong_marker_as_a_note() {
             "Q1: a Q2: b",
             "Q2: a",
             "Q1: two words",
-            "fix it Q1: now",
         ] {
             refused(&fixture, text);
         }
@@ -241,4 +241,56 @@ fn does_not_answer_an_entry_that_came_after_the_one_it_read() {
 
     assert_eq!((exit, key(&value)), (1, "task-not-waiting"), "{value}");
     assert_eq!(read(&fixture, "needs-human.md"), next);
+}
+
+/// The text reaches the binary whole (the hook lets it through: FR-TEC-007 AC 22).
+#[test]
+fn records_a_text_that_names_the_home_as_it_is() {
+    let fixture = waiting("returns-used-up", "- problem");
+    let text = "lihat ~/.argani/projects/web/tasks/12-x/spec.md";
+
+    let entry = recorded(&fixture, text);
+
+    assert!(entry.contains(&format!("~~~text\n{text}\n~~~")), "{entry}");
+}
+
+#[test]
+fn takes_a_marker_that_does_not_start_a_single_answer_as_part_of_it() {
+    let asked = [("agent-question", QUESTION)];
+    let notes = NOTE_REASONS.map(|reason| (reason, "- problem"));
+    for (reason, questions) in asked.into_iter().chain(notes) {
+        for text in ["pakai jawaban Q2: lama", "fix it Q1: now"] {
+            let fixture = waiting(reason, questions);
+            let entry = recorded(&fixture, text);
+            let kept = format!("~~~text\n{text}\n~~~");
+            assert!(entry.contains(&kept), "{reason}: {entry}");
+        }
+    }
+}
+
+/// The second case of FR-TEC-007 AC 5: the shell ends the text at the first marker line.
+#[test]
+fn receives_only_the_text_before_a_marker_line() {
+    let fixture = waiting("returns-used-up", "- problem");
+    let script = "\"$0\" task command --from-skill <<'ARGANI_TEXT'\nanswer WEB-12 satu\n\
+                  ARGANI_TEXT\necho sisa\n";
+    let mut shell = std::process::Command::new("/bin/sh");
+    shell
+        .args(["-c", script, env!("CARGO_BIN_EXE_argani")])
+        .env_clear()
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|path| ("LLVM_PROFILE_FILE", path)))
+        .envs(
+            fixture
+                .environment
+                .iter()
+                .map(|(name, value)| (name, value)),
+        )
+        .current_dir(fixture.root.join("web"));
+
+    let output = shell.output().unwrap();
+
+    let shown = String::from_utf8_lossy(&output.stdout);
+    assert!(shown.contains("sisa"), "{shown}");
+    let entry = read(&fixture, "needs-human.md");
+    assert!(entry.contains("~~~text\nsatu\n~~~"), "{entry}");
 }

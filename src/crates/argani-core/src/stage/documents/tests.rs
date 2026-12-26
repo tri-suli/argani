@@ -62,7 +62,12 @@ fn a_return_file_that_does_not_pass_is_not_counted() {
 
 // req: FR-ART-018 AC 11
 #[test]
-fn the_third_return_waits_for_the_human() {
+fn only_the_third_return_waits_for_the_human() {
+    let second = Folder::new()
+        .with("intent.md", intent_with(APPROVED, "\nReturn: 1", "None"))
+        .with("returns/intent-1.md", returned("intent", 1))
+        .with("returns/intent-2.md", returned("intent", 2));
+    assert_eq!(second.stage(), Stage::NeedsIntentFix { number: 2 });
     let intent = intent_with(APPROVED, "\nReturn: 2", "None");
     let third = (1..=3).fold(Folder::new().with("intent.md", intent), |folder, number| {
         folder.with(

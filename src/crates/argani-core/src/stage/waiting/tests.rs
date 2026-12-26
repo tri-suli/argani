@@ -16,7 +16,7 @@ fn rule_5_waits_at_an_entry_without_an_answer() {
     stage_is(&folder, open, Column::NeedsHuman);
 }
 
-// req: FR-ART-018 AC 1, FR-ART-014 AC 1
+// req: FR-ART-018 AC 1
 #[test]
 fn rule_5_asks_the_questions_that_no_entry_holds() {
     let questions = |source, round, questions: &[&str]| {
@@ -56,6 +56,12 @@ fn rule_5_asks_the_questions_that_no_entry_holds() {
         .with("plan.md", fixture("plan/valid-contact-page.md"))
         .with("build.md", build_with(QUESTION, &[]));
     assert_eq!(build.stage(), questions("build.md", Some(0), &[QUESTION]));
+    // A build file that is cut off is written again before its questions count.
+    let whole = build_with(QUESTION, &[]);
+    let cut_off = whole.replace("=== END OF BUILD ===\n", "");
+    assert_ne!(cut_off, whole);
+    let unfinished = build.clone().with("build.md", cut_off);
+    assert_eq!(unfinished.stage(), Stage::NeedsBuild);
     // The same text of another round is asked again.
     let other_round = visit(
         1,

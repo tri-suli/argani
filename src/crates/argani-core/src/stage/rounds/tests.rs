@@ -128,7 +128,10 @@ fn rule_13_reviews_until_the_round_is_complete() {
 fn rule_14_decides_a_clean_round() {
     let clean = Folder::clean();
     stage_is(&clean, Stage::NeedsDecision { round: 1 }, Column::Approve);
-    let broken = clean.clone().with("decision.md", "APPROVE\n");
+    let whole = decision("APPROVE", 1);
+    let cut_off = whole.replace("=== END OF DECISION ===\n", "");
+    assert_ne!(cut_off, whole);
+    let broken = clean.clone().with("decision.md", cut_off);
     assert_eq!(broken.stage(), Stage::NeedsDecision { round: 1 });
     let asked_path = "Question: Apakah perubahan migrations/001.sql disetujui?\n\
         Context: Berkas itu path terlindung. Jawaban selain CANCEL berarti disetujui.";
@@ -204,11 +207,11 @@ fn a_spec_check_that_does_not_pass_is_still_to_be_made() {
 #[test]
 fn the_human_answer_of_a_round_is_not_used_in_the_next() {
     let answer = format!("Answer: AC-2 PASS\n~~~text\nfine\n~~~\n{ANSWERED}");
-    let accepted = |folder: Folder, round| {
+    let accepted = |folder: Folder, round, second| {
         folder
             .with(
                 &format!("review/round-{round}/acceptance.md"),
-                human_acceptance(round, Some((1, "PASS", "fine\n"))),
+                human_acceptance(round, second),
             )
             .without(&format!(
                 "review/round-{round}/evidence/ac-2-halaman-kontak.png"
@@ -223,8 +226,18 @@ fn the_human_answer_of_a_round_is_not_used_in_the_next() {
             "verification.md",
             &answer,
         )]);
-    let folder = accepted(accepted(folder, 1), 2);
-    assert_eq!(folder.stage(), Stage::NeedsReview { round: 2 });
+    let folder = accepted(folder, 1, Some((1, "PASS", "fine\n")));
+    // The human is asked again for the new round.
+    assert_eq!(
+        accepted(folder.clone(), 2, None).stage(),
+        missing(Condition::HumanAction {
+            round: 2,
+            criteria: vec![2],
+        })
+    );
+    // An acceptance that copies the old answer does not pass.
+    let copied = accepted(folder, 2, Some((1, "PASS", "fine\n")));
+    assert_eq!(copied.stage(), Stage::NeedsReview { round: 2 });
 }
 
 // Rule 16 is covered by `the_third_round_is_only_opened_by_the_human_or_by_drift`.

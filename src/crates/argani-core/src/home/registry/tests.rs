@@ -30,7 +30,6 @@ fn stored(home: &ArganiHome, name: &str) -> Value {
     serde_json::from_slice(&fs::read(home.project_file(name)).unwrap()).unwrap()
 }
 
-// req: FR-BRD-002 AC 1
 #[test]
 fn registers_the_real_path_and_leaves_the_directory_alone() -> Result<()> {
     let (folder, home) = home();
@@ -52,7 +51,6 @@ fn registers_the_real_path_and_leaves_the_directory_alone() -> Result<()> {
     Ok(())
 }
 
-// req: FR-BRD-001 AC 1
 #[test]
 fn creates_a_private_argani_home_with_the_first_project() -> Result<()> {
     let (folder, home) = home();
@@ -81,7 +79,6 @@ fn stores_the_directory_in_composed_form() -> Result<()> {
     Ok(())
 }
 
-// req: FR-BRD-002 AC 2
 #[test]
 fn adds_a_directory_without_changing_another_key() -> Result<()> {
     let (folder, home) = home();

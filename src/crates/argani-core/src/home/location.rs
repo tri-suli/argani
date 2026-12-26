@@ -284,7 +284,6 @@ mod tests {
         }
     }
 
-    // req: FR-BRD-024 AC 2
     #[test]
     fn registers_nothing_in_a_home_that_holds_only_old_events() {
         let (folder, home) = home();
@@ -300,7 +299,6 @@ mod tests {
         assert_eq!(tree(folder.path()), before);
     }
 
-    // req: FR-BRD-024 AC 3
     #[test]
     fn makes_a_new_home_beside_a_renamed_old_one() {
         let (folder, home) = home();

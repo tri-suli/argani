@@ -493,7 +493,6 @@ fn pads_the_number_of_the_folder_to_two_digits() -> Result<()> {
     Ok(())
 }
 
-// req: FR-BRD-010 AC 8
 #[test]
 fn removes_a_link_to_an_origin_whose_folder_was_deleted() -> Result<()> {
     let (_folder, home, directory) = web();

@@ -985,3 +985,13 @@ fn takes_an_empty_choice_and_results_without_a_note_for_what_they_are() {
             .contains("\nAnswer: AC-2 PASS\n")
     );
 }
+
+#[test]
+fn reports_a_cancelled_task_as_closed_for_another_visit_than_the_open_one() {
+    let folder = step_entry("agent-failed", "needs-review").with("cancel.md", "# Cancelled: a\n");
+    let task = fixture(folder);
+    let mut reply = answer(Reply::Cancel);
+    reply.visit = Some(2);
+    let refused = refusal(task.actions().answer(&task.task, &reply, &environment()));
+    assert!(matches!(refused, Refusal::TaskClosed { .. }), "{refused:?}");
+}

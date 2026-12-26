@@ -362,11 +362,15 @@ impl Actions<'_> {
                 .filter(|visit| !visit.answered);
             // A `DONE` or `CANCEL` answer that stopped before its entry still has it to write.
             let cancelled = current.snapshot.files.contains_key("cancel.md");
-            let finishing = entry.as_ref().is_some_and(|visit| match answer.reply {
-                Reply::Done { .. } => visit.reason == "handover-uncertain" && !cancelled,
-                Reply::Cancel => cancelled,
-                _ => false,
-            });
+            let shown = |visit: &Visit| answer.visit.is_none_or(|number| number == visit.number);
+            let finishing = entry
+                .as_ref()
+                .filter(|visit| shown(visit))
+                .is_some_and(|visit| match answer.reply {
+                    Reply::Done { .. } => visit.reason == "handover-uncertain" && !cancelled,
+                    Reply::Cancel => cancelled,
+                    _ => false,
+                });
             if !finishing {
                 open(task, current)?;
             }
@@ -386,7 +390,7 @@ impl Actions<'_> {
                     ..Plan::default()
                 });
             };
-            if answer.visit.is_some_and(|number| number != visit.number) {
+            if !shown(&visit) {
                 return Err(not_waiting.into());
             }
             let timestamp = Timestamp::from(self.now);

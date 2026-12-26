@@ -17,6 +17,7 @@ const EXIT_HOOK_USAGE: u8 = 1;
 
 #[derive(Parser)]
 #[command(name = "argani", version = VERSION, arg_required_else_help = true)]
+#[command(propagate_version = true)]
 struct Arguments {
     #[command(subcommand)]
     command: Action,

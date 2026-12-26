@@ -89,3 +89,14 @@ fn keeps_the_session_of_an_input_that_is_not_utf8() {
     assert_eq!((output.status.code(), output.stdout.len()), (Some(0), 0));
     assert_eq!(fixture.named("hook-error")[0]["session"], "s9");
 }
+
+// req: FR-HOK-001 AC 9
+#[test]
+fn answers_a_version_question_of_the_hook_command() {
+    let fixture = Fixture::new();
+
+    assert_eq!(
+        fixture.call(&["hook", "--version"], "").status.code(),
+        Some(0)
+    );
+}

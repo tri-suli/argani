@@ -14,7 +14,7 @@ use super::error::{Error, Result, at};
 use super::task::TaskCode;
 
 pub const TASK_SCHEMA_VERSION: u64 = 1;
-pub(super) const TASK_FILE: &str = "task.json";
+pub(crate) const TASK_FILE: &str = "task.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

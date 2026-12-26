@@ -29,6 +29,13 @@ pub enum Risk {
     High,
 }
 
+impl Risk {
+    /// The word of `Risk:` and of the keys of `timeLimits`.
+    pub fn name(self) -> &'static str {
+        rules::RISKS[self as usize]
+    }
+}
+
 /// A project whose identity can be read. Invalid values are listed and not used.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Project {

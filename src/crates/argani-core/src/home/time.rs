@@ -24,6 +24,12 @@ impl Timestamp {
         self.0
     }
 
+    /// A time as the files write it, or any other RFC 3339 time.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let time = text.parse::<jiff::Timestamp>().ok()?;
+        SystemTime::try_from(time).ok().map(Self::from)
+    }
+
     /// The UTC date, `YYYY-MM-DD`.
     pub fn date(self) -> String {
         let mut text = self.to_string();
@@ -60,9 +66,6 @@ impl Serialize for Timestamp {
 impl<'de> Deserialize<'de> for Timestamp {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
-        text.parse::<jiff::Timestamp>()
-            .and_then(SystemTime::try_from)
-            .map(Self::from)
-            .map_err(D::Error::custom)
+        Self::parse(&text).ok_or_else(|| D::Error::custom("not a time"))
     }
 }

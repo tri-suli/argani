@@ -10,6 +10,7 @@ mod intent;
 mod plain;
 mod questions;
 pub(crate) mod reading;
+pub(crate) mod records;
 mod returns;
 mod review;
 mod shape;

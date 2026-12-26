@@ -22,14 +22,16 @@ mod rounds {
     mod tests;
 }
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 mod waiting {
     mod tests;
 }
 
 pub use problem::TaskProblem;
+pub(crate) use problem::{cause_action, label};
 pub use rules::derive;
+pub(crate) use task::review_verdict;
 
 use crate::checker::Gate;
 

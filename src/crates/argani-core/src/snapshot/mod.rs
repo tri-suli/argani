@@ -21,6 +21,7 @@ mod tests;
 
 pub use compare::{diff, verify};
 pub use create::create;
+pub(crate) use patch::changed_paths;
 pub use store::{Marker, SCHEMA_VERSION, Status, empty_trash, publish, remove, snapshot_folder};
 
 /// A larger file is recorded with its size and hash, but not copied.

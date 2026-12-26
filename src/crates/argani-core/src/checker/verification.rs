@@ -64,7 +64,7 @@ pub(super) struct Entry<'a> {
 
 impl<'a> Entry<'a> {
     /// The values of every `key:` line outside code blocks.
-    fn values(&self, key: &str) -> Vec<&'a str> {
+    pub(super) fn values(&self, key: &str) -> Vec<&'a str> {
         values(self.body, key)
     }
 

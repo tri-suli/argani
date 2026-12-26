@@ -29,18 +29,28 @@ impl Violation {
         self
     }
 
-    /// `key {key}: {problem}{suggestion}` in `language`.
-    pub fn text(&self, language: Language) -> String {
+    /// What is wrong, without the key.
+    pub fn problem_text(&self, language: Language) -> String {
         let values: Vec<(&str, &str)> = self
             .values
             .iter()
             .map(|(name, value)| (*name, value.as_str()))
             .collect();
-        let problem = label(language, self.problem, &values);
-        let suggestion = self.suggestion.map_or_else(String::new, |similar| {
+        label(language, self.problem, &values)
+    }
+
+    /// The known key that an unknown one resembles, as the catalog words it.
+    pub fn suggestion_text(&self, language: Language) -> Option<String> {
+        self.suggestion.map(|similar| {
             let values = [("similarKey", similar)];
             label(language, key::PROJECT_CONFIG_INVALID_SUGGESTION, &values)
-        });
+        })
+    }
+
+    /// `key {key}: {problem}{suggestion}` in `language`.
+    pub fn text(&self, language: Language) -> String {
+        let problem = self.problem_text(language);
+        let suggestion = self.suggestion_text(language).unwrap_or_default();
         let values = [
             ("key", self.key.as_str()),
             ("problem", &problem),

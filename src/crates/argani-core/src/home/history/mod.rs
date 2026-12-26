@@ -18,7 +18,7 @@ use super::split::SplitPart;
 use super::task_data::{DetectedBy, Link};
 use super::time::Timestamp;
 
-pub(super) const HISTORY_FILE: &str = "history.jsonl";
+pub(crate) const HISTORY_FILE: &str = "history.jsonl";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Column {

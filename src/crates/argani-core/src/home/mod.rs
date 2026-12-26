@@ -27,6 +27,7 @@ pub use config::{
 pub(crate) use error::at;
 pub use error::{Error, RegistryProblem, Result};
 pub use filesystem::UnreliableFilesystem;
+pub(crate) use history::HISTORY_FILE;
 pub use history::{
     AgentRun, ClaimAction, Column, Entry, Event, History, LinkAction, Outcome, PreviousClaim,
     RunRecord, RunResult, Step, Tokens,
@@ -39,6 +40,7 @@ pub use snapshot::TaskSnapshot;
 pub use split::{SplitAfter, SplitPart, SplitTasks, split_order};
 pub use task::{FoundTask, NewLink, NewTask, PreparedTask, ProjectTasks, TaskCode, TaskFolder};
 pub(crate) use task::{request_title, task_number};
+pub(crate) use task_data::TASK_FILE;
 pub use task_data::{
     CheckedOrigin, DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData,
 };

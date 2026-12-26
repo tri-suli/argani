@@ -25,6 +25,23 @@ pub(super) enum Outcome {
     Clean,
 }
 
+/// The verdict of the review file of `checklist` in `round`, only when the file passes.
+pub(crate) fn review_verdict(
+    files: &Files,
+    project: &Project,
+    round: u32,
+    checklist: &str,
+) -> Option<&'static str> {
+    let task = Task::new(files, project);
+    let artifact = Artifact::Review {
+        round,
+        checklist: checklist.to_owned(),
+    };
+    task.passes(&artifact)
+        .then(|| reading::review_verdict(task.text(&artifact.path())))
+        .flatten()
+}
+
 pub(super) struct Task<'a> {
     files: &'a Files,
     names: Vec<&'a str>,

@@ -24,6 +24,11 @@ pub(crate) struct Visit {
     pub(crate) source: String,
     /// An entry without a filled `Answered:` is open.
     pub(crate) answered: bool,
+    /// `Asked:` and `Answered:` as written.
+    pub(crate) asked: String,
+    pub(crate) answered_at: String,
+    /// The archive of a revision closed the entry without an answer.
+    pub(crate) superseded: bool,
     /// Each question block without its answer.
     pub(crate) questions: Vec<String>,
     /// The `AC-n PASS|FAIL` answers to a human action, and their note.
@@ -73,6 +78,9 @@ pub(crate) fn visits(content: &str) -> Vec<Visit> {
                 round: value("Round").and_then(|round| round.parse().ok()),
                 source: text("Source"),
                 answered: value("Answered").is_some_and(|value| !value.is_empty()),
+                asked: text("Asked"),
+                answered_at: text("Answered"),
+                superseded: value("Superseded").is_some(),
                 questions: questions::recorded_texts(body),
                 results,
                 note,
@@ -285,6 +293,9 @@ mod tests {
             round: None,
             source: "intent.md".to_owned(),
             answered: true,
+            asked: String::new(),
+            answered_at: "now".to_owned(),
+            superseded: false,
             questions: vec![
                 "Question: a?\nContext: b.\nChoice: single\n1. x\n2. y".to_owned(),
                 "Question: c?\nContext: d.".to_owned(),
@@ -299,6 +310,9 @@ mod tests {
             round: Some(0),
             source: "verification.md".to_owned(),
             answered: false,
+            asked: String::new(),
+            answered_at: String::new(),
+            superseded: false,
             questions: Vec::new(),
             results: vec![(4, false), (5, true)],
             note: "bad\n".to_owned(),

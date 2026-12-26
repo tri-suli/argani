@@ -20,6 +20,9 @@ pub enum TaskProblem {
     InvalidRound {
         folder: String,
     },
+    /// A folder of `tasks/` whose name is not `<nn>-<slug>`. The board finds these; no file of
+    /// such a folder is derived.
+    InvalidFolderName,
     /// The files match no rule.
     UnknownLayout,
 }
@@ -62,6 +65,11 @@ impl TaskProblem {
                 key::TASK_UNREADABLE_FIX_REPAIR_OR_CANCEL,
                 inside(folder),
             ),
+            Self::InvalidFolderName => (
+                key::TASK_UNREADABLE_PROBLEM_INVALID_FOLDER_NAME,
+                key::TASK_UNREADABLE_FIX_INVALID_FOLDER_NAME,
+                folder.display().to_string(),
+            ),
             Self::UnknownLayout => (
                 key::TASK_UNREADABLE_PROBLEM_UNKNOWN_LAYOUT,
                 key::TASK_UNREADABLE_FIX_REPAIR_OR_CANCEL,
@@ -84,7 +92,7 @@ impl TaskProblem {
 }
 
 /// The filled text of a label; empty for a key of another kind.
-fn label(language: Language, label: Key, values: &[(&str, &str)]) -> String {
+pub(crate) fn label(language: Language, label: Key, values: &[(&str, &str)]) -> String {
     match entry(language, label).map(|entry| &entry.body) {
         Some(Body::Text { text }) => fill(text, values).unwrap_or_default(),
         _ => String::new(),
@@ -92,7 +100,11 @@ fn label(language: Language, label: Key, values: &[(&str, &str)]) -> String {
 }
 
 /// The filled cause and action of an entry; empty for a key of another kind.
-fn cause_action(language: Language, message: Key, values: &[(&str, &str)]) -> (String, String) {
+pub(crate) fn cause_action(
+    language: Language,
+    message: Key,
+    values: &[(&str, &str)],
+) -> (String, String) {
     let filled = |text| fill(text, values).unwrap_or_default();
     match entry(language, message).map(|entry| &entry.body) {
         Some(Body::CauseAction { cause, action }) => (filled(cause), filled(action)),

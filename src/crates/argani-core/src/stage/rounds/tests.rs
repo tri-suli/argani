@@ -288,12 +288,13 @@ fn a_round_waits_for_the_review_of_every_checklist() {
 // req: FR-ART-013 AC 8
 #[test]
 fn a_request_deviation_leaves_the_round_clean() {
-    let noted = acceptance(1, "PASS").replace(
-        "=== END OF ACCEPTANCE ===",
-        "## Request deviations\n- phone number left out\n=== END OF ACCEPTANCE ===",
-    );
-    assert_ne!(noted, acceptance(1, "PASS"));
-    let folder = Folder::clean().with("review/round-1/acceptance.md", noted);
-    assert_eq!(folder.stage(), Folder::clean().stage());
-    assert_eq!(folder.stage(), Stage::NeedsDecision { round: 1 });
+    let noted = acceptance(1, "PASS");
+    let (kept, section) = noted
+        .split_once("## Request deviations")
+        .unwrap_or_default();
+    assert!(section.contains("\n- "), "{noted}");
+    let plain = format!("{kept}=== END OF ACCEPTANCE ===\n");
+    let without = Folder::clean().with("review/round-1/acceptance.md", plain);
+    assert_eq!(Folder::clean().stage(), without.stage());
+    assert_eq!(without.stage(), Stage::NeedsDecision { round: 1 });
 }

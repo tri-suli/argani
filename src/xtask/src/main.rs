@@ -4,6 +4,7 @@ mod benchmark;
 mod check;
 mod dependencies;
 mod end_to_end;
+mod fuzzing;
 mod nightly;
 mod plugin_validation;
 mod process;

@@ -1,0 +1,4 @@
+{"ts":"2026-12-03T10:00:00Z","kind":"stage","stage":"needs-intake","column":"Intake","reason":null}
+{"ts":"2026-12-03T10:01:00Z","kind":"claim","action":"acquire","session":"session-1"}
+{"ts":"2026-12-03T10:05:00Z","kind":"run","run":1,"role":"builder","agent":"argani:builder","mode":null,"paths":null,"scope":null,"criteria":null,"stage":"needs-build","round":null,"revision":1,"model":null,"startedAt":"2026-12-03T10:01:00Z","session":"session-1","endedAt":"2026-12-03T10:05:00Z","durationMs":240000,"tokens":{"input":1,"output":2,"cacheCreation":3,"cacheRead":4,"total":10},"outcome":"ended","invocationFailed":false}
+{"ts":"2026-12-03T10:06:00Z","kind":"notice","key":"data-line-skipped"}

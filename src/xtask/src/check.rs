@@ -35,10 +35,10 @@ const TOOL_VERSIONS: &str = include_str!("../data/tool-versions.toml");
 const DEFERRED_CHECKS: &str = include_str!("../data/deferred-checks.toml");
 
 /// A development tool whose version is checked before the first stage that uses it.
-struct Tool {
-    name: &'static str,
-    version_command: &'static [&'static str],
-    stages: &'static [&'static str],
+pub(crate) struct Tool {
+    pub name: &'static str,
+    pub version_command: &'static [&'static str],
+    pub stages: &'static [&'static str],
 }
 
 const TOOLS: [Tool; 5] = [
@@ -203,7 +203,11 @@ fn expected_version(tool: &str) -> Option<String> {
     value.as_str().map(str::to_owned)
 }
 
-fn check_version(source: &Path, tool: &Tool, tools: &mut dyn Toolbox) -> Result<(), String> {
+pub(crate) fn check_version(
+    source: &Path,
+    tool: &Tool,
+    tools: &mut dyn Toolbox,
+) -> Result<(), String> {
     let name = tool.name;
     let missing = || {
         format!(

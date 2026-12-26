@@ -1,0 +1,1 @@
+{"schemaVersion":1,"createdAt":"2026-12-03T10:00:00Z","workingDirectory":"/work/web","projectRoot":"/work/web","continues":{"code":"WEB-1","kind":"fix","detectedBy":"intake","reason":"same page"},"continuesEdited":false,"splitFrom":null,"splitIndex":null,"splitReason":null,"after":["WEB-1"],"requestLanguage":"id"}

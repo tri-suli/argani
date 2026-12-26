@@ -6,6 +6,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::check::{self, EXIT_CANNOT_RUN, EXIT_FAILED, EXIT_PASSED};
+use crate::fuzzing;
 use crate::process::Toolbox;
 use crate::stage_model;
 
@@ -20,19 +21,20 @@ enum Part {
     BranchCoverage,
     WindowsBuild,
     Models,
+    Fuzzing,
 }
 
-const PARTS: [(&str, Part); 4] = [
+const PARTS: [(&str, Part); 5] = [
     ("dependency-audit", Part::DependencyAudit),
     ("branch-coverage", Part::BranchCoverage),
     ("windows-build", Part::WindowsBuild),
     ("models", Part::Models),
+    ("fuzzing", Part::Fuzzing),
 ];
 /// Parts of the suite whose subject does not exist yet, with the release phase that brings it.
-const NOT_YET: [(&str, u8, &str); 4] = [
+const NOT_YET: [(&str, u8, &str); 3] = [
     ("conformance", 3, "conformance up to bound 2"),
     ("concurrency", 3, "full concurrency tests"),
-    ("fuzzing", 3, "fuzzing of the parsers"),
     ("office-load", 5, "office load of NFR-OFC-004"),
 ];
 
@@ -171,6 +173,7 @@ fn run_part(root: &Path, part: Part, tools: &mut dyn Toolbox, out: &mut dyn Writ
             passed
         }
         Part::Models => stage_model::run(root, &["--human-steps", "3"], tools, out) == EXIT_PASSED,
+        Part::Fuzzing => fuzzing::run(root, &nightly_toolchain(), tools, out),
     }
 }
 

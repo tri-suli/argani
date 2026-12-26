@@ -1,0 +1,162 @@
+# Fuzz targets of the parsers (PRD-14 FR-QAS-023), a workspace of its own that needs the nightly
+# toolchain. `cargo xtask nightly --part fuzzing` runs them.
+[package]
+name = "argani-fuzz"
+description = "Fuzz targets of the parsers that read input which Argani did not write."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.101.0"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+argani-core = { path = "../../../crates/argani-core" }
+libfuzzer-sys = "0.4.13"
+# For the hook input reader, which is a source file of the binary crate.
+serde = { version = "1.0", default-features = false, features = ["derive", "std"] }
+serde_json = { version = "1.0", default-features = false, features = ["std"] }
+
+[[bin]]
+name = "intent_parser"
+path = "fuzz_targets/intent_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "spec_parser"
+path = "fuzz_targets/spec_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "verification_parser"
+path = "fuzz_targets/verification_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plan_parser"
+path = "fuzz_targets/plan_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "build_parser"
+path = "fuzz_targets/build_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decision_parser"
+path = "fuzz_targets/decision_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "review_parser"
+path = "fuzz_targets/review_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "acceptance_parser"
+path = "fuzz_targets/acceptance_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "spec_check_parser"
+path = "fuzz_targets/spec_check_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "return_parser"
+path = "fuzz_targets/return_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "needs_human_parser"
+path = "fuzz_targets/needs_human_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "project_config_parser"
+path = "fuzz_targets/project_config_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "task_data_parser"
+path = "fuzz_targets/task_data_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "claim_parser"
+path = "fuzz_targets/claim_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "history_parser"
+path = "fuzz_targets/history_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "event_log_parser"
+path = "fuzz_targets/event_log_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ledger_parser"
+path = "fuzz_targets/ledger_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "home_file_parser"
+path = "fuzz_targets/home_file_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "snapshot_parser"
+path = "fuzz_targets/snapshot_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hook_input_parser"
+path = "fuzz_targets/hook_input_parser.rs"
+test = false
+doc = false
+bench = false

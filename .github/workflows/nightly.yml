@@ -36,6 +36,25 @@ jobs:
       - if: ${{ !cancelled() }}
         run: cargo xtask nightly --part models --report-failures
 
+  # A job of its own: 15 minutes for each target take most of the time one job may run.
+  fuzzing:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: develop
+      - run: rustup toolchain install
+      # These versions must match src/xtask/data/tool-versions.toml.
+      - run: rustup toolchain install nightly-2026-12-25 --profile minimal
+      - run: cargo install --locked cargo-fuzz --version 0.13.2
+      - run: cargo xtask nightly --part fuzzing --report-failures
+      # The inputs that broke a target, to be kept as regression cases.
+      - if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-failures
+          path: src/tests/server/fuzz/artifacts/
+
   windows-build:
     runs-on: windows-2025
     steps:

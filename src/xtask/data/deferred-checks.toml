@@ -3,11 +3,6 @@
 
 [[deferred]]
 stage = "dependencies"
-phase = 3
-check = "cargo-deny and the dependency list for src/tests/server/fuzz/ (the fuzz workspace does not exist)"
-
-[[deferred]]
-stage = "dependencies"
 phase = 5
 check = "httparse is a direct dependency of argani (there is no loopback client yet)"
 

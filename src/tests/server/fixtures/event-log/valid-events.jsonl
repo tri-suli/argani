@@ -1,0 +1,2 @@
+{"ts":"2026-03-01T10:00:00.000Z","event":"agent-stop","source":"hook","session":"session-1","project":"web","task":"WEB-1","run":1,"tokens":{"input":1,"output":2,"cacheCreation":3,"cacheRead":4,"total":10}}
+{"ts":"2026-03-01T10:00:01.000Z","event":"command","source":"binary","command":"npm test","exitCode":0}

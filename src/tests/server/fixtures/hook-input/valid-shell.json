@@ -1,0 +1,1 @@
+{"session_id":"session-1","cwd":"/work/web","tool_name":"Bash","tool_input":{"command":"cat \"$ARGANI_HOME/projects/web/project.json\" | head; argani task answer --from-skill <<'ARGANI_TEXT'\nQ1: yes\nARGANI_TEXT"},"agent_transcript_path":"/work/web/transcript.jsonl"}

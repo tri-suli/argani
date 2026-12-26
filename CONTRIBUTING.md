@@ -19,6 +19,9 @@ Run `cargo xtask` from the repository root or from `src/` and its subfolders, no
 `docs/`, or `sample-projects/`. It does not work from `src/tests/server/fuzz/` either, which is a workspace of
 its own.
 
+`cargo xtask nightly --part fuzzing` runs each target of that workspace for 15 minutes. It needs Linux, a C++
+compiler, the nightly toolchain, and `cargo-fuzz`.
+
 Run plain Cargo commands, such as `cargo build`, from `src/`. The workspace manifest is there, so they fail
 at the repository root.
 

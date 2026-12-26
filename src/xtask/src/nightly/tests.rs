@@ -10,12 +10,33 @@ const COVERAGE: &str =
 const WINDOWS: &str = "cargo check --locked --target x86_64-pc-windows-msvc";
 const MODELS: &str =
     "cargo test --release --package argani --test stage_model --locked -- --nocapture";
-const NOT_YET: [(&str, u8); 4] = [
-    ("conformance", 3),
-    ("concurrency", 3),
-    ("fuzzing", 3),
-    ("office-load", 5),
-];
+const NOT_YET: [(&str, u8); 3] = [("conformance", 3), ("concurrency", 3), ("office-load", 5)];
+
+const FUZZ_VERSION: &str = "cargo fuzz --version";
+const RUN_INTENT: &str = "rustup run nightly-2026-12-25 cargo fuzz run --fuzz-dir \
+    tests/server/fuzz intent_parser tests/server/fuzz/corpus/intent_parser \
+    tests/server/fixtures/intent -- -max_total_time=900 -timeout=1 -rss_limit_mb=512";
+
+/// A repository whose fuzz workspace has two targets, and a `cargo fuzz` of the given version.
+fn fuzzed(version: &str, failing: Option<&str>) -> (TempDir, Recorder) {
+    let root = TempDir::new().unwrap();
+    let source = root.path().join("src/tests/server");
+    for folder in ["fuzz", "fixtures/intent", "fixtures/spec-check"] {
+        std::fs::create_dir_all(source.join(folder)).unwrap();
+    }
+    std::fs::write(
+        source.join("fuzz/Cargo.toml"),
+        "[[bin]]\nname = \"intent_parser\"\n[[bin]]\nname = \"spec_check_parser\"\n",
+    )
+    .unwrap();
+    let mut tools = Recorder {
+        failing: failing.map(str::to_owned),
+        ..Recorder::default()
+    };
+    let version = format!("cargo-fuzz {version}\n");
+    tools.outputs.insert(FUZZ_VERSION.into(), version);
+    (root, tools)
+}
 
 fn output(root: &Path, part: Option<&str>, tools: &mut Recorder) -> (u8, String) {
     let mut out = Vec::new();
@@ -50,6 +71,39 @@ fn explores_the_stage_model_up_to_three_human_steps() {
     assert_eq!(code, 0, "{text}");
     assert_eq!(tools.commands, [MODELS]);
     assert_eq!(tools.variables, ["ARGANI_STAGE_MODEL_HUMAN_STEPS=3"]);
+}
+
+#[test]
+fn fuzzes_every_target_for_15_minutes_from_its_fixtures() {
+    let (root, mut tools) = fuzzed("0.13.2", None);
+    let (code, text) = output(root.path(), Some("fuzzing"), &mut tools);
+    assert_eq!(code, 0, "{text}");
+    let [first, second] = tools.commands.as_slice() else {
+        panic!("{:?}", tools.commands);
+    };
+    assert_eq!(first, RUN_INTENT);
+    assert!(
+        second.contains("spec_check_parser tests/server/fuzz/corpus/spec_check_parser tests/server/fixtures/spec-check -- "),
+        "{second}"
+    );
+}
+
+#[test]
+fn fuzzes_the_other_targets_after_a_finding() {
+    let (root, mut tools) = fuzzed("0.13.2", Some("intent_parser"));
+    let (code, text) = output(root.path(), Some("fuzzing"), &mut tools);
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(tools.commands.len(), 2, "{text}");
+    assert!(text.contains("nightly: intent_parser: failed"), "{text}");
+}
+
+#[test]
+fn refuses_another_version_of_cargo_fuzz() {
+    let (root, mut tools) = fuzzed("0.12.0", None);
+    let (code, text) = output(root.path(), Some("fuzzing"), &mut tools);
+    assert_eq!(code, 1, "{text}");
+    assert!(tools.commands.is_empty(), "{:?}", tools.commands);
+    assert!(text.contains("'0.13.2' is required"), "{text}");
 }
 
 #[test]
@@ -116,7 +170,7 @@ fn rejects_an_unknown_part() {
     let (code, text) = output(Path::new("/repository"), Some("everything"), &mut tools);
     assert_eq!(code, 2);
     assert!(
-        text.contains("dependency-audit, branch-coverage, windows-build, models"),
+        text.contains("dependency-audit, branch-coverage, windows-build, models, fuzzing"),
         "{text}"
     );
 }

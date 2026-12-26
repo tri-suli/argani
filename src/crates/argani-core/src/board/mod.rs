@@ -22,7 +22,11 @@ pub use task::{
 pub use crate::checker::records::{Handover, HandoverStep, HumanCriterion, LimitChange, Question};
 
 use std::collections::BTreeMap;
+use std::iter;
+use std::num::NonZero;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
+use std::thread;
 use std::time::SystemTime;
 
 use argani_messages::{Language, key};
@@ -183,6 +187,29 @@ fn registry_error(problems: Vec<Problem>) -> Option<ProjectError> {
     })
 }
 
+/// `run` over every item, on at most `threads` threads; the results keep the order of the items.
+fn in_parallel<T: Send, R: Send>(
+    items: Vec<T>,
+    threads: usize,
+    run: impl Fn(T) -> R + Sync,
+) -> Vec<R> {
+    let size = items.len().div_ceil(threads.max(1));
+    let mut items = items.into_iter();
+    let run = &run;
+    thread::scope(|scope| {
+        let running: Vec<_> = iter::from_fn(|| {
+            let chunk: Vec<T> = items.by_ref().take(size).collect();
+            (!chunk.is_empty())
+                .then(|| scope.spawn(|| chunk.into_iter().map(run).collect::<Vec<R>>()))
+        })
+        .collect();
+        running
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap_or_else(|panic| resume_unwind(panic)))
+            .collect()
+    })
+}
+
 /// One project with its tasks, ordered by number. A damaged task never stops the others.
 fn project_board(
     home: &ArganiHome,
@@ -206,9 +233,12 @@ fn project_board(
             registry_problem(home, "tasks", &names, language)
         })
         .collect();
-    let mut tasks: Vec<Task> = folders
+    // One thread per core: a task is read and derived without the others (NFR-BRD-001).
+    let threads = thread::available_parallelism().map_or(1, NonZero::get);
+    let read = |folder| task::read(home, file, folder, now, language);
+    let mut tasks: Vec<Task> = in_parallel(folders, threads, read)
         .into_iter()
-        .filter_map(|folder| task::read(home, file, folder, now, language))
+        .flatten()
         .collect();
     task::link(&mut tasks);
     ProjectBoard {

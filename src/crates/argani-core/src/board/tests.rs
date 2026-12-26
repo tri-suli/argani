@@ -1315,3 +1315,16 @@ fn warns_about_a_related_project_whose_tasks_cannot_be_listed() {
         [Warning::new("related-project-unreadable", detail)]
     );
 }
+
+#[test]
+fn gives_on_several_threads_what_one_thread_gives() {
+    let run = |item: u32| item * 2;
+    for count in [0, 1, 7, 8] {
+        let items: Vec<u32> = (0..count).collect();
+        let one_by_one: Vec<u32> = items.iter().map(|item| run(*item)).collect();
+        for threads in [0, 1, 3, 8, 20] {
+            let found = in_parallel(items.clone(), threads, run);
+            assert_eq!(found, one_by_one, "{count} items on {threads} threads");
+        }
+    }
+}

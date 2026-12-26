@@ -130,11 +130,12 @@ impl Actions<'_> {
             }
         }
         file::remove_stale_directories(&folders, "");
-        let folder = file::random_number()
-            .map(|number| folders.join(format!("{number:016x}")))
-            .map_err(at(&folders))?;
-        file::create_directory(&folder).map_err(at(&folder))?;
-        Ok(folder)
+        file::random_number()
+            .and_then(|number| {
+                let folder = folders.join(format!("{number:016x}"));
+                file::create_directory(&folder).map(|()| folder)
+            })
+            .map_err(|source| at(&folders)(source).into())
     }
 }
 

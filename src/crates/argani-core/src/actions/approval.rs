@@ -34,13 +34,10 @@ impl Actions<'_> {
                 current.stage,
                 Stage::NeedsIntentApproval | Stage::NeedsSpecApproval
             );
-            let draft = current
-                .snapshot
-                .files
-                .get(name)
-                .and_then(|content| std::str::from_utf8(content.as_deref()?).ok())
-                .filter(|_| waiting)
-                .ok_or_else(refused)?;
+            if !waiting {
+                return Err(refused().into());
+            }
+            let draft = text(current, name);
             let approved = format!(
                 "Status: approved by argani on {}",
                 Timestamp::from(self.now).date()
@@ -56,6 +53,12 @@ impl Actions<'_> {
     }
 }
 
+/// The content of a file of the task, empty when it is missing or not text.
+fn text<'a>(current: &'a Current, name: &str) -> &'a str {
+    let content = current.snapshot.files.get(name).and_then(Option::as_deref);
+    std::str::from_utf8(content.unwrap_or_default()).unwrap_or_default()
+}
+
 /// What the documents of one gate break when an action is about to accept them.
 fn violations(
     current: &Current,
@@ -63,12 +66,7 @@ fn violations(
     environment: &Environment<'_>,
 ) -> Vec<crate::checker::Violation> {
     let files = &current.snapshot.files;
-    let bytes = |name: &str| files.get(name).and_then(|content| content.as_deref());
-    let text = |name| {
-        bytes(name)
-            .and_then(|content| std::str::from_utf8(content).ok())
-            .unwrap_or_default()
-    };
+    let text = |name| text(current, name);
     let names: Vec<&str> = files.keys().map(String::as_str).collect();
     let project = current.project.as_ref();
     let human_reasons = project.map(|project| project.human_reasons());
@@ -89,7 +87,8 @@ fn violations(
     artifacts
         .iter()
         .flat_map(|artifact| {
-            let source = bytes(&artifact.path()).map_or(Source::Missing, Source::Bytes);
+            let content = files.get(&artifact.path()).and_then(Option::as_deref);
+            let source = content.map_or(Source::Missing, Source::Bytes);
             check(artifact, source, &context, Moment::Action(environment))
         })
         .collect()

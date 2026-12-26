@@ -338,7 +338,9 @@ fn refuses_a_target_without_document_and_uses_an_empty_revision_folder() {
 
 #[test]
 fn numbers_each_revision_after_the_one_before() {
-    let folder = Folder::spec_approved().with("revisions/1/revise-note.md", "old\n");
+    let folder = Folder::spec_approved()
+        .with("revisions/1/revise-note.md", "old\n")
+        .with("revisions/stray", "x\n");
     let fixture = fixture(folder);
     fixture
         .actions()

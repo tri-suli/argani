@@ -23,7 +23,7 @@ impl Actions<'_> {
                 .into_iter()
                 .filter_map(|(source, copy)| {
                     let name = format!("review/round-{round}/{copy}");
-                    let content = files.get(source)?.clone()?;
+                    let content = files.get(source).cloned().flatten()?;
                     (!files.contains_key(&name)).then_some(Write::File { name, content })
                 })
                 .collect();

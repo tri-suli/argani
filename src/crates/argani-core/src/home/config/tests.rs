@@ -520,3 +520,24 @@ fn reports_each_value_of_the_wrong_shape_and_goes_on() {
         assert!(!problems(change.clone()).is_empty(), "{change}");
     }
 }
+
+#[test]
+fn reads_the_criteria_settings_of_a_project() {
+    let project = |extra: &str| {
+        let content = format!(
+            r#"{{"schemaVersion":1,"name":"web","prefix":"WEB","paths":["/work/web"],
+            "verifyCommand":"npm test"{extra}}}"#
+        );
+        let home = std::path::Path::new("/home/a/.argani");
+        crate::home::parse_project(content.as_bytes(), "web", home, false).unwrap()
+    };
+    let plain = project("");
+    assert_eq!(
+        (plain.criteria_limit(), plain.human_reasons()),
+        (None, Vec::new())
+    );
+    let own =
+        project(r#","acLimit":3,"humanActionReasons":[{"name":"payment","description":"pay"}]"#);
+    assert_eq!(own.criteria_limit(), Some(3));
+    assert_eq!(own.human_reasons(), ["payment"]);
+}

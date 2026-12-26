@@ -87,6 +87,10 @@ name = "wall_clock_sleep"
 path = "tests/server/feature/wall_clock_sleep.rs"
 
 [[test]]
+name = "cli"
+path = "tests/server/feature/cli.rs"
+
+[[test]]
 name = "hook"
 path = "tests/server/feature/hook.rs"
 

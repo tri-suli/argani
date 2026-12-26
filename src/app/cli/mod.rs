@@ -1,3 +1,11 @@
 //! Command line interface: turns results of the core into machine output and exit codes.
 
+pub mod answer;
+pub mod arguments;
+pub mod call;
+pub mod commands;
+pub mod forms;
+pub mod input;
+pub mod pending;
+pub mod report;
 pub mod result;

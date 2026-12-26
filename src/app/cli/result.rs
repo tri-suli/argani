@@ -82,6 +82,10 @@ impl ResultKind {
 }
 
 /// What the entry means for the action that reports it; the key alone cannot tell.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no built subcommand writes a notice yet")
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     /// The action stopped because of it.
@@ -121,6 +125,10 @@ fn result_of_kind(kind: Kind) -> ResultKind {
 }
 
 /// The entry that reports a failed lock request.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no built subcommand takes a lock yet")
+)]
 pub fn lock_error_key(error: &LockError) -> Key {
     match error {
         LockError::Timeout { .. } => key::LOCK_TIMEOUT,

@@ -1,13 +1,17 @@
+use std::cell::Cell;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+
+use argani_platform::lock::ActionLocks;
 
 use serde_json::{Value, json};
 
-use super::super::testing::{Fixture, fixture, fixture_with, refusal};
+use super::super::testing::{Fixture, fixture, fixture_with, now, refusal};
 use super::*;
-use crate::actions::Error;
-use crate::home;
+use crate::actions::{Error, Via};
+use crate::home::{self, testing::locks};
 use crate::stage::tests::Folder;
 
 /// A task with a project folder of one file, without a diff command.
@@ -329,5 +333,94 @@ fn deletes_no_folder_for_a_work_dir_that_the_binary_did_not_make() {
             }
             assert!(outside.exists(), "{value:?} {cancel}");
         }
+    }
+}
+
+/// Actions on their own locks, as another process has them.
+fn elsewhere<'a>(task: &'a Fixture, locks: &'a ActionLocks) -> Actions<'a> {
+    Actions {
+        locks,
+        ..task.actions()
+    }
+}
+
+/// `true` once the copy of the snapshot runs.
+fn copying(task: &Fixture) -> bool {
+    let work = fs::read_dir(task.home.root().join("tmp"));
+    let mut folders = work.into_iter().flatten().flatten();
+    marker(task).is_some_and(|marker| marker.status == Status::Reserved)
+        && folders.any(|folder| folder.path().join("files").exists())
+}
+
+/// Creates the snapshot of `task`, with time that moves `step` at each look. `during` runs once,
+/// while the files are copied.
+fn create_while(
+    task: &Fixture,
+    step: Duration,
+    session: Option<&str>,
+    during: &dyn Fn(SystemTime),
+) -> Result<SnapshotOutcome> {
+    let time = Cell::new(now());
+    let fired = Cell::new(false);
+    let clock = || {
+        time.set(time.get() + step);
+        if !fired.get() && copying(task) {
+            fired.set(true);
+            during(time.get());
+        }
+        time.get()
+    };
+    let session = session.map(|session| SessionId::parse(session).unwrap());
+    let actions = Actions {
+        clock: &clock,
+        ..task.actions()
+    };
+    let outcome = actions.create_snapshot(&task.task, session.as_ref());
+    assert!(fired.get(), "the copy never looked at the clock");
+    outcome
+}
+
+/// A second file, so that the copy looks at the task again after its first one.
+fn more_files(task: &Fixture) {
+    for name in ["b.txt", "c.txt", "d.txt"] {
+        fs::write(root(task).join(name), "x".repeat(100_000)).unwrap();
+    }
+}
+
+#[test]
+fn keeps_the_claim_fresh_while_it_copies() {
+    let task = task();
+    more_files(&task);
+    let session = "a".repeat(32);
+    task.claim(&session);
+    let seen = Cell::new(now());
+    let step = Duration::from_secs(61);
+    let last = || match task.home.read_claim("web", 1).unwrap() {
+        ClaimFile::Present(claim) => claim.last_activity().time(),
+        other => panic!("{other:?}"),
+    };
+    create_while(&task, step, Some(&session), &|at| seen.set(at)).unwrap();
+    // The last beat is after the one of the moment the copy was watched at.
+    assert!(last() > seen.get(), "{:?} {:?}", last(), seen.get());
+}
+
+#[test]
+fn reports_a_task_cancelled_during_the_copy_as_closed() {
+    for cleaned in [false, true] {
+        let task = task();
+        more_files(&task);
+        let other = locks(&task.home);
+        let result = create_while(&task, Duration::from_secs(2), None, &|_| {
+            let actions = elsewhere(&task, &other);
+            actions.cancel(&task.task, None, Via::Cli).unwrap();
+            if cleaned {
+                actions.after_output().unwrap();
+            }
+        });
+        assert!(
+            matches!(refusal(result), Refusal::TaskClosed { .. }),
+            "{cleaned}"
+        );
+        assert_eq!(marker(&task), None);
     }
 }

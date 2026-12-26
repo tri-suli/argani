@@ -102,7 +102,13 @@ fn applies_the_result_of_work_on_an_unchanged_task() {
 fn drops_the_result_and_records_the_command_when_the_task_is_cancelled() {
     let fixture = fixture(Folder::spec_approved());
     let stopped = Cell::new(false);
-    let result = fixture.actions().long_action(
+    let time = Cell::new(now());
+    // The task is read again once a second has passed.
+    let clock = || {
+        time.set(time.get() + Duration::from_secs(1));
+        time.get()
+    };
+    let result = at_clock(&fixture, &clock).long_action(
         &fixture.task,
         &run(),
         |_, _| Ok(()),

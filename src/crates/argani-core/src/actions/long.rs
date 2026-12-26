@@ -22,6 +22,8 @@ use super::framework::{Actions, Current, Error, Plan, Refusal, Result, Write};
 pub(super) const WORK_FOLDERS: &str = "tmp";
 /// How often the work folder and the claim are kept fresh (FR-ARC-005).
 const HEARTBEAT: Duration = Duration::from_secs(60);
+/// How often the work looks whether the task has changed.
+const LOOK: Duration = Duration::from_secs(1);
 /// How long a finished part waits for the task lock before it is given up.
 const PART_LOCK_LIMIT: Duration = Duration::from_secs(60);
 
@@ -57,6 +59,7 @@ pub(super) struct Running<'a> {
     folder: PathBuf,
     before: Fingerprint,
     beat: SystemTime,
+    looked: Option<SystemTime>,
     /// The work was told to stop, so what it has is half done.
     stopped: bool,
     /// The action is refused already and what had to be recorded is recorded.
@@ -70,16 +73,22 @@ impl<'a> Running<'a> {
         &self.folder
     }
 
-    // Its callers run commands of the project, which this layer does not do yet.
-    #[cfg_attr(not(test), expect(dead_code))]
-    /// `true` once the task has changed. The work asks this about once a second.
+    /// `true` once the task has changed. The work may ask as often as it likes: the task is
+    /// read once a second.
     pub(super) fn should_stop(&mut self) -> bool {
-        self.keep_fresh();
-        // A read that fails for a moment says nothing about a change.
-        self.stopped |= self
-            .actions
-            .current(self.task)
-            .is_ok_and(|current| self.fingerprint(&current) != self.before);
+        let now = self.actions.now();
+        self.keep_fresh(now);
+        let due = self
+            .looked
+            .is_none_or(|at| now.duration_since(at).map_or(true, |age| age >= LOOK));
+        if due && !self.stopped {
+            self.looked = Some(now);
+            // A read that fails for a moment says nothing about a change.
+            self.stopped = self
+                .actions
+                .current(self.task)
+                .is_ok_and(|current| self.fingerprint(&current) != self.before);
+        }
         self.stopped
     }
 
@@ -94,7 +103,6 @@ impl<'a> Running<'a> {
     ) -> Result<()> {
         let actions = self.actions;
         let task_lock = self.part_lock(criterion)?;
-        self.folder_still_there()?;
         let current = actions.current(self.task)?;
         if self.stopped || self.fingerprint(&current) != self.before {
             self.refused = true;
@@ -106,6 +114,7 @@ impl<'a> Running<'a> {
             actions.write_under(self.task, &task_lock, &current, plan)?;
             return Err(refusal.into());
         }
+        self.folder_still_there()?;
         let plan = plan(&current)?;
         actions.write_under(self.task, &task_lock, &current, plan)?;
         self.effects = Effects::None;
@@ -134,8 +143,7 @@ impl<'a> Running<'a> {
         }
     }
 
-    fn keep_fresh(&mut self) {
-        let now = self.actions.now();
+    fn keep_fresh(&mut self, now: SystemTime) {
         let due = now
             .duration_since(self.beat)
             .is_ok_and(|age| age >= HEARTBEAT);
@@ -242,6 +250,7 @@ impl Actions<'_> {
             folder,
             before: (current.stage.clone(), BTreeMap::new()),
             beat: self.now(),
+            looked: None,
             stopped: false,
             refused: false,
             effects: Effects::None,
@@ -276,11 +285,11 @@ impl Actions<'_> {
             }
             done => done.ok(),
         };
-        running.folder_still_there()?;
         // What was told to stop is half done, so there is nothing to apply.
         let done = done.filter(|_| !running.stopped);
         self.write_task(task, |current| match done {
             Some(result) if running.fingerprint(current) == running.before => {
+                running.folder_still_there()?;
                 apply(current, result)
             }
             _ => {

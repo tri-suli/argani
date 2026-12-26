@@ -80,9 +80,11 @@ impl Actions<'_> {
                 reserved.replace(Some(marker));
                 Ok(())
             },
-            // shortcut: the copy is not stopped and keeps no claim fresh while it runs; check
-            // `should_stop` inside it if a copy ever takes minutes.
-            |running| Ok(snapshot::create(root, &ignore, running.folder())?),
+            |running| {
+                let folder = running.folder().to_owned();
+                let mut should_stop = || running.should_stop();
+                Ok(snapshot::create(root, &ignore, &folder, &mut should_stop)?)
+            },
             |current, size| {
                 let Some(marker) = reserved.borrow().clone() else {
                     return Ok(Plan::default());

@@ -74,7 +74,7 @@ impl Fixture {
     }
 
     fn create_with(&self, ignore: &[&str]) -> Result<u64> {
-        create(&self.project(), &owned(ignore), &self.copy())
+        create(&self.project(), &owned(ignore), &self.copy(), &mut || false)
     }
 
     fn create(&self) -> u64 {
@@ -683,7 +683,7 @@ fn everything_is_on_disk_before_the_snapshot_moves_into_place() {
     let marker = marker(&fixture, Status::Ready);
 
     let (result, steps) = record(|| {
-        create(&fixture.project(), &[], &work)?;
+        create(&fixture.project(), &[], &work, &mut || false)?;
         locked(&fixture, |lock| {
             publish(&work, &project_folder, &marker, lock)
         })
@@ -1016,7 +1016,7 @@ fn publishes_replaces_and_removes_the_snapshot_of_a_project() {
         reserved.write(&project_folder).unwrap();
         let work = fixture.outside("work");
         fs::create_dir(&work).unwrap();
-        create(&fixture.project(), &[], &work).unwrap();
+        create(&fixture.project(), &[], &work, &mut || false).unwrap();
         locked(&fixture, |lock| {
             publish(&work, &project_folder, &ready, lock)
         })
@@ -1230,7 +1230,14 @@ fn what_changes_after_it_is_listed_is_not_followed_and_what_is_gone_is_left_out(
     fixture.remove("was-link");
     fixture.write("was-link", "longer than the name of the target\n");
 
-    copy(&fixture.project(), found, true, &fixture.copy()).unwrap();
+    copy(
+        &fixture.project(),
+        found,
+        true,
+        &fixture.copy(),
+        &mut || false,
+    )
+    .unwrap();
 
     assert_eq!(fixture.recorded(), ["kept.txt", "was-link"]);
     assert_eq!(
@@ -1453,4 +1460,35 @@ fn a_snapshot_is_made_and_compared_without_running_git() {
     rerun_the_first_test(folder.path().as_os_str());
 
     assert!(!folder.path().join("git.ran").exists());
+}
+
+#[test]
+fn stops_a_copy_at_the_next_entry_or_block() {
+    let fixture = Fixture::new();
+    fixture.write("a.txt", b"a");
+    fixture.write("b.bin", &vec![7; 1_000_000]);
+    let total = {
+        let mut asked = 0;
+        let copy = fixture.copy();
+        create(&fixture.project(), &[], &copy, &mut || {
+            asked += 1;
+            false
+        })
+        .unwrap();
+        let _ = fs::remove_dir_all(&copy);
+        asked
+    };
+    // Far more than once a file: the large one is asked about block by block.
+    assert!(total > 20, "{total}");
+    for stop_at in [1, total / 2] {
+        let mut asked = 0;
+        let copy = fixture.copy();
+        let result = create(&fixture.project(), &[], &copy, &mut || {
+            asked += 1;
+            asked >= stop_at
+        });
+        assert!(matches!(result, Err(Error::Io { .. })), "{result:?}");
+        assert!(asked < total);
+        let _ = fs::remove_dir_all(&copy);
+    }
 }

@@ -17,17 +17,54 @@ use super::{Error, MAXIMUM_FILE_SIZE, MAXIMUM_SIZE, Result, SCHEMA_VERSION, at, 
 
 /// Writes `files/` and `manifest.json` into the empty folder `destination`, durably, and returns
 /// the size of the copies. On an error `destination` holds a part that must not be published.
+/// `should_stop` is asked before each entry and each block read; `true` ends with an error.
 // shortcut: one fsync after the other; sync in parallel when a snapshot of many files is too slow.
-pub fn create(project_root: &Path, snapshot_ignore: &[String], destination: &Path) -> Result<u64> {
+pub fn create(
+    project_root: &Path,
+    snapshot_ignore: &[String],
+    destination: &Path,
+    should_stop: &mut dyn FnMut() -> bool,
+) -> Result<u64> {
     let default_ignore = !has_ignore_file(project_root)?;
     let found = walk(
         project_root,
         snapshot_ignore,
         default_ignore,
         &|_| false,
-        &mut || Ok(()),
+        &mut || {
+            if should_stop() {
+                Err(at(project_root)(stopped()))
+            } else {
+                Ok(())
+            }
+        },
     )?;
-    copy(project_root, found, default_ignore, destination)
+    copy(
+        project_root,
+        found,
+        default_ignore,
+        destination,
+        should_stop,
+    )
+}
+
+fn stopped() -> io::Error {
+    io::Error::other("the copy was told to stop")
+}
+
+/// Asks `should_stop` before each block, so that a large file does not delay the answer.
+struct Stoppable<'a, R> {
+    source: R,
+    should_stop: &'a mut dyn FnMut() -> bool,
+}
+
+impl<R: Read> Read for Stoppable<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if (self.should_stop)() {
+            return Err(stopped());
+        }
+        self.source.read(buffer)
+    }
 }
 
 /// Copies what was listed. A file that is gone by now is left out.
@@ -36,6 +73,7 @@ pub(super) fn copy(
     found: Vec<Found>,
     default_ignore: bool,
     destination: &Path,
+    should_stop: &mut dyn FnMut() -> bool,
 ) -> Result<u64> {
     check_size(&found)?;
 
@@ -45,8 +83,8 @@ pub(super) fn copy(
     let mut entries = Vec::with_capacity(found.len());
     let mut size = 0;
     for item in found {
-        let recorded =
-            record(project_root, &item, destination, &mut folders).map_err(|source| Error::Io {
+        let recorded = record(project_root, &item, destination, &mut folders, should_stop)
+            .map_err(|source| Error::Io {
                 file: patch::quoted("", &item.path),
                 source,
             })?;
@@ -85,7 +123,12 @@ fn record(
     item: &Found,
     destination: &Path,
     folders: &mut BTreeSet<PathBuf>,
+    should_stop: &mut dyn FnMut() -> bool,
 ) -> io::Result<Option<(Content, u64)>> {
+    // Also for links, which are not read.
+    if should_stop() {
+        return Err(stopped());
+    }
     let relative = path_from_bytes(item.path.clone());
     let (open, metadata) = match open_within(project_root, &relative)? {
         Some(Opened::File(open, metadata)) => (open, metadata),
@@ -103,7 +146,10 @@ fn record(
         metadata.len()
     };
     let copied = length <= MAXIMUM_FILE_SIZE;
-    let mut part = open.take(if copied { length } else { u64::MAX });
+    let mut part = Stoppable {
+        source: open.take(if copied { length } else { u64::MAX }),
+        should_stop,
+    };
     let mut reading = Hashing::new(&mut part);
     let written = if copied {
         let copy = copy_path(destination, &item.path);

@@ -32,6 +32,8 @@ mod cli_entries;
 mod cli_factory;
 #[path = "cli/help.rs"]
 mod cli_help;
+#[path = "cli/paths.rs"]
+mod cli_paths;
 #[path = "cli/project.rs"]
 mod cli_project;
 #[path = "cli/rounds.rs"]

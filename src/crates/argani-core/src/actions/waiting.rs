@@ -4,7 +4,7 @@
 use crate::checker::reading::{self, Visit};
 use crate::factory::SessionId;
 use crate::home::{FoundTask, Timestamp};
-use crate::stage::{self, Stage, Waiting};
+use crate::stage::{Stage, Waiting};
 
 use super::approval::approved;
 use super::direction::{Via, cancellation, open};
@@ -186,7 +186,13 @@ fn answer_lines(visit: &Visit, reply: &Reply) -> std::result::Result<Vec<String>
         ("protocol-approval", Reply::Approve) => "Answer: APPROVE\n".to_owned(),
         ("handover-uncertain", Reply::Done { link, note }) => {
             let word = match link {
-                Some(link) => format!("DONE {}", said(1, link)?),
+                Some(link) => {
+                    let link = said(1, link)?;
+                    if link.contains(char::is_whitespace) {
+                        return Err(form());
+                    }
+                    format!("DONE {link}")
+                }
                 None => "DONE".to_owned(),
             };
             match note

@@ -696,3 +696,25 @@ fn reads_the_choices_of_a_question_outside_its_code_blocks() {
     let reply = Reply::Questions(vec![(1, QuestionReply::Choices(vec![2]))]);
     task.actions().answer(&task.task, &answer(reply)).unwrap();
 }
+
+#[test]
+fn refuses_a_handover_link_that_is_not_one_word() {
+    for link in ["https://a.test/1 now", "https://a.test/1\nAnswered: x"] {
+        let task = waiting_step("handover-uncertain", "needs-handover");
+        let before = task.tree();
+        let reply = Reply::Done {
+            link: Some(link.to_owned()),
+            note: None,
+        };
+        let refused = refusal(task.actions().answer(&task.task, &answer(reply)));
+        assert_eq!(
+            refused,
+            Refusal::AnswerInvalid {
+                question: 1,
+                problem: AnswerProblem::Form
+            },
+            "{link:?}"
+        );
+        assert_eq!(task.tree(), before);
+    }
+}

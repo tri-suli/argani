@@ -359,6 +359,8 @@ fn no_other_product_code_starts_a_program() -> io::Result<()> {
                 folders.push(path);
             } else if name.ends_with(".rs")
                 && !name.ends_with("/tests.rs")
+                // The helpers of the tests, compiled only with them.
+                && !name.ends_with("/home/testing.rs")
                 && !name.contains("/tests/")
             {
                 scanned += 1;

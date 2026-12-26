@@ -240,6 +240,55 @@ fn says_whether_the_ledger_can_be_appended_and_read() {
 }
 
 #[test]
+fn reports_every_writer_that_cannot_append() {
+    let (_folder, home) = web();
+    let held = locks(&home);
+    let registry = lock(&held, &Lock::Registry);
+    record_task_summary(&home, &summary("WEB-1", "Intake"), &registry).unwrap();
+    fs::set_permissions(home.ledger_file(), fs::Permissions::from_mode(0o400)).unwrap();
+    let ledger = read(&home).unwrap();
+
+    let failures = [
+        record_task_summary(&home, &summary("WEB-1", "Done"), &registry).map(drop),
+        record_missing(&home, "web", &ledger, &registry),
+        record_events_summary(&home, "2026-09-01", BTreeMap::new(), &registry).map(drop),
+        record_events_cleanup(&home, "2026-12-04", 0, &registry),
+    ];
+
+    for failure in failures {
+        assert!(matches!(failure, Err(Error::LedgerUnwritable { .. })));
+    }
+    // The next task cannot be created either: its missing mark cannot be recorded.
+    drop(registry);
+    let tasks = home.lock_tasks(&held, &holder(), "web").unwrap();
+    let new = crate::home::NewTask {
+        request: "a",
+        working_directory: home.root(),
+        project_root: home.root(),
+        link: crate::home::NewLink::None,
+    };
+    assert!(matches!(
+        tasks.prepare(&new).map(drop),
+        Err(Error::LedgerUnwritable { .. })
+    ));
+}
+
+#[test]
+fn reports_a_task_folder_list_that_cannot_be_read() {
+    let (_folder, home) = web();
+    let tasks = home.tasks_folder("web");
+    fs::create_dir_all(&tasks).unwrap();
+    fs::set_permissions(&tasks, fs::Permissions::from_mode(0o000)).unwrap();
+    let held = locks(&home);
+    let guard = project_lock(&held);
+
+    let marked = record_missing(&home, "web", &Ledger::default(), &guard);
+
+    assert!(matches!(marked, Err(Error::Io { .. })));
+    fs::set_permissions(&tasks, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
 fn reports_a_summary_or_marker_that_cannot_use_the_ledger() {
     let (_folder, home) = web();
     fs::create_dir(home.ledger_file()).unwrap();

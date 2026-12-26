@@ -499,3 +499,32 @@ fn stops_every_subcommand_on_the_home_of_an_old_argani() {
     }
     assert_eq!(data(&fixture), before);
 }
+
+#[test]
+fn refuses_a_full_model_identifier_that_the_board_does_not_judge() {
+    let fixture = Fixture::new();
+    let api = fixture.root.join("api");
+    fs::create_dir(&api).unwrap();
+    let models = json!({"builder": "claude-opus-4-1"});
+    let mut answers = api_answers();
+    answers["agentModels"] = models.clone();
+    let before = data(&fixture);
+
+    let (exit, value) = register(&fixture, &api, &answers);
+
+    assert_eq!(
+        (exit, key(&value)),
+        (1, "project-config-invalid"),
+        "{value}"
+    );
+    assert!(message(&value).contains("agentModels"), "{value}");
+    assert_eq!(data(&fixture), before);
+
+    // The same name, written by hand, is for the factory to judge.
+    let mut saved = project_json(&fixture.home(), "web");
+    saved["agentModels"] = models;
+    let file = fixture.home().join("projects/web/project.json");
+    fs::write(file, saved.to_string()).unwrap();
+    let (exit, value) = fixture.json(&["board"], "");
+    assert_eq!((exit, &value["messages"]), (0, &json!([])), "{value}");
+}

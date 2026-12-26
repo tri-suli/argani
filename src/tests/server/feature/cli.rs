@@ -400,6 +400,11 @@ fn refuses_values_of_options_that_are_not_valid() {
     let quoted = fixture.root.join("a$b");
     fs::create_dir(&quoted).unwrap();
     let quoted = quoted.display().to_string();
+    let [double, back] = ["a\"b", "a`b"].map(|name| {
+        let folder = fixture.root.join(name);
+        fs::create_dir(&folder).unwrap();
+        folder.display().to_string()
+    });
     let missing = fixture.root.join("missing").display().to_string();
 
     for arguments in [
@@ -409,6 +414,9 @@ fn refuses_values_of_options_that_are_not_valid() {
         &["project", "components", "--project-dir", "web"],
         &["project", "components", "--project-dir", &missing],
         &["project", "components", "--project-dir", &quoted],
+        &["project", "components", "--project-dir", &double],
+        &["project", "components", "--project-dir", &back],
+        &["board", "--from-skill", "--write"],
         &["office", "--port", "80"],
         &["office", "--port", "2300", "stop"],
         &["office", "--from-skill", "--port", "2300"],

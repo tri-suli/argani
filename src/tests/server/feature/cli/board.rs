@@ -323,3 +323,62 @@ fn warns_in_the_data_of_a_related_project_that_is_not_registered() {
     let expected = json!([{"key": "related-project-unreadable", "detail": {"project": "ghost"}}]);
     assert_eq!(web(&value)["warnings"], expected, "{value}");
 }
+
+#[test]
+fn shows_a_claim_as_lapsed_and_a_session_as_no_longer_waiting() {
+    let fixture = Fixture::new();
+    let claim = json!({"schemaVersion": 1, "session": SESSION, "agentSession": null,
+        "claimedAt": CLOCK, "lastActivityAt": CLOCK, "hookCheckedAt": CLOCK, "waiting": true,
+        "waitUntil": "2026-03-01T12:00:00Z", "runningAgents": []});
+    let file = fixture.home().join("projects/web/claims/12.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, claim.to_string()).unwrap();
+    let shown = |time: &str| {
+        fs::write(fixture.root.join("clock"), time).unwrap();
+        let (exit, value) = fixture.json(&["board"], "");
+        assert_eq!(exit, 0, "{value}");
+        let claim = &web(&value)["tasks"][0]["claim"];
+        (claim["valid"].clone(), claim["waiting"].clone())
+    };
+
+    assert_eq!(
+        shown("2026-03-01T10:00:10.000Z"),
+        (json!(true), json!(true))
+    );
+    assert_eq!(
+        shown("2026-03-01T10:00:11.000Z"),
+        (json!(true), json!(false))
+    );
+    assert_eq!(
+        shown("2026-03-01T10:40:00.000Z"),
+        (json!(false), json!(false))
+    );
+}
+
+#[test]
+fn writes_the_choices_of_single_and_multiple_questions_to_board_json() {
+    let fixture = Fixture::new();
+    let second = "Context: Situs belum punya teks konfirmasi.";
+    let intent = fixture_file("intent/valid-three-questions.md").replace(
+        second,
+        &format!("{second}\nChoice: multiple\n1. surel\n2. formulir"),
+    );
+    fs::write(fixture.task().join("intent.md"), intent).unwrap();
+    let (exit, value) = fixture.json(&["task", "sync", "WEB-12"], "");
+    assert_eq!(exit, 0, "{value}");
+
+    let (exit, value) = fixture.json(&["board", "--write"], "");
+
+    assert_eq!(exit, 0, "{value}");
+    let content = fs::read(fixture.home().join("board.json")).unwrap();
+    let board: Value = serde_json::from_slice(&content).unwrap();
+    let questions = &board["projects"][0]["tasks"][0]["questions"];
+    let asked = |number: usize| {
+        let question = &questions[number];
+        (question["choice"].clone(), question["options"].clone())
+    };
+    let single = json!(["info@contoh.test", "halo@contoh.test"]);
+    assert_eq!(asked(0), (json!("single"), single), "{questions}");
+    let multiple = json!(["surel", "formulir"]);
+    assert_eq!(asked(1), (json!("multiple"), multiple), "{questions}");
+}

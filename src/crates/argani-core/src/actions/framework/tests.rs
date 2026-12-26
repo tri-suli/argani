@@ -259,6 +259,7 @@ fn leaves_whole_files_after_a_stop_after_any_file_operation() {
         let (before, old) = (reference.stage(), relative(&reference));
         run(action, &reference.actions(), &reference.task).unwrap();
         let (after, new) = (reference.stage(), relative(&reference));
+        let recorded = events(&reference);
         assert_ne!(old, new, "{action}");
         let mut stopped = 0;
         for operation in 1.. {
@@ -283,6 +284,9 @@ fn leaves_whole_files_after_a_stop_after_any_file_operation() {
             }
             if stage == before {
                 run(action, &task.actions(), &task.task).unwrap();
+                // shortcut: a `cancel` or `rework` that stopped after its file is not run
+                // again, so its history is not compared.
+                assert_eq!(events(&task), recorded, "{action} after {operation}");
             }
             assert_eq!(task.stage(), after, "{action} after {operation}");
         }
@@ -299,4 +303,10 @@ fn relative(task: &Fixture) -> std::collections::BTreeMap<std::path::PathBuf, Ve
             (name, content)
         })
         .collect()
+}
+
+/// What the history says, without the times.
+fn events(task: &Fixture) -> Vec<Event> {
+    let entries = task.history().entries;
+    entries.into_iter().map(|entry| entry.event).collect()
 }

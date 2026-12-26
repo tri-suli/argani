@@ -9,7 +9,7 @@ use crate::stage::{Stage, Waiting};
 
 use super::approval::{approved, check_documents};
 use super::direction::{Target, Via, cancellation, open};
-use super::framework::{Actions, Current, Plan, Refusal, Result, Write, fenced, text};
+use super::framework::{Actions, Current, Plan, Refusal, Result, Write, fenced, readable, text};
 use super::spec_check::copies;
 
 const NEEDS_HUMAN: &str = "needs-human.md";
@@ -349,13 +349,7 @@ impl Actions<'_> {
         environment: &Environment<'_>,
     ) -> Result<Stage> {
         self.write_task(task, |current| {
-            if let Stage::Error(problem) = &current.stage {
-                return Err(Refusal::Unreadable {
-                    task: task.code.clone(),
-                    problem: problem.clone(),
-                }
-                .into());
-            }
+            readable(task, current)?;
             let content = text(current, NEEDS_HUMAN);
             let entry = reading::visits(content)
                 .pop()

@@ -2,11 +2,11 @@
 
 use crate::checker::{reading, time_limit};
 use crate::factory::{SessionId, limit_minutes};
-use crate::home::{Event, FoundTask, Timestamp, limit_duration};
+use crate::home::{Event, FoundTask, History, Timestamp, limit_duration};
 use crate::stage::Stage;
 
-use super::direction::open;
-use super::framework::{Actions, Plan, Refusal, Result, Write, text};
+use super::direction::{one_line, open};
+use super::framework::{Actions, Plan, Refusal, Result, Write, readable, text};
 
 const TIME_LIMIT: &str = "time-limit.md";
 
@@ -21,12 +21,11 @@ impl Actions<'_> {
         reason: &str,
     ) -> Result<Stage> {
         self.write_task_of(session, task, |current| {
+            readable(task, current)?;
             open(task, current)?;
-            let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-            if reason.is_empty() {
-                let task = task.code.clone();
-                return Err(Refusal::TimeLimitReasonMissing { task }.into());
-            }
+            let reason = one_line(reason).map_err(|_| Refusal::TimeLimitReasonMissing {
+                task: task.code.clone(),
+            })?;
             if let Some(violation) = time_limit(to) {
                 return Err(Refusal::Violations(vec![violation]).into());
             }
@@ -61,18 +60,34 @@ impl Actions<'_> {
             content.extend_from_slice(
                 format!("\n## {at}\nFrom: {from}m\nTo: {to}\nReason: {reason}\n").as_bytes(),
             );
+            // A change that a stop left without its file is in the history already.
+            let change = (from, minutes);
+            let history = History::read(&task.folder)?;
+            let recorded = history
+                .entries
+                .iter()
+                .rev()
+                .find_map(|entry| match entry.event {
+                    Event::TimeLimitChanged {
+                        from_minutes,
+                        to_minutes,
+                    } => Some((from_minutes, to_minutes)),
+                    _ => None,
+                });
+            let event =
+                (recorded != Some(change)).then_some(Write::Event(Event::TimeLimitChanged {
+                    from_minutes: from,
+                    to_minutes: minutes,
+                }));
             Ok(Plan {
                 // The file comes last: it is what makes a second try write nothing.
-                writes: vec![
-                    Write::Event(Event::TimeLimitChanged {
-                        from_minutes: from,
-                        to_minutes: minutes,
-                    }),
-                    Write::File {
+                writes: event
+                    .into_iter()
+                    .chain([Write::File {
                         name: TIME_LIMIT.to_owned(),
                         content,
-                    },
-                ],
+                    }])
+                    .collect(),
                 ..Plan::default()
             })
         })

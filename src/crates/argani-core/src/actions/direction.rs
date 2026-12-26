@@ -126,7 +126,7 @@ fn free_name(current: &Current, wanted: &str) -> String {
 }
 
 /// The note as one line; an empty one is refused.
-fn one_line(note: &str) -> Result<String> {
+pub(super) fn one_line(note: &str) -> Result<String> {
     let line = note.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.is_empty() {
         return Err(Refusal::NoteMissing.into());
@@ -158,7 +158,7 @@ pub(super) fn cancellation(
 
 /// The review of the human of `round`, its note folded into one finding.
 pub(super) fn human_review(round: u32, note: &str) -> Write {
-    let note = note.split_whitespace().collect::<Vec<_>>().join(" ");
+    let note = one_line(note).unwrap_or_default();
     Write::File {
         name: format!("review/round-{round}/review-human.md"),
         content: format!("CHANGES\n\n- [Important] What: {note}\n\n=== END OF REVIEW ===\n")

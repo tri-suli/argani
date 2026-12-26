@@ -145,6 +145,18 @@ pub(super) struct Plan {
     pub(super) then_refuse: Option<Refusal>,
 }
 
+/// Refuses an action that needs the task to have a stage.
+pub(super) fn readable(task: &FoundTask, current: &Current) -> Result<()> {
+    if let Stage::Error(problem) = &current.stage {
+        return Err(Refusal::Unreadable {
+            task: task.code.clone(),
+            problem: problem.clone(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 /// The content of a file of the task, empty when it is missing or not text.
 pub(super) fn text<'a>(current: &'a Current, name: &str) -> &'a str {
     let content = current.snapshot.files.get(name).and_then(Option::as_deref);

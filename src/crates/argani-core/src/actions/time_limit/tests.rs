@@ -106,6 +106,39 @@ fn changes_no_limit_of_a_project_that_cannot_be_read() {
         task.actions()
             .change_time_limit(&task.task, None, "45m", "why"),
     );
-    assert!(matches!(refused, Refusal::NotAllowed { .. }), "{refused:?}");
+    assert!(matches!(refused, Refusal::Unreadable { .. }), "{refused:?}");
     assert_eq!(task.tree(), before);
+}
+
+#[test]
+fn starts_from_no_limit_while_the_intent_is_a_draft() {
+    let intent = String::from_utf8(low_risk().0.files["intent.md"].clone().unwrap()).unwrap();
+    let draft = intent.replace("approved by argani on 2026-12-04", "draft");
+    assert_ne!(draft, intent);
+    let task = fixture(low_risk().with("intent.md", draft));
+    let refused = refusal(
+        task.actions()
+            .change_time_limit(&task.task, None, "45m", "why"),
+    );
+    assert!(matches!(refused, Refusal::NotAllowed { .. }), "{refused:?}");
+}
+
+#[test]
+fn records_a_change_that_a_stop_left_without_its_file_only_once() {
+    let task = fixture(low_risk());
+    let actions = task.actions();
+    actions
+        .change_time_limit(&task.task, None, "45m", "why")
+        .unwrap();
+    std::fs::remove_file(task.task.folder.join("time-limit.md")).unwrap();
+    actions
+        .change_time_limit(&task.task, None, "45m", "why")
+        .unwrap();
+    let changes = task
+        .history()
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.event, Event::TimeLimitChanged { .. }))
+        .count();
+    assert_eq!(changes, 1);
 }

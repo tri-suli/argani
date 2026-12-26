@@ -66,6 +66,11 @@ pub enum Error {
         origin: String,
     },
     TaskLinkNotFound,
+    /// The part numbers that wait for each other.
+    SplitOrderCycle {
+        task: TaskCode,
+        cycle: Vec<u32>,
+    },
     LedgerUnwritable {
         file: PathBuf,
         source: io::Error,
@@ -113,6 +118,7 @@ impl Error {
             Error::TaskDataInvalid { .. } => Some(key::TASK_DATA_INVALID),
             Error::TaskLinkExists { .. } => Some(key::TASK_LINK_EXISTS),
             Error::TaskLinkNotFound => Some(key::TASK_LINK_NOT_FOUND),
+            Error::SplitOrderCycle { .. } => Some(key::SPLIT_ORDER_CYCLE),
             Error::LedgerUnwritable { .. } => Some(key::LEDGER_UNWRITABLE),
             // The lock layer and the caller report these.
             Error::Lock(_) | Error::Io { .. } => None,

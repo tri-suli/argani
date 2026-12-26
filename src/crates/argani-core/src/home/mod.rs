@@ -7,6 +7,7 @@ mod names;
 mod number;
 mod registry;
 mod slug;
+mod split;
 mod task;
 mod task_data;
 #[cfg(test)]
@@ -20,6 +21,7 @@ pub use error::{Error, RegistryProblem, Result};
 pub use location::{ArganiHome, HomeState, SCHEMA_VERSION};
 pub use registry::{ProjectFile, Resolution};
 pub use slug::title;
+pub use split::{SplitAfter, SplitPart, split_order};
 pub use task::{FoundTask, NewLink, NewTask, PreparedTask, ProjectTasks, TaskCode, TaskFolder};
 pub use task_data::{DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData};
 pub use violation::Violation;

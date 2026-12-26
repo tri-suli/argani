@@ -3,8 +3,6 @@
 mod approval;
 mod direction;
 mod framework;
-#[cfg(test)]
-mod framework_tests;
 mod long;
 pub mod redaction;
 mod spec_check;

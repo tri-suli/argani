@@ -6,9 +6,9 @@ use std::os::unix::fs::PermissionsExt;
 
 use argani_platform::lock::Lock;
 
-use super::framework::{Actions, Error, Refusal, Write};
-use super::testing::{Fixture, fixture, found};
-use super::{Via, long::Effects};
+use super::super::testing::{Fixture, fixture, found};
+use super::super::{Via, long::Effects};
+use super::{Actions, Error, Refusal, Write};
 use crate::home::{self, Event, TaskCode};
 use crate::snapshot::{self, Marker, Status};
 use crate::stage::tests::Folder;

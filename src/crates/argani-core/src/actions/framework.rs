@@ -195,12 +195,7 @@ impl Actions<'_> {
         })
     }
 
-    pub(super) fn apply(
-        &self,
-        task: &FoundTask,
-        task_lock: &LockGuard<'_>,
-        write: Write,
-    ) -> Result<()> {
+    fn apply(&self, task: &FoundTask, task_lock: &LockGuard<'_>, write: Write) -> Result<()> {
         match write {
             Write::Event(event) => History::append(&task.folder, task_lock, self.now, event)?,
             Write::File { name, content } => {
@@ -224,11 +219,7 @@ impl Actions<'_> {
         Ok(())
     }
 
-    pub(super) fn record_stage(
-        &self,
-        task: &FoundTask,
-        task_lock: &LockGuard<'_>,
-    ) -> Result<Stage> {
+    fn record_stage(&self, task: &FoundTask, task_lock: &LockGuard<'_>) -> Result<Stage> {
         let stage = self.current(task)?.stage;
         let column = match stage.column() {
             stage::Column::Intake => Column::Intake,
@@ -250,3 +241,6 @@ impl Actions<'_> {
         Ok(stage)
     }
 }
+
+#[cfg(test)]
+mod tests;

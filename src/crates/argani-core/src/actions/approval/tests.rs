@@ -1,13 +1,23 @@
 use super::super::testing::{Fixture, environment, fixture, fixture_with, refusal};
 use super::*;
+use crate::actions::direction::Target;
 
 const DRAFT: &str = "Status: draft";
 use crate::stage::tests::Folder;
 
+/// Approves the document of the stage with a `PATH` that has only `npm`.
 fn approve(fixture: &Fixture) -> Result<Stage> {
+    let target = match fixture.stage().column() {
+        Column::Intake => Target::Intent,
+        _ => Target::Spec,
+    };
+    approve_document(fixture, target)
+}
+
+fn approve_document(fixture: &Fixture, target: Target) -> Result<Stage> {
     fixture
         .actions()
-        .approve(&fixture.task, None, &environment())
+        .approve(&fixture.task, target, None, &environment())
 }
 
 fn keys(refusal: Refusal) -> Vec<&'static str> {
@@ -161,4 +171,20 @@ fn replaces_the_status_line_of_the_head_and_nothing_that_looks_like_it() {
             "Status: approved by argani on 2026-12-05"
         )
     );
+}
+
+#[test]
+fn approves_only_the_document_that_the_caller_named() {
+    let intent = Folder::intent_approved();
+    let draft = drafted(&intent, "intent.md");
+    for (folder, other) in [
+        (intent.with("intent.md", draft), Target::Spec),
+        (draft_spec(), Target::Intent),
+    ] {
+        let task = fixture(folder);
+        let before = task.tree();
+        let refused = refusal(approve_document(&task, other));
+        assert!(matches!(refused, Refusal::NotAllowed { .. }), "{refused:?}");
+        assert_eq!(task.tree(), before);
+    }
 }

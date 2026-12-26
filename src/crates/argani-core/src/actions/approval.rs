@@ -28,10 +28,12 @@ pub(super) fn approved(content: &str, by: &str, date: &str) -> String {
 }
 
 impl Actions<'_> {
-    /// Marks the intent or spec that waits for its approval as approved by Argani.
+    /// Marks the intent or spec that waits for its approval as approved by Argani; refused when
+    /// the stage waits for the other document.
     pub fn approve(
         &self,
         task: &FoundTask,
+        target: Target,
         session: Option<&SessionId>,
         environment: &Environment<'_>,
     ) -> Result<Stage> {
@@ -41,11 +43,13 @@ impl Actions<'_> {
                 task: task.code.clone(),
                 column,
             };
-            let target = match column {
-                Column::Intake => Target::Intent,
-                Column::Spec => Target::Spec,
-                _ => return Err(refused().into()),
+            let gate = match target {
+                Target::Intent => Column::Intake,
+                Target::Spec => Column::Spec,
             };
+            if column != gate {
+                return Err(refused().into());
+            }
             let name = target.file();
             // shortcut: the `protocol-approval` entry is not written yet, so a declared point
             // (FR-FAC-011) only refuses; open the entry here once it is.

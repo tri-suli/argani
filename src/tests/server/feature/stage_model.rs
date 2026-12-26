@@ -12,9 +12,10 @@ mod state;
 mod steps;
 
 use explore::{ROUND_BOUND, explore};
-use properties::{Bounds, verify};
+use properties::{Bounds, shortest_walk, verify};
 use state::{
-    Condition, Document, Gate, Handover, MAXIMUM_HUMAN_STEPS, RoundKind, Rules, Stage, State,
+    Condition, Document, Findings, Gate, Handover, MAXIMUM_HUMAN_STEPS, RoundKind, Rules, Stage,
+    State, bit,
 };
 use steps::{Answer, RETURN_BOUND, Step, steps};
 
@@ -430,6 +431,70 @@ fn mutant_2_revise_without_its_document_asks_the_answered_entry_again() {
     assert_eq!(found[found.len() - 2..], [NeedsIntentFix, NeedsHuman]);
     let end = last(&states);
     assert!(end.entries().is_empty() && end.spec == Document::Missing);
+}
+
+/// The list of P-10 after `steps` from a new task up to `needs-build`, `build`, and `open-round`.
+fn unhandled_after(steps: &[Step]) -> Findings {
+    let mut path = FRONT.to_vec();
+    path.extend([Step::Build, Step::OpenRound]);
+    path.extend(steps);
+    let state = last(&walk(Rules::TABLE, &path));
+    assert_eq!(state.stage(Rules::TABLE), NeedsSpecCheck);
+    state.unhandled_findings()
+}
+
+// The lists below are written from the examples of PRD-03 section 10.7, because P-10 compares two
+// values that the model derives from the same findings.
+#[test]
+fn a_human_rework_lists_the_changes_of_the_round_before() {
+    assert_eq!(
+        unhandled_after(&[Step::ReviewBad, Step::HumanRework]),
+        Findings {
+            changes: bit(1),
+            failures: 0,
+            notes: 0
+        }
+    );
+}
+
+#[test]
+fn a_second_human_rework_also_lists_the_note_of_the_first() {
+    assert_eq!(
+        unhandled_after(&[Step::ReviewBad, Step::HumanRework, Step::HumanRework]),
+        Findings {
+            changes: bit(1),
+            failures: 0,
+            notes: bit(2)
+        }
+    );
+}
+
+#[test]
+fn a_failed_criterion_is_listed() {
+    assert_eq!(
+        unhandled_after(&[Step::ReviewFail, Step::HumanRework]),
+        Findings {
+            changes: 0,
+            failures: bit(1),
+            notes: 0
+        }
+    );
+}
+
+#[test]
+fn the_reported_cycle_is_the_one_nearest_to_the_first_state() {
+    // 0 -> 1 -> 2 -> 3 -> 1
+    let edges: [&[u32]; 4] = [&[1], &[2], &[3], &[1]];
+    let cycle = (0..edges.len()).find_map(|start| {
+        shortest_walk(
+            start,
+            (),
+            |index| edges[index],
+            |(), _, _| (),
+            |to, ()| to == start,
+        )
+    });
+    assert_eq!(cycle, Some(vec![1, 2, 3, 1]));
 }
 
 // req: FR-QAS-006 AC 3

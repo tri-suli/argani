@@ -6,7 +6,27 @@ mod problem;
 mod rules;
 mod task;
 #[cfg(test)]
+mod documents {
+    mod tests;
+}
+#[cfg(test)]
+mod errors {
+    mod tests;
+}
+#[cfg(test)]
+mod findings {
+    mod tests;
+}
+#[cfg(test)]
+mod rounds {
+    mod tests;
+}
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod waiting {
+    mod tests;
+}
 
 pub use problem::TaskProblem;
 pub use rules::derive;

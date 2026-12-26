@@ -1,0 +1,189 @@
+//! Rules 4 and 8 to 16: the build, the review rounds, and the approval.
+
+use crate::stage::tests::*;
+
+// req: FR-ART-018 AC 1
+#[test]
+fn rule_4_is_done_once_the_approval_is_handed_over() {
+    let approved = Folder::clean().with("decision.md", decision("APPROVE", 1));
+    let done = approved.with("handover.md", handover(1));
+    stage_is(&done, Stage::Done, Column::Done);
+    // Before rule 5: an entry without an answer does not undo a handover.
+    let open = done
+        .clone()
+        .visits(&[visit(1, "agent-failed", None, "argani", "")]);
+    assert_eq!(open.stage(), Stage::Done);
+    // Before rule 6: what an earlier stage would ask for no longer matters.
+    assert_eq!(done.without("intent.md").stage(), Stage::Done);
+}
+
+// req: FR-ART-029 AC 1, FR-ART-029 AC 2, FR-ART-029 AC 12
+#[test]
+fn a_rework_starts_with_a_spec_check_and_ends_with_a_whole_build() {
+    let changes = Folder::built(&[]).reviewed(1, "CHANGES", "PASS");
+    stage_is(&changes, spec_check_of(1, &[]), Column::Build);
+    let early = changes.clone().with("build.md", build(&[1]));
+    assert_eq!(early.stage(), spec_check_of(1, &[]));
+    let checked = changes.checked(1);
+    assert_eq!(checked.stage(), Stage::NeedsRework { round: 1 });
+    let cut = checked.with("build.md", build(&[1]).replace("=== END OF BUILD ===", ""));
+    assert_eq!(cut.stage(), Stage::NeedsRework { round: 1 });
+}
+
+// req: FR-ART-018 AC 1, FR-ART-018 AC 4, FR-ART-018 AC 7
+#[test]
+fn the_third_round_is_only_opened_by_the_human_or_by_drift() {
+    let second = |verdict| {
+        Folder::built(&[1, 2])
+            .reviewed(1, "PASS", "PASS")
+            .noted(2)
+            .checked(2)
+            .reviewed(2, verdict, "PASS")
+    };
+    assert_eq!(second("CHANGES").stage(), round_problems(2, false));
+    assert_eq!(second("PASS").stage(), Stage::NeedsDecision { round: 2 });
+    let noted_only = Folder::built(&[]).reviewed(1, "PASS", "PASS").noted(2);
+    assert_eq!(noted_only.stage(), spec_check_of(2, &[]));
+    // An answered N-2 without a next round matches no rule.
+    let answered = visit(1, "review-rounds-used-up", Some(2), "argani", ANSWERED);
+    let stuck = second("CHANGES").visits(&[answered]);
+    stage_is(
+        &stuck,
+        Stage::Error(TaskProblem::UnknownLayout),
+        Column::NeedsHuman,
+    );
+}
+
+// req: FR-ART-018 AC 8
+#[test]
+fn rule_8_keeps_the_spec_check_ahead_of_the_spec_rules() {
+    let changes = Folder::built(&[]).reviewed(1, "CHANGES", "PASS");
+    stage_is(&changes, spec_check_of(1, &[]), Column::Build);
+    let draft = changes.clone().with("spec.md", spec("draft"));
+    assert_eq!(draft.stage(), spec_check_of(1, &[]));
+    // The spec check changed a method, so the acceptance of round 1 no longer passes.
+    let changed = draft
+        .with("review/round-1/spec-before.md", spec(APPROVED))
+        .with("review/round-1/verification-before.md", verification())
+        .with(
+            "verification.md",
+            verification().replace(
+                "Method: command\nRun: npm test -- contact",
+                "Method: agent-check\nCheck: the form sends\nEvidence: quote",
+            ),
+        );
+    assert_eq!(changed.stage(), spec_check_of(1, &[]));
+    // Without the copy, rule 10 would approve the half-made spec.
+    let uncopied = changed.without("review/round-1/spec-before.md");
+    assert_eq!(uncopied.stage(), Stage::NeedsSpecApproval);
+}
+
+// req: FR-ART-018 AC 1
+#[test]
+fn rule_11_builds_until_the_result_is_ready() {
+    let folder = Folder::spec_approved();
+    stage_is(&folder, Stage::NeedsBuild, Column::Build);
+    let unplanned = folder.with("build.md", build(&[]));
+    assert_eq!(unplanned.stage(), Stage::NeedsBuild);
+    let unbuilt = Folder::built(&[]).without("build.md");
+    assert_eq!(unbuilt.stage(), Stage::NeedsBuild);
+}
+
+// req: FR-ART-018 AC 1
+#[test]
+fn rule_12_reworks_until_the_round_has_its_section() {
+    let checked = Folder::built(&[]).reviewed(1, "CHANGES", "PASS").checked(1);
+    stage_is(&checked, Stage::NeedsRework { round: 1 }, Column::Build);
+    // A section of another round does not count.
+    let other = checked.clone().with("build.md", build(&[2]));
+    assert_eq!(other.stage(), Stage::NeedsRework { round: 1 });
+    let cut = checked
+        .clone()
+        .with("build.md", build(&[1]).replace("=== END OF BUILD ===", ""));
+    assert_eq!(cut.stage(), Stage::NeedsRework { round: 1 });
+    let reworked = checked.with("build.md", build(&[1]));
+    stage_is(&reworked, Stage::NeedsReview { round: 2 }, Column::Review);
+}
+
+// req: FR-ART-018 AC 1, FR-ART-023 AC 6
+#[test]
+fn rule_13_reviews_until_the_round_is_complete() {
+    let built = Folder::built(&[]);
+    stage_is(&built, Stage::NeedsReview { round: 1 }, Column::Review);
+    let first = |folder: Folder| assert_eq!(folder.stage(), Stage::NeedsReview { round: 1 });
+    first(built.clone().opened(1));
+    first(Folder::clean().without("review/round-1/change.diff"));
+    first(Folder::clean().without("review/round-1/checklists.md"));
+    first(Folder::clean().without("review/round-1/review-code.md"));
+    first(Folder::clean().with("review/round-1/review-code.md", "PASS\n"));
+    first(Folder::clean().without("review/round-1/acceptance.md"));
+    let drift = Folder::clean()
+        .with("decision.md", decision("APPROVE", 1))
+        .drifted(2);
+    assert_eq!(drift.stage(), Stage::NeedsReview { round: 2 });
+}
+
+// req: FR-ART-018 AC 1, FR-ART-014 AC 4
+#[test]
+fn rule_14_decides_a_clean_round() {
+    let clean = Folder::clean();
+    stage_is(&clean, Stage::NeedsDecision { round: 1 }, Column::Approve);
+    let broken = clean.clone().with("decision.md", "APPROVE\n");
+    assert_eq!(broken.stage(), Stage::NeedsDecision { round: 1 });
+    let asked_path = "Question: Apakah perubahan migrations/001.sql disetujui?\n\
+        Context: Berkas itu path terlindung. Jawaban selain CANCEL berarti disetujui.";
+    let answered = clean
+        .with("decision.md", decision("ESCALATE", 1))
+        .visits(&[visit(
+            1,
+            "agent-question",
+            Some(1),
+            "decision.md",
+            &asked(asked_path, true),
+        )]);
+    stage_is(
+        &answered,
+        Stage::NeedsDecision { round: 1 },
+        Column::Approve,
+    );
+    // The approver decides again and approves, with the protected path now answered.
+    let approved = answered.with("decision.md", decision("APPROVE", 1));
+    stage_is(
+        &approved,
+        Stage::NeedsHandover { round: 1 },
+        Column::Approve,
+    );
+}
+
+// req: FR-ART-014 AC 1
+#[test]
+fn a_decision_of_an_older_round_is_stale() {
+    let drift = Folder::clean()
+        .with("decision.md", decision("APPROVE", 1))
+        .reviewed(2, "PASS", "PASS")
+        .drifted(2);
+    assert_eq!(drift.stage(), Stage::NeedsDecision { round: 2 });
+}
+
+// req: FR-ART-018 AC 1, FR-ART-023 AC 7
+#[test]
+fn rule_15_hands_over_until_the_handover_is_complete() {
+    let approved = Folder::second_round("PASS", "PASS").with("decision.md", decision("APPROVE", 2));
+    let handover_due = Stage::NeedsHandover { round: 2 };
+    stage_is(&approved, handover_due.clone(), Column::Approve);
+    let stale = approved.clone().with("handover.md", handover(1));
+    assert_eq!(stale.stage(), handover_due);
+    let unfinished = approved.clone().with("handover.md", "Round: 2\n");
+    assert_eq!(unfinished.stage(), handover_due);
+    let done = approved.with("handover.md", handover(2));
+    assert_eq!(done.stage(), Stage::Done);
+}
+
+// req: FR-ART-023 AC 4
+#[test]
+fn a_failed_criterion_of_a_drift_round_is_not_reworked_on_its_own() {
+    let drift = Folder::clean().reviewed(2, "PASS", "FAIL").drifted(2);
+    assert_eq!(drift.stage(), round_problems(2, true));
+}
+
+// Rule 16 is covered by `the_third_round_is_only_opened_by_the_human_or_by_drift`.

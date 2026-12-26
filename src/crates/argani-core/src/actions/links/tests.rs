@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use argani_messages::Language;
+use argani_platform::test_interface::stop_after;
 use serde_json::json;
 
 use super::super::testing::{Fixture, fixture, now, refusal};
@@ -87,6 +88,33 @@ fn adds_a_link_of_a_done_task_once() {
     let same = LinkChange::Retype(LinkKind::Fix);
     assert!(!actions.change_link(&task.task, &same).unwrap());
     assert_eq!(task.tree(), before);
+}
+
+#[test]
+fn records_a_change_stopped_after_any_file_operation_only_once() {
+    let add = LinkChange::Add {
+        origin: origin(),
+        kind: LinkKind::Fix,
+    };
+    let mut without_task_data = 0;
+    for operation in 1.. {
+        let task = linked(done());
+        let actions = task.actions();
+        if stop_after(operation, || actions.change_link(&task.task, &add)).is_some() {
+            break;
+        }
+        if continues(&task).0.is_none() {
+            without_task_data += usize::from(links(&task) == 1);
+            assert!(actions.change_link(&task.task, &add).unwrap());
+        }
+        assert_eq!(links(&task), 1, "after {operation}");
+        assert_eq!(
+            continues(&task),
+            (Some(("WEB-2".to_owned(), LinkKind::Fix)), true)
+        );
+    }
+    // Some stops fell between the history entry and `task.json`.
+    assert!(without_task_data > 0);
 }
 
 #[test]

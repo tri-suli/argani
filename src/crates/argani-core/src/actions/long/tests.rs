@@ -374,6 +374,31 @@ fn refuses_a_session_that_another_one_holds_the_task_against() {
     );
 }
 
+#[test]
+fn keeps_every_old_work_folder_while_a_snapshot_of_a_newer_version_may_need_one() {
+    let fixture = fixture(Folder::spec_approved());
+    let old = fixture.home.root().join(WORK_FOLDERS).join("old");
+    fs::create_dir_all(&old).unwrap();
+    let two_hours_ago = SystemTime::now() - Duration::from_secs(7_200);
+    let age = || {
+        File::open(&old)
+            .unwrap()
+            .set_modified(two_hours_ago)
+            .unwrap()
+    };
+    age();
+    let marker = fixture.home.project_folder("web").join("snapshot.json");
+    fs::write(&marker, r#"{"schemaVersion":2}"#).unwrap();
+
+    fixture.actions().work_folder().unwrap();
+    assert!(old.exists());
+
+    fs::remove_file(&marker).unwrap();
+    age();
+    fixture.actions().work_folder().unwrap();
+    assert!(!old.exists());
+}
+
 // req: FR-ARC-005 AC 8
 #[test]
 fn records_nothing_when_the_work_folder_was_taken_as_stale() {

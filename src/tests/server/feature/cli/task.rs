@@ -246,3 +246,29 @@ fn reads_no_file_for_a_name_that_is_no_artifact() {
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!((exit, key(&value)), (2, "usage"), "{value}");
 }
+
+// req: FR-ART-028 AC 1
+#[test]
+fn tells_the_human_of_their_actions_when_the_spec_is_approved() {
+    let fixture = task_fixture();
+    specified(&fixture, false);
+    let verification = fixture_file("verification/valid-human-action.md");
+    put(&fixture, "verification.md", &verification);
+
+    let (exit, value) = approve(&fixture, "spec");
+
+    assert_eq!(exit, 0, "{value}");
+    let messages = value["messages"].as_array().unwrap();
+    let notice = messages
+        .iter()
+        .find(|message| message["key"] == "human-action-notice");
+    let shown = notice.unwrap_or_else(|| panic!("{value}"))["text"].to_string();
+    for part in ["AC-2", "privileged-access", "revise"] {
+        assert!(shown.contains(part), "{shown}");
+    }
+    assert!(!fixture.task().join("needs-human.md").exists());
+    assert!(read(&fixture, "history.jsonl").contains("human-action-notice"));
+    let (_, board) = fixture.json(&["board"], "");
+    let task = &board["data"]["projects"][0]["tasks"][0];
+    assert_eq!(task["stage"], "needs-build", "{board}");
+}

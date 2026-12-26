@@ -52,6 +52,7 @@ use shape::Shape;
 pub(crate) use approvable::Approval;
 pub use artifact::{Artifact, Gate};
 pub(crate) use artifact::{return_file, round_file};
+pub use records::human_action_list;
 pub use task_folder::{is_binary_written, time_limit, unknown_files};
 pub use template::template;
 

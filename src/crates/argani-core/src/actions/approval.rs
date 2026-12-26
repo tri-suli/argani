@@ -1,12 +1,15 @@
 //! The approval of an intent or a spec by the binary (FR-ART-017). The writer of a document
 //! cannot approve it: only this action writes another status than `draft`.
 
+use argani_messages::key;
+
 use crate::checker::reading;
 use crate::checker::{
     Artifact, Context, DEFAULT_CRITERIA_LIMIT, Environment, Moment, Source, check,
+    human_action_list,
 };
 use crate::factory::SessionId;
-use crate::home::{FoundTask, Timestamp};
+use crate::home::{Event, FoundTask, Timestamp};
 use crate::stage::{Column, Stage};
 
 use super::direction::Target;
@@ -76,11 +79,26 @@ impl Actions<'_> {
             }
             let draft = text(current, name);
             let date = Timestamp::from(self.now()).date();
+            let mut writes = vec![Write::File {
+                name: name.to_owned(),
+                content: approved(draft, "argani", &date).into_bytes(),
+            }];
+            // shortcut: an approval by `APPROVE` gives no notice; add it when the
+            // `protocol-approval` entry is written.
+            if target == Target::Spec {
+                let criteria: Vec<String> = human_action_list(text(current, "verification.md"))
+                    .into_iter()
+                    .map(|(ac, _)| ac)
+                    .collect();
+                if !criteria.is_empty() {
+                    writes.push(Write::Event(Event::Notice {
+                        key: key::HUMAN_ACTION_NOTICE.name().to_owned(),
+                        criteria: Some(criteria),
+                    }));
+                }
+            }
             Ok(Plan {
-                writes: vec![Write::File {
-                    name: name.to_owned(),
-                    content: approved(draft, "argani", &date).into_bytes(),
-                }],
+                writes,
                 ..Plan::default()
             })
         })

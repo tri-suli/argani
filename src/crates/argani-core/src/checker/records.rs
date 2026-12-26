@@ -129,6 +129,21 @@ pub(crate) fn human_criteria(content: &str, wanted: &[u32]) -> (Vec<HumanCriteri
     (criteria, reasons)
 }
 
+/// Each `human-action` criterion of `verification.md` with its `Reason:` and `Steps:`, as the
+/// notice of an approved spec names them (FR-FAC-012).
+pub fn human_action_list(content: &str) -> Vec<(String, String)> {
+    verification::entries(&Document::read(content))
+        .iter()
+        .filter(|entry| entry.method() == Some(Method::HumanAction))
+        .map(|entry| {
+            let value = |key| entry.values(key).first().copied().unwrap_or_default();
+            let ac = format!("AC-{}", entry.number);
+            let detail = format!("{ac} ({}): {}", value("Reason"), value("Steps"));
+            (ac, detail)
+        })
+        .collect()
+}
+
 /// How many criteria of `verification.md` need an action of the human.
 pub(crate) fn human_action_count(content: &str) -> usize {
     verification::entries(&Document::read(content))

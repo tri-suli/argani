@@ -94,7 +94,7 @@ pub(super) fn values<'a>(lines: impl IntoIterator<Item = &'a Line>, key: &str) -
 }
 
 /// Spaces collapsed, so that claims compare as they read.
-pub(super) fn collapsed(claim: &str) -> String {
+pub(crate) fn collapsed(claim: &str) -> String {
     claim.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

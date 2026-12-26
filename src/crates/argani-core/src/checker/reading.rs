@@ -3,7 +3,6 @@
 //!
 //! The content of an Agent's artifact must already have passed the checker: nothing is judged again
 //! here, so an unlawful `Return:` reads as 0 and a criterion with two entries takes the last one.
-#![cfg_attr(not(test), expect(dead_code, reason = "read by the stage derivation"))]
 
 use std::collections::BTreeMap;
 
@@ -153,6 +152,7 @@ pub(crate) fn questions(content: &str) -> Vec<String> {
 }
 
 /// The `Cause:` of `spec-check.md`.
+#[cfg_attr(not(test), expect(dead_code, reason = "read by the factory step"))]
 pub(crate) fn cause(content: &str) -> Option<Cause> {
     spec_check::cause(&Document::read(content))
 }

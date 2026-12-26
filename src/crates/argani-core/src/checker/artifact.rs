@@ -38,13 +38,13 @@ pub(super) fn positive(text: &str) -> Option<u32> {
 }
 
 /// The round folder and the file below it of a `review/round-<N>/...` path.
-pub(super) fn round_file(path: &str) -> Option<(u32, &str)> {
+pub(crate) fn round_file(path: &str) -> Option<(u32, &str)> {
     let (round, file) = path.strip_prefix("review/round-")?.split_once('/')?;
     Some((positive(round)?, file))
 }
 
 /// The gate and number of a `returns/<gate>-<n>.md` path.
-pub(super) fn return_file(path: &str) -> Option<(Gate, u32)> {
+pub(crate) fn return_file(path: &str) -> Option<(Gate, u32)> {
     let (gate, number) = path
         .strip_prefix("returns/")?
         .strip_suffix(".md")?

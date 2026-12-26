@@ -142,15 +142,26 @@ pub fn cause_action(
     fill(cause, values).ok().zip(fill(action, values).ok())
 }
 
-/// The shown form of a refusal: the state and the cause, then the next step (PRD-02 7.2.2).
-pub fn refusal(language: Language, key: Key, values: &[(&str, &str)]) -> Option<String> {
-    let label = |key| match &entry(language, key)?.body {
-        Body::Text { text } => Some(text.as_str()),
+/// A text that is a label, filled.
+pub fn label(language: Language, key: Key, values: &[(&str, &str)]) -> Option<String> {
+    match &entry(language, key)?.body {
+        Body::Text { text } => fill(text, values).ok(),
         _ => None,
-    };
+    }
+}
+
+/// The form shown to a person: the state and the cause, then the next step (PRD-02 7.2.2).
+/// `state` is one of the `state-*` labels.
+pub fn shown(language: Language, state: Key, key: Key, values: &[(&str, &str)]) -> Option<String> {
     let (cause, action) = cause_action(language, key, values)?;
-    let (state, next) = (label(key::STATE_REFUSED)?, label(key::NEXT_STEP_LABEL)?);
+    let state = label(language, state, &[])?;
+    let next = label(language, key::NEXT_STEP_LABEL, &[])?;
     Some(format!("{state}: {cause}\n{next} {action}"))
+}
+
+/// The shown form of a refusal.
+pub fn refusal(language: Language, key: Key, values: &[(&str, &str)]) -> Option<String> {
+    shown(language, key::STATE_REFUSED, key, values)
 }
 
 #[cfg(test)]

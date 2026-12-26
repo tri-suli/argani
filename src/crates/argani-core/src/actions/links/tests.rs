@@ -140,3 +140,35 @@ fn writes_no_detected_link_on_a_closed_task() {
         actions.record_detected_link(&task.task, None, &origin(), LinkKind::Fix, "same page");
     assert!(matches!(refusal(result), Refusal::TaskClosed { .. }));
 }
+
+// req: FR-ART-020 AC 4
+#[test]
+fn changes_the_kind_of_a_link_of_a_cancelled_or_done_task() {
+    let link = serde_json::json!({
+        "code": "WEB-2", "kind": "fix", "detectedBy": "human", "reason": null,
+    });
+    for (folder, expected) in [
+        (
+            Folder::spec_approved().with("cancel.md", "x\n"),
+            Stage::Cancelled,
+        ),
+        (done(), Stage::Done),
+    ] {
+        let task = linked(folder);
+        let data = data("2026-12-02T10:00:00.000Z")
+            .replace("\"continues\":null", &format!("\"continues\":{link}"));
+        task.put("task.json", &data);
+        let before = task.artifacts();
+        let retype = LinkChange::Retype(LinkKind::FollowUp);
+        assert!(task.actions().change_link(&task.task, &retype).unwrap());
+        assert_eq!(task.stage(), expected);
+        let after = task.artifacts();
+        let changed: Vec<_> = after
+            .iter()
+            .filter(|(name, content)| before.get(*name) != Some(*content))
+            .map(|(name, _)| name.file_name().unwrap().to_owned())
+            .collect();
+        assert_eq!(changed, ["task.json"]);
+        assert_eq!(links(&task), 1);
+    }
+}

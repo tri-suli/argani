@@ -218,3 +218,20 @@ fn makes_no_snapshot_for_a_project_with_a_diff_command_or_a_closed_task() {
     ));
     assert_eq!(marker(&closed), None);
 }
+
+// req: FR-ARC-005 AC 5
+#[test]
+fn releases_only_its_own_reservation() {
+    let task = task();
+    reservation(&task, "WEB-2");
+    let other = marker(&task).unwrap();
+    let ours = Marker {
+        task: "WEB-1".to_owned(),
+        ..other.clone()
+    };
+    let actions = task.actions();
+    actions.release(&task.task, &ours).unwrap();
+    assert_eq!(marker(&task), Some(other.clone()));
+    actions.release(&task.task, &other).unwrap();
+    assert_eq!(marker(&task), None);
+}

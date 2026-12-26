@@ -1,18 +1,13 @@
-use super::super::testing::{Fixture, fixture, fixture_with, refusal};
+use super::super::testing::{Fixture, environment, fixture, fixture_with, refusal};
 use super::*;
 
 const DRAFT: &str = "Status: draft";
 use crate::stage::tests::Folder;
 
-/// Approves with a `PATH` that has only `npm`.
 fn approve(fixture: &Fixture) -> Result<Stage> {
-    let environment = Environment {
-        program_exists: &|program| program == "npm",
-        screenshot_tool: true,
-        recorded_criteria: &[],
-        working_file: &|_| None,
-    };
-    fixture.actions().approve(&fixture.task, None, &environment)
+    fixture
+        .actions()
+        .approve(&fixture.task, None, &environment())
 }
 
 fn keys(refusal: Refusal) -> Vec<&'static str> {

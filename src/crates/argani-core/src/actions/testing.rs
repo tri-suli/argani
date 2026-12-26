@@ -8,6 +8,7 @@ use argani_platform::lock::{ActionLocks, Holder};
 use serde_json::json;
 
 use super::{Actions, Error, Refusal};
+use crate::checker::Environment;
 use crate::home::testing::{directory, holder, home, locks, register, tree};
 use crate::home::{ArganiHome, FoundTask, History, TaskCode, TaskSnapshot};
 use crate::stage::tests::Folder;
@@ -24,6 +25,16 @@ pub(super) struct Fixture {
 /// 2026-12-05T10:00:00Z.
 pub(super) fn now() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_796_464_800)
+}
+
+/// A `PATH` that has only `npm`.
+pub(super) fn environment() -> Environment<'static> {
+    Environment {
+        program_exists: &|program| program == "npm",
+        screenshot_tool: true,
+        recorded_criteria: &[],
+        working_file: &|_| None,
+    }
 }
 
 pub(super) fn found(home: &ArganiHome) -> FoundTask {

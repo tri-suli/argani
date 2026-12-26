@@ -1,13 +1,14 @@
 use super::{Answer, AnswerProblem, QuestionReply, Reply};
 use crate::actions::direction::{Target, Via};
 use crate::actions::testing::{
-    Fixture, finishes_in_child, fixture, fixture_with, in_child, refusal,
+    Fixture, environment, finishes_in_child, fixture, fixture_with, in_child, refusal,
 };
 use crate::actions::{Error, Refusal};
 use crate::factory::SessionId;
 use crate::home;
 use crate::stage::tests::{
-    ANSWERED, Folder, QUESTION, decision, handover, human_round, intent, intent_with, returned, visit,
+    ANSWERED, Folder, QUESTION, decision, handover, human_round, intent, intent_with, returned,
+    visit,
 };
 use crate::stage::{Finding, Stage, TaskProblem, Waiting};
 
@@ -127,7 +128,9 @@ fn copies_the_questions_of_an_artifact_into_the_entry_in_the_project_language() 
         "{content}"
     );
     let reply = Reply::Questions(vec![(1, QuestionReply::Choices(vec![2]))]);
-    task.actions().answer(&task.task, &answer(reply)).unwrap();
+    task.actions()
+        .answer(&task.task, &answer(reply), &environment())
+        .unwrap();
     let content = task.read("needs-human.md");
     assert!(
         content.ends_with("2. y\nAnswer: 2\nAnswered: 2026-12-05T10:00:00Z\nVia: cli\n"),
@@ -150,7 +153,11 @@ fn puts_each_answer_below_its_question() {
         (1, QuestionReply::Text("line\n~~~\nmore".to_owned())),
     ];
     task.actions()
-        .answer(&task.task, &answer(Reply::Questions(replies)))
+        .answer(
+            &task.task,
+            &answer(Reply::Questions(replies)),
+            &environment(),
+        )
         .unwrap();
     let content = task.read("needs-human.md");
     assert!(
@@ -171,7 +178,9 @@ fn records_the_handover_of_a_done_answer_before_the_entry() {
         link: Some("https://example.test/mr/12".to_owned()),
         note: Some("Merged by hand.".to_owned()),
     };
-    task.actions().answer(&task.task, &answer(reply)).unwrap();
+    task.actions()
+        .answer(&task.task, &answer(reply), &environment())
+        .unwrap();
     let handover = task.read("handover.md");
     assert!(
         handover.contains(
@@ -200,7 +209,9 @@ fn keeps_the_recorded_steps_of_the_same_round() {
         link: None,
         note: None,
     };
-    task.actions().answer(&task.task, &answer(reply)).unwrap();
+    task.actions()
+        .answer(&task.task, &answer(reply), &environment())
+        .unwrap();
     assert!(
         task.read("handover.md").contains(
             "Method: human\nVia: cli\n\n## merge\nBy: argani\nResult: done\n\nCompleted: "
@@ -216,7 +227,7 @@ fn writes_the_status_of_a_protocol_approval_before_the_entry() {
     ] {
         let task = waiting_step("protocol-approval", stage);
         task.actions()
-            .answer(&task.task, &answer(Reply::Approve))
+            .answer(&task.task, &answer(Reply::Approve), &environment())
             .unwrap();
         assert!(
             task.read(name)
@@ -228,7 +239,7 @@ fn writes_the_status_of_a_protocol_approval_before_the_entry() {
     let task = waiting_step("protocol-approval", "needs-handover");
     let mut before = task.artifacts();
     task.actions()
-        .answer(&task.task, &answer(Reply::Approve))
+        .answer(&task.task, &answer(Reply::Approve), &environment())
         .unwrap();
     let after = task.artifacts();
     before.insert(
@@ -246,7 +257,9 @@ fn records_the_words_that_only_the_entry_keeps() {
         ("project-agent-issue", Reply::Argani, "Answer: ARGANI\n"),
     ] {
         let task = waiting_step(reason, "needs-build");
-        task.actions().answer(&task.task, &answer(reply)).unwrap();
+        task.actions()
+            .answer(&task.task, &answer(reply), &environment())
+            .unwrap();
         assert!(task.read("needs-human.md").contains(line), "{reason}");
     }
 }
@@ -258,7 +271,9 @@ fn records_the_result_of_every_criterion_of_a_human_action() {
         results: vec![(2, false)],
         note: Some("Answers 502.".to_owned()),
     };
-    task.actions().answer(&task.task, &answer(reply)).unwrap();
+    task.actions()
+        .answer(&task.task, &answer(reply), &environment())
+        .unwrap();
     assert!(
         task.read("needs-human.md")
             .contains("Answer: AC-2 FAIL\n~~~text\nAnswers 502.\n~~~\nAnswered: ")
@@ -271,7 +286,7 @@ fn cancels_through_an_answer_before_the_entry() {
     let task = waiting(rounds_used_up());
     let stage = task
         .actions()
-        .answer(&task.task, &answer(Reply::Cancel))
+        .answer(&task.task, &answer(Reply::Cancel), &environment())
         .unwrap();
     assert_eq!(stage, Stage::Cancelled);
     assert!(task.read("cancel.md").contains("Via: cli\n"));
@@ -279,7 +294,11 @@ fn cancels_through_an_answer_before_the_entry() {
         task.read("needs-human.md")
             .ends_with("Answer: CANCEL\nAnswered: 2026-12-05T10:00:00Z\nVia: cli\n")
     );
-    let refused = refusal(task.actions().answer(&task.task, &answer(Reply::Cancel)));
+    let refused = refusal(task.actions().answer(
+        &task.task,
+        &answer(Reply::Cancel),
+        &environment(),
+    ));
     assert!(matches!(
         refused,
         Refusal::TaskClosed {
@@ -313,7 +332,10 @@ fn writes_the_review_of_the_human_for_the_round_after_the_entry() {
             "review/round-3/review-human.md",
             "CHANGES\n=== END OF REVIEW ===\n",
         );
-        let stage = task.actions().answer(&task.task, &answer(note())).unwrap();
+        let stage = task
+            .actions()
+            .answer(&task.task, &answer(note()), &environment())
+            .unwrap();
         assert!(
             !matches!(stage, Stage::Error(_) | Stage::NeedsHuman(_)),
             "{stage:?}"
@@ -330,7 +352,9 @@ fn writes_the_review_of_the_human_for_the_round_after_the_entry() {
 fn keeps_a_note_that_only_the_entry_takes() {
     for folder in [repeated_drift(), returns_used_up()] {
         let task = waiting(folder);
-        task.actions().answer(&task.task, &answer(note())).unwrap();
+        task.actions()
+            .answer(&task.task, &answer(note()), &environment())
+            .unwrap();
         assert!(!task.has("review/round-4/review-human.md"));
         assert!(
             task.read("needs-human.md")
@@ -342,7 +366,10 @@ fn keeps_a_note_that_only_the_entry_takes() {
 #[test]
 fn refuses_an_answer_that_the_human_could_not_have_seen_a_question_for() {
     let task = fixture(rounds_used_up());
-    let refused = refusal(task.actions().answer(&task.task, &answer(note())));
+    let refused = refusal(
+        task.actions()
+            .answer(&task.task, &answer(note()), &environment()),
+    );
     assert!(matches!(refused, Refusal::NotWaiting { .. }), "{refused:?}");
     assert!(task.has("needs-human.md"));
     assert!(!task.has("review/round-3"));
@@ -350,13 +377,16 @@ fn refuses_an_answer_that_the_human_could_not_have_seen_a_question_for() {
     let before = task.artifacts();
     let mut other = answer(note());
     other.visit = Some(2);
-    let refused = refusal(task.actions().answer(&task.task, &other));
+    let refused = refusal(task.actions().answer(&task.task, &other, &environment()));
     assert!(matches!(refused, Refusal::NotWaiting { .. }));
     assert_eq!(task.artifacts(), before);
 
     let entry = visit(1, "agent-failed", None, "argani", ANSWERED);
     let task = fixture(Folder::clean().visits(&[entry]));
-    let refused = refusal(task.actions().answer(&task.task, &answer(Reply::Retry)));
+    let refused = refusal(
+        task.actions()
+            .answer(&task.task, &answer(Reply::Retry), &environment()),
+    );
     assert!(matches!(refused, Refusal::NotWaiting { .. }));
 }
 
@@ -418,7 +448,11 @@ fn refuses_an_answer_that_does_not_fit_the_entry_and_writes_nothing() {
     ] {
         let task = waiting(folder);
         let before = task.tree();
-        let refused = refusal(task.actions().answer(&task.task, &answer(reply.clone())));
+        let refused = refusal(task.actions().answer(
+            &task.task,
+            &answer(reply.clone()),
+            &environment(),
+        ));
         assert!(
             matches!(refused, Refusal::AnswerInvalid { problem: found, .. } if found == problem),
             "{reply:?}: {refused:?}"
@@ -437,7 +471,10 @@ fn sends_a_rejected_drift_round_back_with_the_note_of_the_human() {
         "{content}"
     );
     assert!(content.contains("\nRound: 2\n"), "{content}");
-    let stage = task.actions().answer(&task.task, &answer(note())).unwrap();
+    let stage = task
+        .actions()
+        .answer(&task.task, &answer(note()), &environment())
+        .unwrap();
     let Stage::NeedsSpecCheck { outstanding, .. } = &stage else {
         panic!("{stage:?}");
     };
@@ -480,7 +517,9 @@ fn records_the_questions_of_an_escalation_once() {
         (number, reply)
     });
     let reply = Reply::Questions(replies.collect());
-    task.actions().answer(&task.task, &answer(reply)).unwrap();
+    task.actions()
+        .answer(&task.task, &answer(reply), &environment())
+        .unwrap();
     let before = task.artifacts();
     for _ in 0..2 {
         let stage = task.actions().sync(&task.task, None).unwrap();
@@ -506,7 +545,9 @@ fn answers_in_a_child_process() {
         } else {
             Reply::Note("Fix the form.".to_owned())
         };
-        actions.answer(task, &answer(reply)).unwrap();
+        actions
+            .answer(task, &answer(reply), &environment())
+            .unwrap();
     });
 }
 
@@ -552,7 +593,7 @@ fn finishes_an_answer_stopped_after_any_file_operation() {
             let open = !task.read("needs-human.md").contains("Answered:");
             if open && stage != Stage::Cancelled {
                 task.actions()
-                    .answer(&task.task, &answer(reply.clone()))
+                    .answer(&task.task, &answer(reply.clone()), &environment())
                     .unwrap();
             }
             let stage = task.stage();
@@ -615,7 +656,9 @@ fn stage_reads_an_entry_as_answered_whatever_fences_the_note_holds() {
         } else {
             Reply::Note(text.to_owned())
         };
-        task.actions().answer(&task.task, &answer(reply)).unwrap();
+        task.actions()
+            .answer(&task.task, &answer(reply), &environment())
+            .unwrap();
         let stage = task.stage();
         assert!(
             !matches!(stage, Stage::NeedsHuman(_) | Stage::Error(_)),
@@ -649,7 +692,11 @@ fn refuses_every_answer_of_a_task_that_cannot_be_read_and_writes_nothing() {
         }
         break_configuration(&task);
         let before = task.tree();
-        let refused = refusal(task.actions().answer(&task.task, &answer(reply.clone())));
+        let refused = refusal(task.actions().answer(
+            &task.task,
+            &answer(reply.clone()),
+            &environment(),
+        ));
         assert_eq!(
             refused,
             Refusal::Unreadable {
@@ -671,7 +718,11 @@ fn lets_only_done_finish_a_done_answer_that_stopped_before_its_entry() {
         let task = fixture(folder.clone());
         assert_eq!(task.stage(), Stage::Done);
         let before = task.tree();
-        let refused = refusal(task.actions().answer(&task.task, &answer(reply.clone())));
+        let refused = refusal(task.actions().answer(
+            &task.task,
+            &answer(reply.clone()),
+            &environment(),
+        ));
         assert!(
             matches!(refused, Refusal::TaskClosed { .. }),
             "{reply:?}: {refused:?}"
@@ -687,14 +738,19 @@ fn reads_the_choices_of_a_question_outside_its_code_blocks() {
     let task = waiting(Folder::new().with("intent.md", intent_with("draft", "", questions)));
     for chosen in [vec![3], vec![1, 2]] {
         let reply = Reply::Questions(vec![(1, QuestionReply::Choices(chosen))]);
-        let refused = refusal(task.actions().answer(&task.task, &answer(reply)));
+        let refused = refusal(
+            task.actions()
+                .answer(&task.task, &answer(reply), &environment()),
+        );
         assert!(
             matches!(refused, Refusal::AnswerInvalid { .. }),
             "{refused:?}"
         );
     }
     let reply = Reply::Questions(vec![(1, QuestionReply::Choices(vec![2]))]);
-    task.actions().answer(&task.task, &answer(reply)).unwrap();
+    task.actions()
+        .answer(&task.task, &answer(reply), &environment())
+        .unwrap();
 }
 
 #[test]
@@ -706,7 +762,10 @@ fn refuses_a_handover_link_that_is_not_one_word() {
             link: Some(link.to_owned()),
             note: None,
         };
-        let refused = refusal(task.actions().answer(&task.task, &answer(reply)));
+        let refused = refusal(
+            task.actions()
+                .answer(&task.task, &answer(reply), &environment()),
+        );
         assert_eq!(
             refused,
             Refusal::AnswerInvalid {
@@ -716,5 +775,22 @@ fn refuses_a_handover_link_that_is_not_one_word() {
             "{link:?}"
         );
         assert_eq!(task.tree(), before);
+    }
+}
+
+#[test]
+fn approves_no_document_that_breaks_a_rule_and_leaves_the_entry_open() {
+    for (stage, name) in [
+        ("needs-intent-approval", "intent.md"),
+        ("needs-spec-approval", "spec.md"),
+    ] {
+        let task = waiting_step("protocol-approval", stage);
+        let broken = task.read(name).replace("=== END OF ", "=== CUT ");
+        task.put(name, &broken);
+        let before = task.tree();
+        let reply = answer(Reply::Approve);
+        let refused = refusal(task.actions().answer(&task.task, &reply, &environment()));
+        assert!(matches!(refused, Refusal::Violations(_)), "{refused:?}");
+        assert_eq!(task.tree(), before, "{name}");
     }
 }

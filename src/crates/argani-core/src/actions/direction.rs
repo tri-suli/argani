@@ -31,6 +31,14 @@ pub enum Target {
 }
 
 impl Target {
+    /// The file of the document.
+    pub(super) fn file(self) -> &'static str {
+        match self {
+            Self::Intent => "intent.md",
+            Self::Spec => "spec.md",
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Intent => "intent",

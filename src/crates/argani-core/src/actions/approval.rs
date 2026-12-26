@@ -9,6 +9,7 @@ use crate::factory::SessionId;
 use crate::home::{FoundTask, Timestamp};
 use crate::stage::{Column, Stage};
 
+use super::direction::Target;
 use super::framework::{Actions, Current, Plan, Refusal, Result, Write, text};
 
 /// `content` with the status line of its head saying who approved it and when.
@@ -40,11 +41,12 @@ impl Actions<'_> {
                 task: task.code.clone(),
                 column,
             };
-            let (name, artifacts): (_, &[Artifact]) = match column {
-                Column::Intake => ("intent.md", &[Artifact::Intent]),
-                Column::Spec => ("spec.md", &[Artifact::Spec, Artifact::Verification]),
+            let target = match column {
+                Column::Intake => Target::Intent,
+                Column::Spec => Target::Spec,
                 _ => return Err(refused().into()),
             };
+            let name = target.file();
             // shortcut: the `protocol-approval` entry is not written yet, so a declared point
             // (FR-FAC-011) only refuses; open the entry here once it is.
             let declared = current
@@ -60,10 +62,7 @@ impl Actions<'_> {
                 return Err(refused().into());
             }
             // Before the stage is looked at, so that a rule that the stage also checks is named.
-            let violations = violations(current, artifacts, environment);
-            if !violations.is_empty() {
-                return Err(Refusal::Violations(violations).into());
-            }
+            check_documents(current, target, environment)?;
             let waiting = matches!(
                 current.stage,
                 Stage::NeedsIntentApproval | Stage::NeedsSpecApproval
@@ -84,12 +83,16 @@ impl Actions<'_> {
     }
 }
 
-/// What the documents of one gate break when an action is about to accept them.
-fn violations(
+/// Refuses when an action is about to accept the documents of `target` and they break a rule.
+pub(super) fn check_documents(
     current: &Current,
-    artifacts: &[Artifact],
+    target: Target,
     environment: &Environment<'_>,
-) -> Vec<crate::checker::Violation> {
+) -> std::result::Result<(), Refusal> {
+    let artifacts: &[Artifact] = match target {
+        Target::Intent => &[Artifact::Intent],
+        Target::Spec => &[Artifact::Spec, Artifact::Verification],
+    };
     let files = &current.snapshot.files;
     let text = |name| text(current, name);
     let names: Vec<&str> = files.keys().map(String::as_str).collect();
@@ -109,14 +112,19 @@ fn violations(
         evidence: &[],
         answers: &[],
     };
-    artifacts
+    let violations: Vec<_> = artifacts
         .iter()
         .flat_map(|artifact| {
             let content = files.get(&artifact.path()).and_then(Option::as_deref);
             let source = content.map_or(Source::Missing, Source::Bytes);
             check(artifact, source, &context, Moment::Action(environment))
         })
-        .collect()
+        .collect();
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(Refusal::Violations(violations))
+    }
 }
 
 #[cfg(test)]

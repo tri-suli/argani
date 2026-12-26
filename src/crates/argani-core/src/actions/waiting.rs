@@ -1,13 +1,14 @@
 //! The sync action, which records what a task waits for from the human, and the answer action
 //! (FR-ART-018, FR-ART-023, PRD-03 10.7.2, PRD-04 10.7.2).
 
+use crate::checker::Environment;
 use crate::checker::reading::{self, Visit};
 use crate::factory::SessionId;
 use crate::home::{FoundTask, Timestamp};
 use crate::stage::{Stage, Waiting};
 
-use super::approval::approved;
-use super::direction::{Via, cancellation, open};
+use super::approval::{approved, check_documents};
+use super::direction::{Target, Via, cancellation, open};
 use super::framework::{Actions, Current, Plan, Refusal, Result, Write, fenced, text};
 use super::spec_check::copies;
 
@@ -228,6 +229,16 @@ fn answered(content: &str, answers: &[String], end: &str) -> String {
     found + end
 }
 
+/// The document that the approval of the pending `stage` approves; `None` for the handover, which
+/// the entry itself approves.
+fn approval_target(stage: &str) -> Option<Target> {
+    match stage {
+        "needs-intent-approval" => Some(Target::Intent),
+        "needs-spec-approval" => Some(Target::Spec),
+        _ => None,
+    }
+}
+
 /// The writes that an answer makes besides the entry, which comes after them.
 fn effects(
     actions: &Actions<'_>,
@@ -254,12 +265,10 @@ fn effects(
             vec![super::direction::human_review(round, note)]
         }
         Reply::Approve => {
-            let name = match visit.stage.as_str() {
-                "needs-intent-approval" => "intent.md",
-                "needs-spec-approval" => "spec.md",
-                // The handover is approved by the entry itself.
-                _ => return Vec::new(),
+            let Some(target) = approval_target(&visit.stage) else {
+                return Vec::new();
             };
+            let name = target.file();
             let document = approved(text(current, name), "human", &timestamp.date());
             vec![file(name.to_owned(), document)]
         }
@@ -331,7 +340,12 @@ impl Actions<'_> {
     }
 
     /// Records the answer to the open entry: its effect first, the entry last.
-    pub fn answer(&self, task: &FoundTask, answer: &Answer) -> Result<Stage> {
+    pub fn answer(
+        &self,
+        task: &FoundTask,
+        answer: &Answer,
+        environment: &Environment<'_>,
+    ) -> Result<Stage> {
         self.write_task(task, |current| {
             if let Stage::Error(problem) = &current.stage {
                 return Err(Refusal::Unreadable {
@@ -382,6 +396,11 @@ impl Actions<'_> {
                 timestamp.to_seconds(),
                 answer.via.name()
             );
+            if matches!(answer.reply, Reply::Approve)
+                && let Some(target) = approval_target(&visit.stage)
+            {
+                check_documents(current, target, environment)?;
+            }
             let mut writes = effects(self, task, current, &visit, answer);
             writes.push(Write::File {
                 name: NEEDS_HUMAN.to_owned(),

@@ -23,6 +23,8 @@ use argani_core::{index, ledger};
 use argani_platform::lock::{ActionLocks, Holder, Lock};
 use serde_json::{Map, Value, json};
 
+/// Where the recorder of the platform writes, below the root.
+const ACCESS_LOG: &str = "access.jsonl";
 const PROCESSES: usize = 8;
 const ROOT: &str = "CONCURRENCY_ROOT";
 const PROCESS: &str = "CONCURRENCY_PROCESS";
@@ -54,6 +56,7 @@ fn argani(root: &Path, arguments: &[&str]) -> Command {
         .args(arguments)
         .env("ARGANI_HOME", root.join("home"))
         .env("HOME", root)
+        .env("ARGANI_TEST_ACCESS_LOG", root.join(ACCESS_LOG))
         .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -384,6 +387,45 @@ fn records(home: &ArganiHome, tasks: &[FoundTask]) -> BTreeMap<PathBuf, Option<V
         .collect()
 }
 
+/// Replays what the recorder saw of every process: a lock is taken only while no lock of the
+/// same or a later level is held (the table of FR-ARC-007), in each of the four actions that
+/// take two or share the second.
+fn check_lock_order(root: &Path) {
+    let level = |lock: &str| match lock.split(' ').next() {
+        Some("Task") => Some(1),
+        Some("Project") => Some(2),
+        Some("Registry") => Some(3),
+        _ => None,
+    };
+    let mut held: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+    let mut taken = BTreeSet::new();
+    for line in lines(&root.join(ACCESS_LOG)) {
+        let Some(level) = level(line["subject"].as_str().unwrap()) else {
+            continue;
+        };
+        let held = held.entry(line["pid"].as_u64().unwrap()).or_default();
+        match line["kind"].as_str().unwrap() {
+            "lock" => {
+                assert!(held.iter().all(|&other| other < level), "{line} {held:?}");
+                let action = line["action"].as_str().unwrap().to_owned();
+                taken.insert((action, held.last().copied(), level));
+                held.push(level);
+            }
+            "unlock" => held.retain(|&other| other != level),
+            _ => {}
+        }
+    }
+    for (action, after) in [
+        ("factory split", Some(1)),
+        ("task command", Some(1)),
+        ("task create-snapshot", Some(1)),
+        ("concurrency test", None),
+    ] {
+        let wanted = (action.to_owned(), after, 2);
+        assert!(taken.contains(&wanted), "{wanted:?}: {taken:?}");
+    }
+}
+
 fn run(actions: usize, events: usize) {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().canonicalize().unwrap();
@@ -410,6 +452,7 @@ fn run(actions: usize, events: usize) {
                 .env(ROOT, &root)
                 .env(PROCESS, number.to_string())
                 .env(ACTIONS, actions.to_string())
+                .env("ARGANI_TEST_ACCESS_LOG", root.join(ACCESS_LOG))
                 .stdout(Stdio::null())
                 .spawn()
                 .unwrap()
@@ -496,6 +539,7 @@ fn run(actions: usize, events: usize) {
     }
 
     println!("lock-timeout: {}", of("lock-timeout").count());
+    check_lock_order(&root);
 
     // The event log holds every line of the actions, whole.
     let mut written = 0;
@@ -575,6 +619,7 @@ fn run(actions: usize, events: usize) {
     }
 }
 
+// req: FR-BRD-025 AC 4
 #[test]
 fn keeps_the_home_whole_under_eight_processes() {
     run(100, 20);

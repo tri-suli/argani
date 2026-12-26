@@ -44,11 +44,15 @@ pub fn open_append_unlinked(path: &Path) -> io::Result<File> {
 
 /// Whether the owner is this user and nobody else has any right.
 pub fn is_private_to_user(metadata: &Metadata) -> bool {
-    metadata.uid() == rustix::process::getuid().as_raw() && metadata.mode() & 0o077 == 0
+    metadata.uid() == user_id() && metadata.mode() & 0o077 == 0
 }
 
 /// The number of the account that runs this process.
 pub fn user_id() -> u32 {
+    #[cfg(debug_assertions)]
+    if let Some(number) = crate::test_interface::user_id() {
+        return number;
+    }
     rustix::process::getuid().as_raw()
 }
 
@@ -62,13 +66,38 @@ pub fn sync_to_disk(file: &File) -> io::Result<()> {
 pub fn is_network_file_system(path: &Path) -> io::Result<bool> {
     /// NFS, SMB, SMB2, CIFS, and FUSE.
     const MAGIC: [u32; 5] = [0x6969, 0x517B, 0xFE53_4D42, 0xFF53_4D42, 0x6573_5546];
+    Ok(MAGIC.contains(&file_system_type(path)?))
+}
+
+#[cfg(target_os = "linux")]
+fn file_system_type(path: &Path) -> io::Result<u32> {
+    #[cfg(debug_assertions)]
+    {
+        crate::test_interface::accessed("statfs", &path.to_string_lossy(), None);
+        match crate::test_interface::file_system().as_deref() {
+            Some("nfs") => return Ok(0x6969),
+            Some("ext4") => return Ok(0xEF53),
+            Some("unknown") => return Ok(0x1234_5678),
+            Some(_) => return Err(io::ErrorKind::Unsupported.into()),
+            None => {}
+        }
+    }
     // The width of the field differs between architectures; every magic number fits 32 bits.
-    Ok(MAGIC.contains(&(rustix::fs::statfs(path)?.f_type as u32)))
+    Ok(rustix::fs::statfs(path)?.f_type as u32)
 }
 
 /// Whether `path` is on a network or FUSE file system, by the type name that `statfs` reports.
 #[cfg(not(target_os = "linux"))]
 pub fn is_network_file_system(path: &Path) -> io::Result<bool> {
+    #[cfg(debug_assertions)]
+    {
+        crate::test_interface::accessed("statfs", &path.to_string_lossy(), None);
+        match crate::test_interface::file_system().as_deref() {
+            Some("failure") => return Err(io::ErrorKind::Unsupported.into()),
+            Some(kind) => return Ok(kind == "nfs"),
+            None => {}
+        }
+    }
     let name: Vec<u8> = rustix::fs::statfs(path)?
         .f_fstypename
         .iter()

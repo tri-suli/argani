@@ -1109,6 +1109,8 @@ fn judges_an_input_with_half_a_character_in_a_text() {
     }
 }
 
+#[path = "hook/access.rs"]
+mod access;
 #[path = "hook/events.rs"]
 mod events;
 #[path = "hook/legacy.rs"]

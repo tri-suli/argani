@@ -21,6 +21,13 @@ const CLOCK_FILE: &str = "ARGANI_TEST_CLOCK_FILE";
 const RUNNER_LOG: &str = "ARGANI_TEST_RUNNER_LOG";
 /// `core`, `hook-before-normalize`, or `hook-after-normalize`: the process panics there.
 const PANIC_AT: &str = "ARGANI_TEST_PANIC_AT";
+/// Path of the file that gets one JSON line for every lock file that is opened, taken, or let
+/// go, and for every question about the type of a file system.
+const ACCESS_LOG: &str = "ARGANI_TEST_ACCESS_LOG";
+/// `nfs`, `ext4`, `unknown`, or `failure`: the answer about every file system.
+const FILE_SYSTEM: &str = "ARGANI_TEST_FILE_SYSTEM";
+/// The number that this process takes for that of its account.
+const USER_ID: &str = "ARGANI_TEST_USER_ID";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Step {
@@ -93,16 +100,38 @@ pub(crate) fn started(command: &Command) {
         "directory": command.get_current_dir().map(|folder| text(folder.as_os_str())),
         "parent": std::process::id(),
     });
+    record_line(&log, &line);
+}
+
+/// Adds one line to the log of `ARGANI_TEST_ACCESS_LOG`, for the recorder of the tests.
+pub(crate) fn accessed(kind: &str, subject: &str, action: Option<&str>) {
+    let Some(log) = std::env::var_os(ACCESS_LOG) else {
+        return;
+    };
+    let line = serde_json::json!({"kind": kind, "subject": subject, "action": action,
+        "pid": std::process::id()});
+    record_line(&log, &line);
+}
+
+fn record_line(log: &OsStr, line: &serde_json::Value) {
     // One write, so that lines of parallel processes do not mix. Not a counted file operation.
     let written = OpenOptions::new()
         .append(true)
         .create(true)
-        .open(&log)
+        .open(log)
         .and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
-    // A record that is lost would let a forbidden program pass.
+    // A record that is lost would let what is forbidden pass.
     if written.is_err() {
-        stop(&log);
+        stop(log);
     }
+}
+
+pub(crate) fn file_system() -> Option<String> {
+    std::env::var(FILE_SYSTEM).ok()
+}
+
+pub(crate) fn user_id() -> Option<u32> {
+    std::env::var(USER_ID).ok()?.parse().ok()
 }
 
 pub(crate) fn completed(operation: Operation, path: &Path) {

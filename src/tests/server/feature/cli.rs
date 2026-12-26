@@ -16,6 +16,8 @@ use serde_json::{Value, json};
 #[allow(dead_code)]
 #[path = "../../../app/cli/arguments.rs"]
 mod arguments;
+#[path = "cli/access.rs"]
+mod cli_access;
 #[path = "cli/actions.rs"]
 mod cli_actions;
 #[path = "cli/answer.rs"]

@@ -143,6 +143,8 @@ impl Drop for LockGuard<'_> {
         // Closing releases too, but a child being started elsewhere can keep the descriptor
         // open until its exec. On failure the close still releases.
         let _ = self.file.unlock();
+        #[cfg(debug_assertions)]
+        crate::test_interface::accessed("unlock", &format!("{:?}", self.lock), None);
         let mut held = self.held.borrow_mut();
         if let Some(index) = held.iter().position(|level| *level == self.level) {
             held.remove(index);
@@ -206,6 +208,8 @@ impl ActionLocks {
 
     /// Checks the order, then opens a new file description. std opens it close-on-exec.
     fn open(&self, lock: &Lock) -> Result<(File, PathBuf), LockError> {
+        #[cfg(debug_assertions)]
+        crate::test_interface::accessed("lock-open", &format!("{lock:?}"), None);
         let level = lock.level();
         let allowed = match level {
             Level::Marker => true,
@@ -258,6 +262,8 @@ impl ActionLocks {
                 source,
             })?;
         completed(Operation::Write, path);
+        #[cfg(debug_assertions)]
+        crate::test_interface::accessed("lock", &format!("{lock:?}"), Some(&holder.action));
         let level = lock.level();
         if level != Level::Marker {
             self.held.borrow_mut().push(level);

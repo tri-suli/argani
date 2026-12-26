@@ -1286,3 +1286,20 @@ fn warns_about_a_rating_file_that_cannot_be_read() {
     );
 }
 
+#[test]
+fn warns_about_a_related_project_whose_tasks_cannot_be_listed() {
+    let fixture = Fixture::new();
+    fixture.task("api", "09-a", &Folder::new());
+    let tasks = fixture.home.tasks_folder("api");
+    set_mode(&tasks, 0o000);
+
+    let found = issues(&fixture, &web(&fixture));
+
+    set_mode(&tasks, 0o700);
+    assert!(found.projects.is_empty());
+    let detail = json!({"project": "api"});
+    assert_eq!(
+        found.warnings,
+        [Warning::new("related-project-unreadable", detail)]
+    );
+}

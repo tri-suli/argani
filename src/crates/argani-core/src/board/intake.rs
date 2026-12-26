@@ -9,7 +9,7 @@ use argani_messages::Language;
 use serde_json::json;
 
 use super::task::Task;
-use super::{Warning, project_board, strings};
+use super::{TASKS_UNREADABLE, Warning, project_board, strings};
 use crate::home::{ArganiHome, Column, LinkKind, Project, Result, Timestamp};
 use crate::snapshot::changed_paths;
 
@@ -77,14 +77,20 @@ pub fn known_issues(
         let file = files
             .iter()
             .find(|file| file.folder == name && file.project.is_ok());
-        let Some(file) = file else {
+        let board = file
+            .map(|file| project_board(home, file, now, language))
+            .filter(|board| {
+                let mut warnings = board.warnings.iter();
+                warnings.all(|warning| warning.key != TASKS_UNREADABLE)
+            });
+        let Some(board) = board else {
             // The catalog has no text for `{problem}`.
             let detail = json!({"project": name});
             let key = argani_messages::key::RELATED_PROJECT_UNREADABLE.name();
             found.warnings.push(Warning::new(key, detail));
             continue;
         };
-        let mut issues: Vec<KnownIssue> = project_board(home, file, now, language)
+        let mut issues: Vec<KnownIssue> = board
             .tasks
             .into_iter()
             .filter(is_issue)

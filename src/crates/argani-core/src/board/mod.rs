@@ -34,6 +34,9 @@ use crate::home::{
 };
 use crate::stage::{Column, cause_action};
 
+/// The warning of a project whose `tasks/` cannot be listed.
+const TASKS_UNREADABLE: &str = "tasks-unreadable";
+
 const COLUMNS: [Column; 7] = [
     Column::Intake,
     Column::Spec,
@@ -173,7 +176,7 @@ fn project_board(
     let mut warnings = Vec::new();
     let mut folders = home.task_folders(&file.folder).unwrap_or_else(|_| {
         let folder = home.tasks_folder(&file.folder);
-        warnings.push(Warning::new("tasks-unreadable", json!(folder)));
+        warnings.push(Warning::new(TASKS_UNREADABLE, json!(folder)));
         Vec::new()
     });
     folders.sort_by_key(|folder| (folder.number.is_none(), folder.number));

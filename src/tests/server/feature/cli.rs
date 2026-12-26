@@ -1538,8 +1538,10 @@ fn does_not_take_a_directory_that_two_projects_claim_for_a_new_one() {
     let fixture = Fixture::new();
     let web = fixture.root.join("web");
     fixture.project("api", "API", &web);
+    // Taken for a new directory, these would be refused for the name instead.
+    let answers = json!({"name": "web", "verifyCommand": "make"});
 
-    let (exit, value) = register(&fixture, &web, &json!({"name": "web"}));
+    let (exit, value) = register(&fixture, &web, &answers);
 
     assert_eq!((exit, key(&value)), (3, "registry-inconsistent"), "{value}");
 }

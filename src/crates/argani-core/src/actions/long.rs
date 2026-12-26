@@ -19,7 +19,7 @@ use crate::stage::Stage;
 
 use super::framework::{Actions, Current, Plan, Refusal, Result, Write};
 
-const WORK_FOLDERS: &str = "tmp";
+pub(super) const WORK_FOLDERS: &str = "tmp";
 
 /// Whether the work changes something that dropping its result does not undo.
 pub(super) enum Effects {

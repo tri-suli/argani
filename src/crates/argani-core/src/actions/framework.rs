@@ -17,10 +17,12 @@ use crate::home::{
     self, ArganiHome, Column, Event, FoundTask, History, Project, TaskCode, TaskSnapshot,
 };
 use crate::ledger;
-use crate::snapshot::{self, Marker};
+use crate::snapshot::{self, Marker, Status};
 use crate::stage::{self, Stage, TaskProblem};
 
+use super::aftermath::Discarded;
 use super::journal::Pending;
+use super::long::WORK_FOLDERS;
 use super::waiting::AnswerProblem;
 
 /// What a write action works with. `holder` describes it to who waits for its locks.
@@ -216,6 +218,7 @@ impl Actions<'_> {
             None
         };
         ledger::ensure_writable(self.home)?;
+        self.pending.wrote.set(true);
         for write in plan.writes {
             self.apply(task, &task_lock, write)?;
         }
@@ -227,6 +230,16 @@ impl Actions<'_> {
                 && marker.task == owner
             {
                 snapshot::remove(&project_folder, project_lock)?;
+                let mut discarded = self.pending.discarded.borrow_mut();
+                discarded.push(Discarded::Trash(project_folder.clone()));
+                let work = marker
+                    .work_dir
+                    .filter(|_| marker.status == Status::Reserved);
+                discarded.extend(
+                    work.map(|work| {
+                        Discarded::Work(self.home.root().join(WORK_FOLDERS).join(work))
+                    }),
+                );
             }
         }
         let stage = self.record_stage(task, &task_lock)?;
@@ -243,9 +256,6 @@ impl Actions<'_> {
         self.record_journal(task, &stage, &task_lock)?;
         drop(project_lock);
         drop(task_lock);
-        if plan.closes_task {
-            snapshot::empty_trash(&project_folder);
-        }
         match plan.then_refuse {
             Some(refusal) => Err(refusal.into()),
             None => Ok(stage),

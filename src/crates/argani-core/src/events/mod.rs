@@ -2,8 +2,11 @@
 //! call and no lock, without file content or command output.
 
 mod hooks;
+mod summary;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use summary::counts;
 
 pub use hooks::{
     AgentEnd, AgentEvent, EventTask, Part, export_session, input_task, record_agent_start,

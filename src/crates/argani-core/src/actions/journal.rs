@@ -12,6 +12,7 @@ use crate::index;
 use crate::ledger::{self, Continuation, TaskSummary};
 use crate::stage::Stage;
 
+use super::aftermath::Discarded;
 use super::framework::{Actions, Result};
 
 /// What an action has to tell its caller beside its result.
@@ -19,6 +20,9 @@ use super::framework::{Actions, Result};
 pub struct Pending {
     warnings: RefCell<Vec<home::Error>>,
     skipped_lines: Cell<usize>,
+    pub(super) discarded: RefCell<Vec<Discarded>>,
+    /// An action has written since the last daily cleanup was looked at.
+    pub(super) wrote: Cell<bool>,
 }
 
 impl Actions<'_> {

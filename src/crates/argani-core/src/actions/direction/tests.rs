@@ -59,8 +59,8 @@ fn cancels_a_task_in_build_and_leaves_its_artifacts() {
     let fixture = fixture(Folder::spec_approved());
     let project = snapshot_of(&fixture, "WEB-1");
     let before = fixture.artifacts();
-    let stage = fixture
-        .actions()
+    let actions = fixture.actions();
+    let stage = actions
         .cancel(&fixture.task, Some(" wrong\ndirection "), Via::Cli)
         .unwrap();
     assert_eq!(stage, Stage::Cancelled);
@@ -74,7 +74,8 @@ fn cancels_a_task_in_build_and_leaves_its_artifacts() {
     assert_eq!(after, before);
     let last = fixture.history().entries.pop().unwrap();
     assert!(matches!(last.event, Event::Stage { stage, .. } if stage == "cancelled"));
-    // The snapshot is gone, with what was set aside.
+    // The snapshot is gone, and what was set aside goes after the output.
+    actions.after_output().unwrap();
     assert_eq!(Marker::read(&project).unwrap(), None);
     let left = fs::read_dir(&project).unwrap().flatten();
     assert!(left.into_iter().all(|entry| {

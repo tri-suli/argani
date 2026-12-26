@@ -1,0 +1,311 @@
+//! An artifact read as CommonMark: code blocks, code spans, and HTML comments are told apart from
+//! the text that the rules judge. Artifact content is untrusted, so reading takes linear time.
+
+use std::ops::Range;
+
+use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
+
+/// One line, without HTML comments.
+pub(super) struct Line {
+    /// From 1.
+    pub(super) number: usize,
+    pub(super) text: String,
+    /// `text` without code spans.
+    pub(super) prose: String,
+    /// Part of a code block, fences included.
+    pub(super) code: bool,
+    /// The line held a comment and nothing else.
+    comment_only: bool,
+    heading: Option<HeadingLevel>,
+}
+
+impl Line {
+    pub(super) fn blank(&self) -> bool {
+        self.text.trim().is_empty()
+    }
+
+    /// The name of a `##` heading.
+    pub(super) fn section_name(&self) -> Option<&str> {
+        self.heading_name(HeadingLevel::H2, "## ")
+    }
+
+    /// The name of a `###` heading.
+    pub(super) fn subsection_name(&self) -> Option<&str> {
+        self.heading_name(HeadingLevel::H3, "### ")
+    }
+
+    fn heading_name(&self, level: HeadingLevel, marker: &str) -> Option<&str> {
+        let name = self.text.strip_prefix(marker)?.trim();
+        (self.heading == Some(level)).then_some(name)
+    }
+}
+
+pub(super) struct CodeBlock {
+    /// Line of the opening fence, or of the first line of an indented block.
+    pub(super) line: usize,
+    pub(super) content: String,
+}
+
+pub(super) struct Document {
+    pub(super) lines: Vec<Line>,
+    blocks: Vec<CodeBlock>,
+}
+
+impl Document {
+    /// Reads `content`, accepting a byte order mark and CRLF line ends.
+    pub(super) fn read(content: &str) -> Self {
+        let source = content
+            .strip_prefix('\u{feff}')
+            .unwrap_or(content)
+            .replace("\r\n", "\n");
+        let mut code_ranges: Vec<Range<usize>> = Vec::new();
+        let mut spans: Vec<Range<usize>> = Vec::new();
+        let mut headings: Vec<(usize, HeadingLevel)> = Vec::new();
+        let mut blocks: Vec<(usize, String)> = Vec::new();
+        let mut in_block = false;
+        for (event, range) in Parser::new(&source).into_offset_iter() {
+            match event {
+                Event::Start(Tag::CodeBlock(_)) => {
+                    in_block = true;
+                    blocks.push((range.start, String::new()));
+                    code_ranges.push(range);
+                }
+                Event::End(TagEnd::CodeBlock) => in_block = false,
+                Event::Text(text) if in_block => blocks
+                    .iter_mut()
+                    .rev()
+                    .take(1)
+                    .for_each(|(_, content)| content.push_str(&text)),
+                Event::Start(Tag::Heading { level, .. }) => headings.push((range.start, level)),
+                Event::Code(_) => spans.push(range),
+                _ => {}
+            }
+        }
+
+        let mut code = vec![false; source.len()];
+        for range in code_ranges.iter() {
+            code[range.clone()].fill(true);
+        }
+        let mut span = vec![false; source.len()];
+        for range in spans {
+            span[range].fill(true);
+        }
+        let comment = comments(&source, &code, &span);
+
+        let mut lines = Vec::new();
+        let mut start = 0;
+        let mut headings = headings.into_iter().peekable();
+        let mut code_ranges = code_ranges.into_iter().peekable();
+        for raw in source.split_terminator('\n') {
+            let end = start + raw.len();
+            let kept = |keep: &dyn Fn(usize) -> bool| -> String {
+                raw.char_indices()
+                    .filter(|(offset, _)| keep(start + offset))
+                    .map(|(_, character)| character)
+                    .collect()
+            };
+            let text = kept(&|at| !comment[at]);
+            let prose = kept(&|at| !comment[at] && !span[at]);
+            let mut heading = None;
+            while let Some((_, level)) = headings.next_if(|(at, _)| *at <= end) {
+                heading = Some(level);
+            }
+            while code_ranges.next_if(|range| range.end <= start).is_some() {}
+            let in_code = code_ranges
+                .peek()
+                .is_some_and(|range| range.start < end.max(start + 1));
+            lines.push(Line {
+                number: lines.len() + 1,
+                comment_only: text.trim().is_empty() && !raw.trim().is_empty(),
+                text,
+                prose,
+                code: in_code,
+                heading,
+            });
+            start = end + 1;
+        }
+
+        let mut line = 1;
+        let mut counted = 0;
+        let blocks = blocks
+            .into_iter()
+            .map(|(at, content)| {
+                line += source[counted..at].matches('\n').count();
+                counted = at;
+                CodeBlock { line, content }
+            })
+            .collect();
+        Self { lines, blocks }
+    }
+
+    /// Lines before the first `##` heading, outside code blocks.
+    pub(super) fn head(&self) -> impl Iterator<Item = &Line> {
+        self.lines
+            .iter()
+            .take_while(|line| line.section_name().is_none())
+            .filter(|line| !line.code)
+    }
+
+    /// Every `Key: value` of the head, as line number and trimmed value.
+    pub(super) fn head_values<'a>(&'a self, key: &str) -> Vec<(usize, &'a str)> {
+        self.head()
+            .filter_map(|line| Some((line.number, field(&line.text, key)?)))
+            .collect()
+    }
+
+    pub(super) fn has_section(&self, name: &str) -> bool {
+        self.lines
+            .iter()
+            .any(|line| line.section_name() == Some(name))
+    }
+
+    /// The lines of every `## <name>` section, without the headings and the closing line.
+    pub(super) fn section<'a>(&'a self, name: &str) -> Vec<&'a Line> {
+        let mut inside = false;
+        self.lines
+            .iter()
+            .filter(|line| match line.section_name() {
+                Some(found) => {
+                    inside = found == name;
+                    false
+                }
+                None => inside && !line.text.starts_with("=== END OF "),
+            })
+            .collect()
+    }
+
+    /// Each `##` heading with the lines below it.
+    pub(super) fn sections(&self) -> impl Iterator<Item = (&Line, &str, &[Line])> {
+        let starts: Vec<(usize, &str)> = self
+            .lines
+            .iter()
+            .enumerate()
+            .filter_map(|(index, line)| Some((index, line.section_name()?)))
+            .collect();
+        let ends: Vec<usize> = starts.iter().skip(1).map(|(index, _)| *index).collect();
+        starts
+            .into_iter()
+            .zip(ends.into_iter().chain([self.lines.len()]))
+            .map(|((start, name), end)| (&self.lines[start], name, &self.lines[start + 1..end]))
+    }
+
+    /// The first line that is not only a comment.
+    pub(super) fn first_line(&self) -> Option<&Line> {
+        self.lines.iter().find(|line| !line.comment_only)
+    }
+
+    pub(super) fn last_line(&self) -> Option<&Line> {
+        self.lines.iter().rev().find(|line| !line.blank())
+    }
+
+    /// The code block that starts at the first non-blank line after line `number`.
+    pub(super) fn block_after(&self, number: usize) -> Option<&CodeBlock> {
+        let next = self
+            .lines
+            .get(number..)?
+            .iter()
+            .find(|line| !line.blank())?;
+        let index = self
+            .blocks
+            .binary_search_by_key(&next.number, |block| block.line)
+            .ok()?;
+        self.blocks.get(index)
+    }
+}
+
+/// The value of a `Key: value` line, trimmed.
+pub(super) fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    Some(text.strip_prefix(key)?.strip_prefix(':')?.trim())
+}
+
+/// Marks the bytes of HTML comments that are not inside code. An unterminated comment at the start
+/// of a line runs to the end, as CommonMark reads it; elsewhere it is literal text.
+fn comments(source: &str, code: &[bool], span: &[bool]) -> Vec<bool> {
+    let mut comment = vec![false; source.len()];
+    let mut from = 0;
+    let mut closable = true;
+    while let Some(found) = source[from..].find("<!--") {
+        let start = from + found;
+        from = start + "<!--".len();
+        if code[start] || span[start] {
+            continue;
+        }
+        // Once one search for the end fails, every later one would fail too.
+        let end = closable.then(|| source[from..].find("-->")).flatten();
+        closable = end.is_some();
+        match end {
+            Some(length) => from += length + "-->".len(),
+            None => {
+                // Only the blanks before it are read, so that a long line stays linear.
+                let before = source[..start].trim_end_matches([' ', '\t']);
+                if !(before.is_empty() || before.ends_with('\n')) {
+                    continue;
+                }
+                from = source.len();
+            }
+        }
+        comment[start..from].fill(true);
+    }
+    comment
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Document, field};
+
+    #[test]
+    fn reads_a_value_only_after_its_colon() {
+        assert_eq!(field("Status:  draft ", "Status"), Some("draft"));
+        assert_eq!(field("Status draft", "Status"), None);
+    }
+
+    fn texts(content: &str) -> Vec<String> {
+        Document::read(content)
+            .lines
+            .into_iter()
+            .map(|line| line.text)
+            .collect()
+    }
+
+    #[test]
+    fn drops_comments_but_not_those_inside_code() {
+        assert_eq!(
+            texts("a <!-- b --> c\n`<!-- d -->`\n```\n<!-- e -->\n```\nf <!-- g\n<!-- h\ni"),
+            [
+                "a  c",
+                "`<!-- d -->`",
+                "```",
+                "<!-- e -->",
+                "```",
+                "f <!-- g",
+                "",
+                ""
+            ]
+        );
+    }
+
+    #[test]
+    fn marks_fenced_and_indented_code_and_keeps_its_content() {
+        let document = Document::read("x\n\n~~~text\n## y\n```\n~~~\n\n    z\n## w\n");
+        let code: Vec<bool> = document.lines.iter().map(|line| line.code).collect();
+        assert_eq!(
+            code,
+            [false, false, true, true, true, true, false, true, false]
+        );
+        let contents: Vec<&str> = [1, 6]
+            .iter()
+            .filter_map(|after| document.block_after(*after))
+            .map(|block| block.content.as_str())
+            .collect();
+        assert_eq!(contents, ["## y\n```\n", "z\n"]);
+        assert!(document.has_section("w") && !document.has_section("y"));
+        assert!(document.block_after(99).is_none() && document.block_after(9).is_none());
+        assert!(document.block_after(0).is_none());
+    }
+
+    // req: FR-ART-003
+    #[test]
+    fn accepts_a_byte_order_mark_and_crlf() {
+        assert_eq!(texts("\u{feff}# A\r\nb\r\n"), ["# A", "b"]);
+    }
+}

@@ -1,0 +1,132 @@
+//! The files a task folder may hold, and the duration of a time limit change.
+
+use argani_messages::key;
+
+use super::artifact::{Artifact, positive, round_file};
+use super::violation::Violation;
+
+/// Files that are not artifacts of the checker but belong to a task.
+const OTHER_FILES: [&str; 8] = [
+    "request.md",
+    "handover.md",
+    "needs-human.md",
+    "cancel.md",
+    "time-limit.md",
+    "task.json",
+    "history.jsonl",
+    "ratings.jsonl",
+];
+/// Binary-written files of a review round.
+const ROUND_FILES: [&str; 5] = [
+    "checklists.md",
+    "change.diff",
+    "drift.md",
+    "spec-before.md",
+    "verification-before.md",
+];
+
+/// A leftover `.tmp-<pid>-<random>` of an atomic write.
+fn is_temporary(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .and_then(|name| name.strip_prefix(".tmp-")?.split_once('-'))
+        .is_some_and(|(process, random)| positive(process).is_some() && !random.is_empty())
+}
+
+fn is_known(path: &str) -> bool {
+    let in_round = round_file(path)
+        .is_some_and(|(_, file)| ROUND_FILES.contains(&file) || file.starts_with("evidence/"));
+    // A revision holds the documents it moved, under their own names, and its note.
+    let in_revision = path
+        .strip_prefix("revisions/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(number, rest)| {
+            positive(number).is_some()
+                && (rest == "revise-note.md" || !rest.starts_with("revisions/") && is_known(rest))
+        });
+    in_round
+        || in_revision
+        || path.starts_with("notes/")
+        || OTHER_FILES.contains(&path)
+        || Artifact::from_path(path).is_some()
+        || is_temporary(path)
+}
+
+/// The files of a task folder that are not artifacts, for the Done audit.
+pub fn unknown_files(files: &[&str]) -> Vec<Violation> {
+    files
+        .iter()
+        .filter(|path| !is_known(path))
+        .map(|path| {
+            let mut violation = Violation::new(key::UNKNOWN_FILE, path);
+            violation.values.push(("path", (*path).to_owned()));
+            violation
+        })
+        .collect()
+}
+
+/// The violation of a duration that is not `<n>m` or `<n>h`.
+pub fn time_limit(value: &str) -> Option<Violation> {
+    let lawful = value
+        .strip_suffix(['m', 'h'])
+        .is_some_and(|number| positive(number).is_some());
+    (!lawful).then(|| {
+        let mut violation = Violation::new(key::TIME_LIMIT_INVALID, "time-limit.md");
+        violation.values.push(("value", value.to_owned()));
+        violation
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{time_limit, unknown_files};
+
+    // req: FR-ART-002
+    #[test]
+    fn leaves_temporary_files_and_reports_the_claim() {
+        let files = [".tmp-1-ab", "review/round-1/.tmp-2-cd", "claim.json"];
+        let found: Vec<String> = unknown_files(&files).into_iter().map(|v| v.file).collect();
+        assert_eq!(found, ["claim.json"]);
+    }
+
+    // req: FR-ART-002
+    #[test]
+    fn knows_only_the_listed_files() {
+        let strangers = [
+            "mr.md",
+            "mr-body.md",
+            "review/round-1/notes.txt",
+            "review/change.diff",
+            "revisions/x/spec.md",
+            "revisions/1/mr.md",
+            "revisions/1/revisions/1/spec.md",
+            ".tmp-a-b",
+            ".tmp-1-",
+            "returns/other.md",
+        ];
+        assert_eq!(unknown_files(&strangers).len(), strangers.len());
+    }
+
+    // req: FR-ART-002
+    #[test]
+    fn knows_the_handover_returns_and_board_files() {
+        let files = [
+            "handover.md",
+            "returns/spec-2.md",
+            "task.json",
+            "history.jsonl",
+            "ratings.jsonl",
+        ];
+        assert_eq!(unknown_files(&files), []);
+    }
+
+    #[test]
+    fn accepts_minutes_and_hours_only() {
+        for value in ["1m", "90m", "2h"] {
+            assert_eq!(time_limit(value), None, "{value}");
+        }
+        for value in ["", "m", "0m", "1s", "1.5h", "h1", "1 h", "-1m"] {
+            assert!(time_limit(value).is_some(), "{value}");
+        }
+    }
+}

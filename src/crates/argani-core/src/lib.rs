@@ -1,3 +1,4 @@
 //! Product rules of Argani. This layer never depends on the command line, hook, or office modules.
 
+pub mod checker;
 pub mod home;

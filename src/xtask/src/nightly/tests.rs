@@ -70,7 +70,13 @@ fn explores_the_stage_model_up_to_three_human_steps() {
     let (code, text) = output(Path::new("/repository"), Some("models"), &mut tools);
     assert_eq!(code, 0, "{text}");
     assert_eq!(tools.commands, [MODELS]);
-    assert_eq!(tools.variables, ["ARGANI_STAGE_MODEL_HUMAN_STEPS=3"]);
+    assert_eq!(
+        tools.variables,
+        [
+            "ARGANI_STAGE_MODEL_HUMAN_STEPS=3",
+            "ARGANI_STAGE_MODEL_REPORT=/repository/src/target/stage-model-failure.txt",
+        ]
+    );
 }
 
 #[test]
@@ -268,4 +274,52 @@ fn says_when_the_issue_cannot_be_filed() {
         text.contains("the issue for 'windows-build' was not filed"),
         "{text}"
     );
+}
+
+/// Runs `part` with issue reporting and returns the `gh issue create` commands.
+fn created(root: &Path, part: &str, tools: &mut Recorder) -> Vec<String> {
+    for (command, answer) in [("git rev-parse HEAD", "abc123\n"), (LIST, "[]")] {
+        tools.outputs.insert(command.into(), answer.into());
+    }
+    let mut out = Vec::new();
+    run(root, Some(part), Some(LOG), tools, &mut out);
+    let commands = tools.commands.iter();
+    commands
+        .filter(|line| line.starts_with("gh issue create "))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn the_issue_of_a_fuzz_target_quotes_the_input_that_broke_it() {
+    let (root, mut tools) = fuzzed("0.13.2", Some("intent_parser"));
+    let artifacts = root
+        .path()
+        .join("src/tests/server/fuzz/artifacts/intent_parser");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    tools.writes = Some((artifacts.join("crash-1"), "Q0:\n"));
+    let [create] = &created(root.path(), "fuzzing", &mut tools)[..] else {
+        panic!("{:?}", tools.commands);
+    };
+    assert!(
+        create.contains("--title nightly: fuzzing intent_parser failed"),
+        "{create}"
+    );
+    assert!(create.contains("Input crash-1: Q0:\\n"), "{create}");
+}
+
+#[test]
+fn the_issue_of_the_models_holds_what_the_run_reported() {
+    let root = TempDir::new().unwrap();
+    let report = root.path().join(stage_model::REPORT);
+    std::fs::create_dir_all(report.parent().unwrap()).unwrap();
+    let mut tools = Recorder {
+        failing: Some("stage_model".into()),
+        writes: Some((report, "P-4 broken after: intake")),
+        ..Recorder::default()
+    };
+    let [create] = &created(root.path(), "models", &mut tools)[..] else {
+        panic!("{:?}", tools.commands);
+    };
+    assert!(create.contains("P-4 broken after: intake"), "{create}");
 }

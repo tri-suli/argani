@@ -18,7 +18,13 @@ fn runs_the_target_in_a_release_build_with_the_budget() {
         tools.commands,
         ["cargo test --release --package argani --test stage_model --locked -- --nocapture"]
     );
-    assert_eq!(tools.variables, ["ARGANI_STAGE_MODEL_HUMAN_STEPS=2"]);
+    assert_eq!(
+        tools.variables,
+        [
+            "ARGANI_STAGE_MODEL_HUMAN_STEPS=2",
+            "ARGANI_STAGE_MODEL_REPORT=repository/src/target/stage-model-failure.txt",
+        ]
+    );
 }
 
 #[test]

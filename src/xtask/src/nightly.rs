@@ -1,5 +1,6 @@
 //! `cargo xtask nightly`: the parts of the nightly suite whose subject exists.
 
+use std::fs;
 use std::io::Write;
 use std::path::Path;
 
@@ -14,6 +15,13 @@ const TOOL_VERSIONS: &str = include_str!("../data/tool-versions.toml");
 const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
 /// Label of the issues that the suite files for its failures.
 const LABEL: &str = "ci-failure";
+
+/// What failed in a part: each gets an issue of its own.
+pub(crate) struct Failure {
+    pub subject: String,
+    /// What brought the failure about, when the part can tell.
+    pub cause: Option<String>,
+}
 
 #[derive(Clone, Copy)]
 enum Part {
@@ -79,17 +87,24 @@ pub fn run(
     // Every part runs, so that one failure does not hide the result of another.
     let mut code = EXIT_PASSED;
     for (name, part) in selected {
-        let passed = run_part(root, part, tools, out);
-        let result = if passed { "passed" } else { "failed" };
+        let failures = run_part(root, part, tools, out);
+        let result = if failures.is_empty() {
+            "passed"
+        } else {
+            "failed"
+        };
         let _ = writeln!(out, "nightly: {name}: {result}");
-        if !passed {
+        if !failures.is_empty() {
             code = EXIT_FAILED;
+        }
+        for failure in failures {
             if let Some(log) = issues
-                && file_issue(root, name, log, tools).is_none()
+                && file_issue(root, name, &failure, log, tools).is_none()
             {
                 let _ = writeln!(
                     out,
-                    "nightly: the issue for '{name}' was not filed; check that 'gh' is signed in and that the label '{LABEL}' exists"
+                    "nightly: the issue for '{}' was not filed; check that 'gh' is signed in and that the label '{LABEL}' exists",
+                    failure.subject
                 );
             }
         }
@@ -97,14 +112,24 @@ pub fn run(
     code
 }
 
-/// Opens the issue of a failed part, or adds to the one that is open; `None` when `gh` does not.
-fn file_issue(root: &Path, part: &str, log: &str, tools: &mut dyn Toolbox) -> Option<()> {
-    let title = format!("nightly: {part} failed");
+/// Opens the issue of a failure, or adds to the one that is open; `None` when `gh` does not.
+fn file_issue(
+    root: &Path,
+    part: &str,
+    failure: &Failure,
+    log: &str,
+    tools: &mut dyn Toolbox,
+) -> Option<()> {
+    let title = format!("nightly: {} failed", failure.subject);
     let commit = tools.capture(root, &["git", "rev-parse", "HEAD"])?;
-    let body = format!(
+    let mut body = format!(
         "`cargo xtask nightly --part {part}` failed on commit {}.\n\nLog: {log}",
         commit.trim()
     );
+    if let Some(cause) = &failure.cause {
+        // Tildes, because the input of a fuzz target may hold backticks.
+        body = format!("{body}\n\n~~~~~~text\n{cause}\n~~~~~~");
+    }
     let list = [
         "gh",
         "issue",
@@ -134,11 +159,14 @@ fn file_issue(root: &Path, part: &str, log: &str, tools: &mut dyn Toolbox) -> Op
     tools.run(root, &command).then_some(())
 }
 
-fn run_part(root: &Path, part: Part, tools: &mut dyn Toolbox, out: &mut dyn Write) -> bool {
+fn run_part(root: &Path, part: Part, tools: &mut dyn Toolbox, out: &mut dyn Write) -> Vec<Failure> {
     let source = root.join("src");
-    match part {
+    let (subject, passed) = match part {
         // Advisories appear without any change of the code, so the stage runs again every night.
-        Part::DependencyAudit => check::run(root, Some("dependencies"), tools, out) == EXIT_PASSED,
+        Part::DependencyAudit => (
+            "dependency-audit",
+            check::run(root, Some("dependencies"), tools, out) == EXIT_PASSED,
+        ),
         // Watched, not gated: branch coverage needs the nightly compiler.
         Part::BranchCoverage => {
             let toolchain = nightly_toolchain();
@@ -158,7 +186,7 @@ fn run_part(root: &Path, part: Part, tools: &mut dyn Toolbox, out: &mut dyn Writ
                     "nightly: if the toolchain is missing, run 'rustup toolchain install {toolchain} --component llvm-tools'"
                 );
             }
-            passed
+            ("branch-coverage", passed)
         }
         // Compiles the product only; no test runs on Windows.
         Part::WindowsBuild => {
@@ -170,11 +198,23 @@ fn run_part(root: &Path, part: Part, tools: &mut dyn Toolbox, out: &mut dyn Writ
                     "nightly: if the target is missing, run 'rustup target add {WINDOWS_TARGET}'"
                 );
             }
-            passed
+            ("windows-build", passed)
         }
-        Part::Models => stage_model::run(root, &["--human-steps", "3"], tools, out) == EXIT_PASSED,
-        Part::Fuzzing => fuzzing::run(root, &nightly_toolchain(), tools, out),
-    }
+        Part::Models => {
+            let passed = stage_model::run(root, &["--human-steps", "3"], tools, out) == EXIT_PASSED;
+            let failure = (!passed).then(|| Failure {
+                subject: "models".to_owned(),
+                cause: fs::read_to_string(root.join(stage_model::REPORT)).ok(),
+            });
+            return failure.into_iter().collect();
+        }
+        Part::Fuzzing => return fuzzing::run(root, &nightly_toolchain(), tools, out),
+    };
+    let failure = (!passed).then(|| Failure {
+        subject: subject.to_owned(),
+        cause: None,
+    });
+    failure.into_iter().collect()
 }
 
 /// The toolchain name; an unreadable data file leaves a name that `rustup` rejects.

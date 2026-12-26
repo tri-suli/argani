@@ -69,6 +69,9 @@ fn every_exploration_holds_the_properties_and_the_reference_counts() {
         for (column, has_human_action) in [false, true].into_iter().enumerate() {
             let graph = explore(State::new(steps_left, has_human_action), Rules::TABLE);
             let bounds = verify(&graph, Rules::TABLE).map_err(|violation| violation.to_string());
+            if let Err(violation) = &bounds {
+                report(violation);
+            }
             let count = graph.states.len();
             total += count;
             println!(

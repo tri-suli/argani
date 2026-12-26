@@ -302,6 +302,36 @@ fn replaces_an_entry_that_is_damaged_or_names_no_task() {
     }
 }
 
+/// A claim of task `number` whose Builder was last active at `at`.
+fn builds_on(task: &Fixture, number: u64, at: &str) {
+    builder_runs(task, 0);
+    let file = task.home.claim_file("web", 1);
+    let claim = fs::read_to_string(&file).unwrap();
+    fs::remove_file(file).unwrap();
+    let claim = claim.replace("2026-12-05T10:00:00.000Z", at);
+    fs::write(task.home.claim_file("web", number), claim).unwrap();
+}
+
+#[test]
+fn replaces_no_damaged_entry_while_another_task_builds() {
+    let task = task();
+    let other = task.another("Second");
+    let damaged = project_folder(&task).join("snapshot.json");
+    fs::write(&damaged, "damaged").unwrap();
+
+    builds_on(&task, other.code.number, "2026-12-05T10:00:00.000Z");
+    let refused = refusal(create(&task));
+    let Refusal::NoDiffTaskActive { active, title, .. } = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!((active, title.as_str()), (other.code.clone(), "Second"));
+    assert_eq!(fs::read_to_string(&damaged).unwrap(), "damaged");
+
+    // A claim that is no longer held has no Build that runs.
+    builds_on(&task, other.code.number, "2026-12-01T10:00:00.000Z");
+    assert_eq!(create(&task).unwrap(), created());
+}
+
 fn builder_history(task: &Fixture, revision: u32) {
     let run = json!({
         "ts": "2026-12-05T10:00:00.000Z", "schemaVersion": 1, "kind": "run", "run": 1,

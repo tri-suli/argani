@@ -196,6 +196,20 @@ impl Actions<'_> {
             snapshot::remove(&project_folder, &project_lock)?;
             self.discard(Discarded::Trash(project_folder.clone()));
         }
+        // A damaged `snapshot.json` does not say which task has it, so a Build that runs
+        // on another task may still use it.
+        let damaged = matches!(
+            Marker::read(&project_folder),
+            Err(snapshot::Error::Invalid { .. })
+        );
+        if damaged && let Some((active, title)) = self.running_build(task)? {
+            return Err(Refusal::NoDiffTaskActive {
+                task: task.code.clone(),
+                active,
+                title,
+            }
+            .into());
+        }
         let own = found.as_ref().filter(|marker| marker.task == code);
         let revision = current.snapshot.revision();
         // A reservation of this task is what a stopped run left, so no Build can have run.
@@ -267,6 +281,29 @@ impl Actions<'_> {
             Stage::Done | Stage::Cancelled
         );
         Ok((!closed).then(|| (code, request_title(&folder.path))))
+    }
+
+    /// The code and title of another task of the project whose held claim has a Build that
+    /// runs.
+    fn running_build(&self, task: &FoundTask) -> Result<Option<(TaskCode, String)>> {
+        for folder in self.home.task_folders(&task.project)? {
+            let Some(number) = folder.number.filter(|number| *number != task.code.number) else {
+                continue;
+            };
+            let ClaimFile::Present(claim) = self.home.read_claim(&task.project, number)? else {
+                continue;
+            };
+            let builds = claim
+                .running_agents
+                .iter()
+                .any(|agent| agent.run.step.role == BUILDER);
+            if builds && claim.is_held(self.now()) {
+                let prefix = task.code.prefix.clone();
+                let title = request_title(&folder.path);
+                return Ok(Some((TaskCode { prefix, number }, title)));
+            }
+        }
+        Ok(None)
     }
 
     fn builds(&self, task: &FoundTask, revision: u32) -> Result<Builds> {

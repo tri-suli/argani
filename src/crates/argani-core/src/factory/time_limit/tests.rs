@@ -197,6 +197,17 @@ fn counts_overlapping_pauses_once_and_an_open_one_until_now() {
 }
 
 #[test]
+fn takes_a_late_release_of_a_held_claim_for_no_lost_claim() {
+    let held = [
+        started(0),
+        claimed(0, ClaimAction::Acquire, None),
+        claimed(90, ClaimAction::Release, None),
+    ];
+
+    assert_eq!(used(&held, None, 400), 90);
+}
+
+#[test]
 fn starts_a_gap_at_the_lapse_and_none_for_a_takeover_of_a_held_claim() {
     let taken = [started(0), claimed(20, ClaimAction::Takeover, Some(10))];
     assert_eq!(used(&taken, Some(20), 30), 30);

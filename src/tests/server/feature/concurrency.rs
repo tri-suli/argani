@@ -2,20 +2,20 @@
 //! which are this test executable run again, and the hooks of the binary beside them. These
 //! tests run real processes on the real clock (FR-QAS-010 exempts them).
 //!
-//! The actions call the core; once the binary has their subcommands, `Worker::act` calls it
-//! instead. Not covered yet: `office serve`, answers of the office, and factory steps.
+//! `task sync`, `task command`, `task create-snapshot`, `factory split`, and `factory
+//! time-limit` run as the binary. Creating a task, claiming it, recording an agent run, and
+//! writing an event call the core, because the binary has no subcommand for them yet. Not
+//! covered yet: `office serve`, answers of the office, and the other factory steps.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, SystemTime};
 
-use argani_core::actions::{Actions, Answer, Error, QuestionReply, Reply, Via};
-use argani_core::checker::Environment;
 use argani_core::events::{Envelope, Source};
-use argani_core::factory::{SessionId, StartRequest};
+use argani_core::factory::StartRequest;
 use argani_core::home::{
     self, ArganiHome, ClaimAction, Event, FoundTask, History, NewLink, NewTask, Step,
 };
@@ -47,6 +47,27 @@ fn locks(home: &ArganiHome) -> ActionLocks {
     ActionLocks::new(home.root()).with_wait_limit(DEADLOCK)
 }
 
+/// The binary on the home below `root`.
+fn argani(root: &Path, arguments: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_argani"));
+    command
+        .args(arguments)
+        .env("ARGANI_HOME", root.join("home"))
+        .env("HOME", root)
+        .current_dir(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+fn output_of(mut command: Command, input: &str) -> Output {
+    let mut child = command.spawn().unwrap();
+    // A call that reads nothing may be gone already.
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+    child.wait_with_output().unwrap()
+}
+
 fn holder() -> Holder {
     Holder {
         pid: std::process::id(),
@@ -72,6 +93,7 @@ fn create_task(home: &ArganiHome, locks: &ActionLocks, project: &str, request: &
 
 /// One action process: what it did is left in a file for the checks.
 struct Worker<'a> {
+    root: &'a Path,
     home: &'a ArganiHome,
     locks: &'a ActionLocks,
     holder: Holder,
@@ -80,25 +102,35 @@ struct Worker<'a> {
 }
 
 impl Worker<'_> {
-    fn actions(&self) -> Actions<'_> {
-        Actions {
-            home: self.home,
-            locks: self.locks,
-            holder: &self.holder,
-            clock: &SystemTime::now,
-            pending: Default::default(),
-        }
-    }
-
     fn note(&mut self, kind: &str, task: &str, value: impl Into<Value>) {
         self.done
             .push(json!({"kind": kind, "task": task, "value": value.into()}));
     }
 
-    /// Only a refusal of the product is an outcome besides success: a broken file, a lock out
-    /// of order, and a deadlock are failures.
-    fn refused(error: &Error) {
-        assert!(matches!(error, Error::Refused(_)), "{error:?}");
+    /// The exit code and the answer of one call of the binary. Success and a refusal of the
+    /// product are the outcomes; a broken file is not one.
+    fn call(&self, arguments: &[&str], input: &str) -> (i32, Value) {
+        let output = output_of(argani(self.root, arguments), input);
+        let code = output.status.code();
+        assert!(matches!(code, Some(0 | 1)), "{arguments:?}: {output:?}");
+        let answer = serde_json::from_slice(&output.stdout).unwrap();
+        (code.unwrap(), answer)
+    }
+
+    /// A call on a task that no other process works on: the one refusal left is a lock that
+    /// was not free within its wait limit (NFR-ARC-002). `true` when the action was done.
+    fn own(&self, arguments: &[&str], input: &str) -> bool {
+        let (code, answer) = self.call(arguments, input);
+        let key = &answer["messages"][0]["key"];
+        assert!(
+            code == 0 || key == "lock-timeout",
+            "{arguments:?}: {answer}"
+        );
+        code == 0
+    }
+
+    fn command(&self, text: &str) -> bool {
+        self.own(&["task", "command", "--from-skill"], text)
     }
 
     /// Claims a shared task, records one agent run in it, and releases it. Two orchestrator
@@ -164,10 +196,28 @@ impl Worker<'_> {
         let project = if step % 2 == 0 { "web" } else { "api" };
         let shared = SHARED[(self.number + step / MIX.len()) % SHARED.len()];
         let request = format!("Process {} step {step}", self.number);
+        let session = "0".repeat(32);
         match MIX[step % MIX.len()] {
             0 => {
                 let task = create_task(self.home, self.locks, project, &request);
-                self.note("created", &task.code.to_string(), Value::Null);
+                let code = task.code.to_string();
+                self.note("created", &code, Value::Null);
+                // Takes the lock of the task and then that of the project. Not every time:
+                // each split adds a task, and the run gets slower with each one.
+                if step % 64 == 0 {
+                    let input = json!({"parts": [{"index": 2, "description": request,
+                        "reason": "separate-deliverables", "after": ["origin"]}]});
+                    let split = ["factory", "split", &code, "--session", &session];
+                    let (exit, answer) = self.call(&split, &input.to_string());
+                    if exit == 0 {
+                        for part in answer["data"]["tasks"].as_array().unwrap() {
+                            self.note("created", part["code"].as_str().unwrap(), Value::Null);
+                        }
+                        self.note("split", &code, Value::Null);
+                    } else {
+                        assert_eq!(answer["messages"][0]["key"], "lock-timeout", "{answer}");
+                    }
+                }
             }
             // A question of an agent, its Needs human entry, and the answer of the human.
             1 => {
@@ -175,67 +225,36 @@ impl Worker<'_> {
                 let code = task.code.to_string();
                 self.note("created", &code, Value::Null);
                 fs::write(task.folder.join("intent.md"), QUESTIONS).unwrap();
-                let actions = self.actions();
-                actions.sync(&task, None).unwrap();
-                let replies = vec![
-                    (1, QuestionReply::Choices(vec![1])),
-                    (2, QuestionReply::Text("Thank you".to_owned())),
-                    (3, QuestionReply::Text("Indonesian".to_owned())),
-                ];
-                let answer = Answer {
-                    visit: None,
-                    reply: Reply::Questions(replies),
-                    via: Via::Cli,
-                };
-                let environment = Environment {
-                    program_exists: &|_| true,
-                    screenshot_tool: true,
-                    recorded_criteria: &[],
-                    working_file: &|_| None,
-                };
-                actions.answer(&task, &answer, &environment).unwrap();
-                self.note("answered", &code, Value::Null);
+                if self.own(&["task", "sync", &code], "")
+                    && self.command(&format!(
+                        "answer {code} Q1: 1 Q2: \"Thank you\" Q3: Indonesian"
+                    ))
+                {
+                    self.note("answered", &code, Value::Null);
+                }
             }
             // Takes the task and project locks, and writes the ledger and the index.
             2 => {
                 let task = create_task(self.home, self.locks, project, &request);
                 let code = task.code.to_string();
                 self.note("created", &code, Value::Null);
-                let actions = self.actions();
-                actions.cancel(&task, Some("not needed"), Via::Cli).unwrap();
-                // The index is derived: when other writers hold it too long, the action is done
-                // all the same and a later one fills it (FR-BRD-027).
-                let warnings = actions.take_warnings();
-                let index_only = |warning| matches!(warning, &home::Error::IndexUnwritable { .. });
-                assert!(warnings.iter().all(index_only), "{warnings:?}");
-                actions.after_output().unwrap();
-                self.note("cancelled", &code, Value::Null);
+                if self.command(&format!("cancel {code} not needed")) {
+                    self.note("cancelled", &code, Value::Null);
+                }
             }
             3 => self.run_agent(step),
+            // Both are refused while another session holds the task, or when the column of
+            // the task does not allow them.
             4 => {
-                let task = self.home.find_task(shared, None).unwrap();
                 let limit = if step % 2 == 0 { "45m" } else { "1h" };
-                let session = SessionId::parse(&"0".repeat(32)).unwrap();
-                // Refused while another session holds the task.
-                match self
-                    .actions()
-                    .change_time_limit(&task, Some(&session), limit, &request)
-                {
-                    Ok(_) => {}
-                    Err(Error::Home(
-                        home::Error::TaskBusy { .. } | home::Error::TaskTakenOver { .. },
-                    )) => {}
-                    Err(error) => Self::refused(&error),
-                }
+                let input = json!({"limit": limit, "reason": request});
+                let change = ["factory", "time-limit", shared, "--session", &session];
+                self.call(&change, &input.to_string());
             }
+            // A long action, whose work runs without the task lock.
             5 => {
-                let task = self.home.find_task(shared, None).unwrap();
-                let actions = self.actions();
-                // A long action, whose work runs without the task lock.
-                if let Err(error) = actions.create_snapshot(&task, None) {
-                    Self::refused(&error);
-                }
-                actions.after_output().unwrap();
+                let create = ["task", "create-snapshot", shared, "--session", &session];
+                self.call(&create, "");
             }
             _ => {
                 let envelope = Envelope {
@@ -267,6 +286,7 @@ fn action_process() {
     let home = home_of(&root);
     let locks = locks(&home);
     let mut worker = Worker {
+        root: &root,
         home: &home,
         locks: &locks,
         holder: holder(),
@@ -288,19 +308,7 @@ fn hook_load(root: &Path, events: usize) {
     let hook = |session: &str, event: &str| {
         let input = json!({"session_id": session, "cwd": root.join("web").display().to_string(),
             "agent_type": "argani:builder", "agent_id": "instance-1", "tool_name": "Bash"});
-        let mut child = Command::new(env!("CARGO_BIN_EXE_argani"))
-            .args(["hook", event])
-            .env("ARGANI_HOME", root.join("home"))
-            .env("HOME", root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        stdin.write_all(input.to_string().as_bytes()).unwrap();
-        drop(stdin);
-        let output = child.wait_with_output().unwrap();
+        let output = output_of(argani(root, &["hook", event]), &input.to_string());
         assert!(output.status.success(), "{output:?}");
     };
     std::thread::scope(|scope| {
@@ -469,6 +477,7 @@ fn run(actions: usize, events: usize) {
     for kind in [
         "answered",
         "cancelled",
+        "split",
         "claimed",
         "ran",
         "released",

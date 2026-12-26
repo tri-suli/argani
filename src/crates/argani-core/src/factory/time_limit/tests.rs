@@ -87,6 +87,24 @@ fn never_goes_down_and_stops_counting_thirty_minutes_after_the_last_activity() {
     assert_eq!(found, [20, 30, 30]);
 }
 
+#[test]
+fn takes_the_last_entry_for_the_last_activity_of_a_claim_that_is_lost() {
+    let mut entries = vec![
+        claimed(0, ClaimAction::Acquire, None),
+        started(0),
+        stage(10, Column::Build),
+    ];
+    let lost: Vec<_> = [20, 40, 600].map(|now| used(&entries, None, now)).into();
+    assert_eq!(lost, [20, 40, 40]);
+
+    // The next session cannot name the claim that it did not find.
+    entries.push(claimed(600, ClaimAction::Acquire, None));
+    assert_eq!(used(&entries, Some(605), 610), 50);
+
+    entries.push(claimed(610, ClaimAction::Release, None));
+    assert_eq!(used(&entries, None, 900), 50);
+}
+
 // req: FR-BRD-013 AC 9
 #[test]
 fn never_revives_a_lapsed_claim_from_a_hook() {

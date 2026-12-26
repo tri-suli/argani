@@ -18,7 +18,7 @@ type Span = (Timestamp, Timestamp);
 
 /// The time from the first `build-started` to the first `Done`, or to `now`, without the time
 /// in Needs human and without the time that no session held the task. `last_activity` is the one
-/// of the claim file, when there is one.
+/// of the claim file, when there is one that can be read.
 pub fn time_used(entries: &[Entry], last_activity: Option<Timestamp>, now: SystemTime) -> Duration {
     let Some(start) = entries
         .iter()
@@ -64,7 +64,8 @@ pub fn time_used(entries: &[Entry], last_activity: Option<Timestamp>, now: Syste
     worked
 }
 
-/// From a release, or from the moment a claim lapsed, to the next time the task was taken.
+/// From a release, or from the moment a claim lapsed, to the next time the task was taken. A claim
+/// whose file is lost or damaged lapses as if the last entry before that was its last activity.
 fn unclaimed(
     entries: &[Entry],
     last_activity: Option<Timestamp>,
@@ -73,24 +74,34 @@ fn unclaimed(
 ) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut since = None;
+    let mut held = false;
+    let mut last_entry = None;
     for entry in entries {
+        let before = last_entry.replace(entry.ts);
         let Event::Claim {
             action, previous, ..
         } = &entry.event
         else {
             continue;
         };
+        let releases = *action == ClaimAction::Release;
+        // Only a lost claim is taken again without naming the one before; a release names none.
+        let lost = before.filter(|_| held && !releases);
         let lapsed = previous
             .as_ref()
-            .map(|previous| Claim::lapse_after(previous.previous_last_activity_at))
+            .map(|previous| previous.previous_last_activity_at)
+            .or(lost)
+            .map(Claim::lapse_after)
             .filter(|lapsed| *lapsed < entry.ts);
-        if *action == ClaimAction::Release {
+        if releases {
             since = since.or(lapsed).or(Some(entry.ts));
         } else if let Some(from) = since.take().or(lapsed) {
             spans.push((from, entry.ts));
         }
+        held = !releases;
     }
     let current = last_activity
+        .or(last_entry.filter(|_| held))
         .map(Claim::lapse_after)
         .filter(|lapsed| *lapsed < now);
     spans.extend(since.or(current).map(|from| (from, end)));

@@ -21,6 +21,14 @@ pub struct TaskSnapshot {
     pub folders: BTreeSet<String>,
 }
 
+/// The content of a listed file; nothing when it moved away while the folder was read.
+fn content_of(path: &Path) -> Option<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        content => Some(content.ok()),
+    }
+}
+
 impl TaskSnapshot {
     /// Reads a task folder. Names that start with a dot and symlinks are not artifacts.
     pub fn read(folder: &Path) -> Result<Self> {
@@ -30,26 +38,24 @@ impl TaskSnapshot {
     }
 
     fn add(&mut self, folder: &Path, prefix: &str) -> Result<()> {
-        for entry in fs::read_dir(folder).map_err(at(folder))? {
-            let entry = entry.map_err(at(folder))?;
+        let entries: io::Result<Vec<_>> = fs::read_dir(folder).and_then(|entries| {
+            entries
+                .map(|entry| entry.and_then(|entry| entry.file_type().map(|kind| (kind, entry))))
+                .collect()
+        });
+        for (kind, entry) in entries.map_err(at(folder))? {
             let own = entry.file_name().to_string_lossy().into_owned();
             if own.starts_with('.') || prefix.is_empty() && BOARD_FILES.contains(&own.as_str()) {
                 continue;
             }
             let path = entry.path();
-            let kind = entry.file_type().map_err(at(&path))?;
             let name = format!("{prefix}{own}");
             if kind.is_dir() {
                 self.add(&path, &format!("{name}/"))?;
                 self.folders.insert(name);
             } else if kind.is_file() {
-                match fs::read(&path) {
-                    // Moved away while the folder was read.
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    content => {
-                        self.files.insert(name, content.ok());
-                    }
-                }
+                self.files
+                    .extend(content_of(&path).map(|content| (name, content)));
             }
         }
         Ok(())
@@ -92,7 +98,7 @@ mod tests {
     }
 
     #[test]
-    fn holds_the_artifacts_and_none_of_the_board_files() -> Result<()> {
+    fn holds_the_artifacts_and_none_of_the_board_files() {
         let folder = tempfile::tempdir().unwrap();
         let task = folder.path();
         for name in [
@@ -112,7 +118,7 @@ mod tests {
         write(task, "plan.md", "secret");
         fs::set_permissions(task.join("plan.md"), fs::Permissions::from_mode(0o000)).unwrap();
 
-        let snapshot = TaskSnapshot::read(task)?;
+        let snapshot = TaskSnapshot::read(task).unwrap();
 
         let files: Vec<_> = snapshot
             .files
@@ -134,7 +140,13 @@ mod tests {
             folders,
             ["notes", "review", "review/round-1", "review/round-2"]
         );
-        Ok(())
+    }
+
+    #[test]
+    fn leaves_out_a_file_that_is_gone() {
+        let folder = tempfile::tempdir().unwrap();
+
+        assert_eq!(content_of(&folder.path().join("gone")), None);
     }
 
     #[test]

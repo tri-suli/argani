@@ -2,6 +2,7 @@
 //! caller holds the task lock for every change and records it in the history.
 
 use std::fs;
+use std::io;
 use std::path::Path;
 
 use argani_platform::file;
@@ -86,9 +87,16 @@ impl TaskData {
     /// Replaces the file as a whole and makes it durable.
     pub fn write(&self, folder: &Path) -> Result<()> {
         let path = folder.join(TASK_FILE);
-        let mut content = serde_json::to_vec(self).map_err(|error| at(&path)(error.into()))?;
-        content.push(b'\n');
-        file::write_atomic(&path, &content, true).map_err(at(&path))
+        self.save(folder).map_err(at(&path))
+    }
+
+    pub(super) fn save(&self, folder: &Path) -> io::Result<()> {
+        serde_json::to_vec(self)
+            .map_err(io::Error::from)
+            .and_then(|mut content| {
+                content.push(b'\n');
+                file::write_atomic(&folder.join(TASK_FILE), &content, true)
+            })
     }
 
     /// Keeps the first reported language; `true` when it was set now.

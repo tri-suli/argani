@@ -2,17 +2,19 @@
 //! FR-BRD-025).
 
 use std::fs;
+use std::io;
 use std::path::Path;
 
 use argani_messages::key;
 use argani_platform::PATHS_IGNORE_CASE;
 use argani_platform::file;
-use argani_platform::lock::{ActionLocks, Holder, Lock};
+use argani_platform::lock::{ActionLocks, Holder, Lock, LockGuard};
 use serde_json::{Map, Value, json};
 
 use super::resolve::comparable;
+use super::unreadable;
 use crate::home::ArganiHome;
-use crate::home::config::{self, PROJECT_SCHEMA_VERSION, Project, Unreadable};
+use crate::home::config::{self, PROJECT_SCHEMA_VERSION, Project};
 use crate::home::error::{Error, RegistryProblem, Result, at};
 use crate::home::names::{PROJECT_NAME_PATTERN, is_prefix, is_project_name};
 use crate::home::number::task_numbers;
@@ -73,8 +75,7 @@ impl ArganiHome {
         directory: &Path,
     ) -> Result<Project> {
         self.project(name)?;
-        let _registry = locks.acquire(&Lock::Registry, holder)?;
-        let mut document = self.document(name)?;
+        let (_registry, mut document) = self.locked_document(locks, holder, name)?;
         let directory = self.unclaimed_directory(name, directory)?;
         if let Some(Value::Array(paths)) = document.get_mut("paths")
             && !paths.iter().any(|path| path == directory.as_str())
@@ -108,8 +109,7 @@ impl ArganiHome {
                 locks.acquire(&lock, holder)
             })
             .transpose()?;
-        let _registry = locks.acquire(&Lock::Registry, holder)?;
-        let mut document = self.document(name)?;
+        let (_registry, mut document) = self.locked_document(locks, holder, name)?;
         if let Some(prefix) = changes.get("prefix") {
             self.keep_prefix(name, document.get("prefix"), prefix)?;
         }
@@ -150,11 +150,25 @@ impl ArganiHome {
         }
     }
 
+    /// The registry lock and the document of `name` as it is read under that lock.
+    fn locked_document<'run>(
+        &self,
+        locks: &'run ActionLocks,
+        holder: &Holder,
+        name: &str,
+    ) -> Result<(LockGuard<'run>, Map<String, Value>)> {
+        locks
+            .acquire(&Lock::Registry, holder)
+            .map_err(Error::from)
+            .and_then(|guard| self.document(name).map(|document| (guard, document)))
+    }
+
     /// The document as it is stored, with the keys that this version does not know.
     fn document(&self, name: &str) -> Result<Map<String, Value>> {
         let path = self.project_file(name);
-        let content = fs::read(&path).map_err(at(&path))?;
-        serde_json::from_slice(&content).map_err(|error| at(&path)(error.into()))
+        fs::read(&path)
+            .and_then(|content| serde_json::from_slice(&content).map_err(io::Error::from))
+            .map_err(at(&path))
     }
 
     /// The real path of `directory` in NFC, which no other project has registered.
@@ -202,37 +216,31 @@ impl ArganiHome {
         let path = self.project_file(name);
         let mut content = Value::Object(document).to_string();
         content.push('\n');
-        let project = config::parse(content.as_bytes(), name, &self.real_root(), true);
-        let project = match project {
-            Ok(project) => project,
-            Err(Unreadable::Newer { found }) => {
-                return Err(Error::HomeSchemaNewer { file: path, found });
+        let project = config::parse(content.as_bytes(), name, &self.real_root(), true)
+            .map_err(|reason| unreadable(name.to_owned(), path.clone(), reason))?;
+        self.projects().and_then(|registered| {
+            let mut violations = project.violations.clone();
+            let other = registered
+                .into_iter()
+                .filter(|entry| entry.folder != name)
+                .filter_map(|entry| entry.project.ok())
+                .find(|other| other.prefix.eq_ignore_ascii_case(&project.prefix));
+            if let Some(other) = other {
+                let problem = key::PROJECT_CONFIG_INVALID_PROBLEM_USED_BY_PROJECT;
+                violations.push(
+                    Violation::new("prefix", problem)
+                        .with("value", &project.prefix)
+                        .with("project", other.name),
+                );
             }
-            Err(Unreadable::Invalid(violations)) => {
+            if !violations.is_empty() {
                 return Err(self.invalid_project(name, violations));
             }
-        };
-        let mut violations = project.violations.clone();
-        let other = self
-            .projects()?
-            .into_iter()
-            .filter(|entry| entry.folder != name)
-            .filter_map(|entry| entry.project.ok())
-            .find(|other| other.prefix.eq_ignore_ascii_case(&project.prefix));
-        if let Some(other) = other {
-            let problem = key::PROJECT_CONFIG_INVALID_PROBLEM_USED_BY_PROJECT;
-            violations.push(
-                Violation::new("prefix", problem)
-                    .with("value", &project.prefix)
-                    .with("project", other.name),
-            );
-        }
-        if !violations.is_empty() {
-            return Err(self.invalid_project(name, violations));
-        }
-        let folder = self.project_folder(name);
-        file::create_directory(&folder).map_err(at(&folder))?;
-        file::write_atomic(&path, content.as_bytes(), true).map_err(at(&path))?;
-        Ok(project)
+            let folder = self.project_folder(name);
+            file::create_directory(&folder)
+                .and_then(|()| file::write_atomic(&path, content.as_bytes(), true))
+                .map_err(at(&path))
+                .map(|()| project)
+        })
     }
 }

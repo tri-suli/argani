@@ -161,14 +161,16 @@ mod tests {
     }
 
     #[test]
-    fn takes_the_variable_and_falls_back_to_the_user_folder() -> Result<()> {
-        assert_eq!(located("/tmp/h")?.root(), Path::new("/tmp/h"));
-        assert_eq!(located("~/data")?.root(), Path::new("/home/ana/data"));
-        assert_eq!(located("~")?.root(), Path::new("/home/ana"));
-        assert_eq!(located("")?.root(), Path::new("/home/ana/.argani"));
-        let fallback = ArganiHome::locate(None, Some(Path::new("/home/ana")))?;
+    fn takes_the_variable_and_falls_back_to_the_user_folder() {
+        assert_eq!(located("/tmp/h").unwrap().root(), Path::new("/tmp/h"));
+        assert_eq!(
+            located("~/data").unwrap().root(),
+            Path::new("/home/ana/data")
+        );
+        assert_eq!(located("~").unwrap().root(), Path::new("/home/ana"));
+        assert_eq!(located("").unwrap().root(), Path::new("/home/ana/.argani"));
+        let fallback = ArganiHome::locate(None, Some(Path::new("/home/ana"))).unwrap();
         assert_eq!(fallback.root(), Path::new("/home/ana/.argani"));
-        Ok(())
     }
 
     #[test]
@@ -189,14 +191,14 @@ mod tests {
     }
 
     #[test]
-    fn creates_the_home_privately_and_only_when_asked() -> Result<()> {
+    fn creates_the_home_privately_and_only_when_asked() {
         let (folder, home) = home();
 
-        assert_eq!(home.check()?, HomeState::Absent);
+        assert_eq!(home.check().unwrap(), HomeState::Absent);
         assert!(!home.is_restricted());
         assert!(!home.root().exists());
 
-        home.ensure()?;
+        home.ensure().unwrap();
 
         let root = home.root();
         let mode = fs::metadata(root).map(|m| m.permissions().mode() & 0o777);
@@ -207,42 +209,39 @@ mod tests {
             written.starts_with("{\"schemaVersion\":1,\"createdAt\":\""),
             "{written}"
         );
-        assert_eq!(home.check()?, HomeState::Current);
+        assert_eq!(home.check().unwrap(), HomeState::Current);
         assert!(!home.is_restricted());
 
         let before = tree(folder.path());
-        home.ensure()?;
-        home.ensure_before_runtime_files()?;
+        home.ensure().unwrap();
+        home.ensure_before_runtime_files().unwrap();
         assert_eq!(tree(folder.path()), before);
-        Ok(())
     }
 
     #[test]
-    fn keeps_the_mode_of_an_existing_folder_and_adds_the_layout() -> Result<()> {
+    fn keeps_the_mode_of_an_existing_folder_and_adds_the_layout() {
         let (_folder, home) = home();
         fs::create_dir_all(home.root().join("bin")).unwrap();
         fs::set_permissions(home.root(), fs::Permissions::from_mode(0o750)).unwrap();
 
-        assert_eq!(home.check()?, HomeState::Unversioned);
+        assert_eq!(home.check().unwrap(), HomeState::Unversioned);
         assert!(home.is_restricted());
-        home.ensure_before_runtime_files()?;
+        home.ensure_before_runtime_files().unwrap();
         assert!(!home.root().join("home.json").exists());
 
-        home.ensure()?;
-        assert_eq!(home.check()?, HomeState::Current);
+        home.ensure().unwrap();
+        assert_eq!(home.check().unwrap(), HomeState::Current);
         let mode = fs::metadata(home.root()).map(|m| m.permissions().mode() & 0o777);
         assert_eq!(mode.ok(), Some(0o750));
-        Ok(())
     }
 
     #[test]
-    fn creates_the_home_for_runtime_files_that_come_first() -> Result<()> {
+    fn creates_the_home_for_runtime_files_that_come_first() {
         let (_folder, home) = home();
 
-        home.ensure_before_runtime_files()?;
+        home.ensure_before_runtime_files().unwrap();
 
-        assert_eq!(home.check()?, HomeState::Current);
-        Ok(())
+        assert_eq!(home.check().unwrap(), HomeState::Current);
     }
 
     #[test]

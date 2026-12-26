@@ -488,3 +488,35 @@ fn renders_nothing_for_an_entry_that_is_not_a_label() {
 
     assert_eq!(violation.text(Language::En), "key a: ");
 }
+
+#[test]
+fn reports_each_value_of_the_wrong_shape_and_goes_on() {
+    let handover = json!([{"step": 1, "by": "human"}]);
+    let changes = [
+        json!({"unknownKey": 1}),
+        json!({"name": 1}),
+        json!({"handover": handover}),
+        json!({"scopes": [1]}),
+        json!({"scopes": [{}]}),
+        json!({"scopes": [{"name": 1, "description": "d", "checklist": "c"}]}),
+        json!({"scopes": [{"name": "data", "description": "d", "checklistFile": 1}]}),
+        json!({"reviewers": {"code": 1}, "checklists": ["code"]}),
+        json!({"reviewers": 1}),
+        json!({"projectAgents": [1]}),
+        json!({"projectAgents": [{}]}),
+        json!({"projectAgents": [{"role": 1, "paths": ["a"], "agent": "x"}]}),
+        json!({"agentModels": 1}),
+        json!({"agentModels": {"builder": 1}}),
+        json!({"timeLimits": 1}),
+        json!({"timeLimits": {"low": 1}}),
+        json!({"timeLimits": {"low": "99999999999999999999m"}}),
+        json!({"humanActionReasons": [1]}),
+        json!({"humanActionReasons": [{}]}),
+        json!({"humanActionReasons": [{"name": 1, "description": "d"}]}),
+        json!({"humanActionReasons": 1}),
+    ];
+
+    for change in changes {
+        assert!(!problems(change.clone()).is_empty(), "{change}");
+    }
+}

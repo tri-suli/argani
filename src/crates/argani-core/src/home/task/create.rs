@@ -164,16 +164,13 @@ impl<'run> ProjectTasks<'run> {
         let tasks = home.tasks_folder(&project.name);
         file::create_directory(&tasks).map_err(at(&tasks))?;
         file::remove_stale_directories(&tasks, UNFINISHED_PREFIX);
-        let random = file::random_number().map_err(at(&tasks))?;
-        let staging = tasks.join(format!(
-            "{UNFINISHED_PREFIX}{}-{random:016x}",
-            std::process::id()
-        ));
-        file::create_directory(&staging).map_err(at(&staging))?;
-        let request = staging.join(REQUEST_FILE);
-        file::write_atomic(&request, new.request.as_bytes(), true).map_err(at(&request))?;
-        data.write(&staging)?;
-        let history = staging.join(HISTORY_FILE);
+        let staging = file::random_number()
+            .and_then(|random| {
+                let process = std::process::id();
+                let staging = tasks.join(format!("{UNFINISHED_PREFIX}{process}-{random:016x}"));
+                file::create_directory(&staging).map(|()| staging)
+            })
+            .map_err(at(&tasks))?;
         let first = json!({
             "ts": data.created_at,
             "kind": "stage",
@@ -181,14 +178,18 @@ impl<'run> ProjectTasks<'run> {
             "column": "Intake",
             "reason": null,
         });
-        file::append_line(&history, &first.to_string(), true).map_err(at(&history))?;
-        Ok(PreparedTask {
-            code: code(number),
-            skipped_lines,
-            slug,
-            staging,
-            tasks: self,
-        })
+        let history = staging.join(HISTORY_FILE);
+        file::write_atomic(&staging.join(REQUEST_FILE), new.request.as_bytes(), true)
+            .and_then(|()| data.save(&staging))
+            .and_then(|()| file::append_line(&history, &first.to_string(), true))
+            .map_err(at(&staging))
+            .map(|()| PreparedTask {
+                code: code(number),
+                skipped_lines,
+                slug,
+                staging,
+                tasks: self,
+            })
     }
 }
 
@@ -201,14 +202,15 @@ impl PreparedTask<'_> {
             .home
             .tasks_folder(project)
             .join(format!("{:02}-{}", self.code.number, self.slug));
-        file::rename_directory(&self.staging, &folder).map_err(at(&folder))?;
-        Ok(FoundTask {
-            project: project.clone(),
-            title: request_title(&folder),
-            code: self.code,
-            slug: self.slug,
-            folder,
-        })
+        file::rename_directory(&self.staging, &folder)
+            .map_err(at(&folder))
+            .map(|()| FoundTask {
+                project: project.clone(),
+                title: request_title(&folder),
+                code: self.code,
+                slug: self.slug,
+                folder,
+            })
     }
 }
 

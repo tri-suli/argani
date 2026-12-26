@@ -14,6 +14,8 @@ mod task;
 mod task_data;
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod tests;
 mod violation;
 
 pub use config::{

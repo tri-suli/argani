@@ -40,13 +40,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn makes_a_slug_of_ascii_words() -> Result<()> {
-        assert_eq!(slug("Tambah halaman kontak")?, "tambah-halaman-kontak");
-        assert_eq!(slug("  Caf\u{e9}: v2.0 (baru)! ")?, "cafe-v2-0-baru");
-        assert_eq!(slug("NUL")?, "nul-task");
-        let long = slug(&"abcde ".repeat(20))?;
+    fn makes_a_slug_of_ascii_words() {
+        assert_eq!(
+            slug("Tambah halaman kontak").unwrap(),
+            "tambah-halaman-kontak"
+        );
+        assert_eq!(
+            slug("  Caf\u{e9}: v2.0 (baru)! ").unwrap(),
+            "cafe-v2-0-baru"
+        );
+        assert_eq!(slug("NUL").unwrap(), "nul-task");
+        let long = slug(&"abcde ".repeat(20)).unwrap();
         assert_eq!(long, "abcde-".repeat(10).trim_end_matches('-'));
-        Ok(())
     }
 
     #[test]

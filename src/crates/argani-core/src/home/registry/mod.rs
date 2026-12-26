@@ -90,17 +90,9 @@ impl ArganiHome {
                 unreadable: Vec::new(),
             });
         };
-        entry.project.map_err(|reason| match reason {
-            Unreadable::Newer { found } => Error::HomeSchemaNewer {
-                file: entry.file,
-                found,
-            },
-            Unreadable::Invalid(violations) => Error::ConfigInvalid {
-                project: entry.folder,
-                file: entry.file,
-                violations,
-            },
-        })
+        entry
+            .project
+            .map_err(|reason| unreadable(entry.folder, entry.file, reason))
     }
 
     /// The project called `name`, refused when another project has the same prefix.
@@ -147,22 +139,33 @@ impl ArganiHome {
     }
 }
 
+/// Why `project.json` of `project` cannot be used.
+fn unreadable(project: String, file: PathBuf, reason: Unreadable) -> Error {
+    match reason {
+        Unreadable::Newer { found } => Error::HomeSchemaNewer { file, found },
+        Unreadable::Invalid(violations) => Error::ConfigInvalid {
+            project,
+            file,
+            violations,
+        },
+    }
+}
+
 /// Names of the folders in `folder` that do not start with a dot, sorted; none when `folder` is
 /// not there.
 pub(super) fn folder_names(folder: &Path) -> Result<Vec<String>> {
-    let entries = match fs::read_dir(folder) {
+    let entries: io::Result<Vec<_>> = fs::read_dir(folder).and_then(Iterator::collect);
+    let entries = match entries {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(error) => return Err(at(folder)(error)),
     };
-    let mut names = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(at(folder))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with('.') && entry.path().is_dir() {
-            names.push(name);
-        }
-    }
+    let mut names: Vec<String> = entries
+        .into_iter()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
     names.sort();
     Ok(names)
 }

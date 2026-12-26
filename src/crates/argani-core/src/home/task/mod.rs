@@ -132,23 +132,25 @@ impl ArganiHome {
         project: &Project,
         wanted: impl Fn(&TaskFolder) -> bool,
     ) -> Result<Option<FoundTask>> {
-        let mut found = self.task_folders(&project.name)?;
-        found.retain(|folder| folder.number.is_some() && wanted(folder));
+        let mut found: Vec<(u64, TaskFolder)> = self
+            .task_folders(&project.name)?
+            .into_iter()
+            .filter(|folder| wanted(folder))
+            .filter_map(|folder| Some((folder.number?, folder)))
+            .collect();
         if found.len() > 1 {
-            let names = found.into_iter().map(|folder| folder.name).collect();
+            let names = found.into_iter().map(|(_, folder)| folder.name).collect();
             return Err(self.inconsistent(RegistryProblem::TaskFoldersClash(names)));
         }
-        Ok(found.pop().and_then(|folder| {
-            Some(FoundTask {
-                project: project.name.clone(),
-                code: TaskCode {
-                    prefix: project.prefix.clone(),
-                    number: folder.number?,
-                },
-                title: request_title(&folder.path),
-                slug: folder.slug,
-                folder: folder.path,
-            })
+        Ok(found.pop().map(|(number, folder)| FoundTask {
+            project: project.name.clone(),
+            code: TaskCode {
+                prefix: project.prefix.clone(),
+                number,
+            },
+            title: request_title(&folder.path),
+            slug: folder.slug,
+            folder: folder.path,
         }))
     }
 }

@@ -10,7 +10,7 @@ use std::path::Path;
 use super::ArganiHome;
 use super::error::{Error, Result};
 use super::slug::title;
-use super::task::{FoundTask, NewLink, NewTask, ProjectTasks, TaskCode, request_title};
+use super::task::{FoundTask, NewLink, NewTask, ProjectTasks, TaskCode, TaskFolder, request_title};
 use super::task_data::{SplitReason, TaskData};
 
 /// What a part waits for.
@@ -67,33 +67,26 @@ pub fn split_order(origin: &TaskCode, parts: &[SplitPart]) -> Result<Vec<usize>>
     })
 }
 
-/// The tasks of `project` that are parts of `origin`, with their data.
-fn existing_parts(
-    home: &ArganiHome,
-    project: &str,
-    origin: &TaskCode,
-) -> Result<Vec<(TaskCode, TaskData, String)>> {
+/// The tasks among `folders` that are parts of `origin`, with their data and titles.
+fn existing_parts(folders: &[TaskFolder], origin: &TaskCode) -> Vec<(TaskCode, TaskData, String)> {
     let origin_text = origin.to_string();
-    let parts = home
-        .task_folders(project)?
-        .into_iter()
-        .filter_map(|folder| {
-            let code = TaskCode {
-                prefix: origin.prefix.clone(),
-                number: folder.number?,
-            };
-            // Damaged task data does not stop the split; the part is then not recognised.
-            let data = TaskData::read(&folder.path, &code).ok()?;
-            (data.split_from.as_deref() == Some(&origin_text))
-                .then(|| (code, data, request_title(&folder.path)))
-        });
-    Ok(parts.collect())
+    let parts = folders.iter().filter_map(|folder| {
+        let code = TaskCode {
+            prefix: origin.prefix.clone(),
+            number: folder.number?,
+        };
+        // Damaged task data does not stop the split; the part is then not recognised.
+        let data = TaskData::read(&folder.path, &code).ok()?;
+        (data.split_from.as_deref() == Some(&origin_text))
+            .then(|| (code, data, request_title(&folder.path)))
+    });
+    parts.collect()
 }
 
 impl ArganiHome {
     /// The number of the first part of the next `split` entry of `origin`.
     pub fn next_split_index(&self, project: &str, origin: &TaskCode) -> Result<u32> {
-        let parts = existing_parts(self, project, origin)?;
+        let parts = existing_parts(&self.task_folders(project)?, origin);
         let largest = parts
             .iter()
             .filter_map(|(_, data, _)| data.split_index)
@@ -115,7 +108,9 @@ impl ProjectTasks<'_> {
     ) -> Result<Vec<FoundTask>> {
         let order = split_order(origin, parts)?;
         let name = &self.project().name;
-        let existing = existing_parts(self.home, name, origin)?;
+        // The tasks before this call: only these can be cancelled.
+        let folders = self.home.task_folders(name)?;
+        let existing = existing_parts(&folders, origin);
         // Which task stands for each part number.
         let mut codes: HashMap<u32, TaskCode> = existing
             .iter()
@@ -153,7 +148,6 @@ impl ProjectTasks<'_> {
                     created.push(task);
                 }
                 Err(Error::TaskExists { task, slug }) => {
-                    let folders = self.home.task_folders(name)?;
                     let cancelled = folders.iter().any(|folder| {
                         folder.number == Some(task.number) && is_cancelled(&folder.path)
                     });

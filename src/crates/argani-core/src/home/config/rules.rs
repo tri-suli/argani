@@ -184,7 +184,8 @@ fn judge_key(checker: &mut Checker, context: &Context, name: &str, value: &Value
             }
         }
         "humanActionReasons" => human_action_reasons(checker, value),
-        "relatedProjects" => {
+        // `relatedProjects`, the last of the known keys.
+        _ => {
             let related = checker.texts(name, value);
             checker.unique(name, &related);
             for project in related {
@@ -195,8 +196,6 @@ fn judge_key(checker: &mut Checker, context: &Context, name: &str, value: &Value
                 }
             }
         }
-        // An unknown key is already reported.
-        _ => {}
     }
 }
 

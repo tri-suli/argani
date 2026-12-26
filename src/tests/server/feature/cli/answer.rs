@@ -200,3 +200,45 @@ fn keeps_an_answer_of_another_visit_out_of_the_open_one() {
     assert_eq!(data(&fixture), before);
     assert!(recorded(&fixture, "V1 RETRY").contains("Answer: RETRY"));
 }
+
+/// The entry that was read is the one that is answered: a newer one is refused. The pipe stops the
+/// call between the two, so that nothing depends on time.
+#[test]
+fn does_not_answer_an_entry_that_came_after_the_one_it_read() {
+    let fixture = waiting("agent-failed", "- x");
+    let file = fixture.task().join("task.json");
+    let content = fs::read(&file).unwrap();
+    fs::remove_file(&file).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&file)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut child = fixture
+        .command(&["task", "command", "--from-skill"])
+        .spawn()
+        .unwrap();
+    let input = b"answer WEB-12 RETRY\n";
+    child.stdin.take().unwrap().write_all(input).unwrap();
+
+    // Opens when the call reads the task data, which follows its reading of the entry.
+    let mut pipe = fs::OpenOptions::new().write(true).open(&file).unwrap();
+    let entry = read(&fixture, "needs-human.md");
+    let next = format!(
+        "{entry}Answered: 2026-03-01T09:30:00Z\nVia: office\n\n## Visit 2\nReason: agent-failed\n\
+         Stage: needs-review\nAsked: 2026-03-01T09:45:00Z\nSource: verification.md\n- y\n"
+    );
+    put(&fixture, "needs-human.md", &next);
+    let replaced = fixture.root.join("task.json");
+    fs::write(&replaced, &content).unwrap();
+    fs::rename(&replaced, &file).unwrap();
+    pipe.write_all(&content).unwrap();
+    drop(pipe);
+
+    let (exit, value) = line(&child.wait_with_output().unwrap());
+
+    assert_eq!((exit, key(&value)), (1, "task-not-waiting"), "{value}");
+    assert_eq!(read(&fixture, "needs-human.md"), next);
+}

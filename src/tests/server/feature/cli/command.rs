@@ -1,5 +1,8 @@
 //! `task command`: `answer`, `cancel`, `revise`, `rework`, and `link`.
 
+use argani_core::home::ArganiHome;
+use argani_core::index;
+
 use super::cli_actions::*;
 use super::*;
 
@@ -339,6 +342,7 @@ fn keeps_a_link_of_intake_as_the_human_left_it() {
 }
 
 // req: FR-BRD-010 AC 6
+// req: FR-BRD-010 AC 7
 #[test]
 fn links_a_task_by_hand_once() {
     let fixture = task_fixture();
@@ -357,12 +361,23 @@ fn links_a_task_by_hand_once() {
     let (exit, value) = command(&fixture, "link WEB-12 --to WEB-7 --type fix");
     assert_eq!((exit, key(&value)), (1, "task-link-exists"), "{value}");
     assert_eq!(data(&fixture), before);
-    // The same kind writes nothing of the task; the index, a cache, is still rewritten.
+    // The same kind changes nothing: not the task, not a line of the ledger, and no row of the
+    // index, a cache whose file is still written again.
+    let task_and_ledger = |fixture: &Fixture| {
+        let mut found = data(fixture);
+        let ledger = fixture.home().join("ledger.jsonl");
+        found.retain(|path, _| path.starts_with(fixture.task()) || *path == ledger);
+        found
+    };
+    // Two changes first: the daily cleanup of the first write leaves the index behind the ledger.
+    assert_eq!(command(&fixture, "link WEB-12 --type follow-up").0, 0);
     assert_eq!(command(&fixture, "link WEB-12 --type fix").0, 0);
-    let index = fixture.home().join("index.db");
-    let mut after = data(&fixture);
-    after.insert(index.clone(), before[&index].clone());
-    assert_eq!(after, before);
+    let home = ArganiHome::locate(Some(fixture.home().as_os_str()), None).unwrap();
+    let (kept, rows) = (task_and_ledger(&fixture), index::read(&home));
+    assert!(rows.is_some());
+    assert_eq!(command(&fixture, "link WEB-12 --type fix").0, 0);
+    assert_eq!(task_and_ledger(&fixture), kept);
+    assert_eq!(index::read(&home), rows);
 }
 
 // req: FR-BRD-010 AC 8
@@ -403,4 +418,16 @@ fn shows_a_wrong_key_of_a_project_and_keeps_its_done_task() {
     let tasks = project["tasks"].as_array().unwrap();
     let old = tasks.iter().find(|task| task["code"] == "WEB-7").unwrap();
     assert_eq!(old["column"], "Done", "{value}");
+}
+
+#[test]
+fn revises_the_intent_when_the_target_is_the_intent() {
+    let fixture = task_fixture();
+    specified(&fixture, true);
+
+    let (exit, value) = revise(&fixture, "intent", "lebih singkat");
+
+    assert_eq!((exit, key(&value)), (0, "task-revised"), "{value}");
+    assert!(message(&value).contains("intent.md"), "{value}");
+    assert!(!fixture.task().join("intent.md").exists());
 }

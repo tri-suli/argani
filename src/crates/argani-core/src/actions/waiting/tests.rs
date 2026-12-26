@@ -9,7 +9,7 @@ use crate::home;
 use crate::snapshot::{self, Marker, Status};
 use crate::stage::tests::{
     ANSWERED, Folder, QUESTION, decision, handover, human_round, intent, intent_with, returned,
-    visit,
+    spec, spec_with, visit,
 };
 use crate::stage::{Finding, Stage, TaskProblem, Waiting};
 
@@ -585,11 +585,20 @@ fn finishes_an_answer_stopped_after_any_file_operation() {
     for (folder, reply, needs_sync) in cases {
         let mut stopped = 0;
         for operation in 1.. {
-            let task = if needs_sync {
-                waiting(folder.clone())
-            } else {
-                fixture(folder.clone())
+            let fresh = || {
+                if needs_sync {
+                    waiting(folder.clone())
+                } else {
+                    fixture(folder.clone())
+                }
             };
+            // The stage that the answer leads to when nothing stops it.
+            let done = fresh();
+            done.actions()
+                .answer(&done.task, &answer(reply.clone()), &environment())
+                .unwrap();
+            let task = fresh();
+            let before = task.stage();
             let child = "actions::waiting::tests::answers_in_a_child_process";
             if finishes_in_child(&task, child, operation) {
                 break;
@@ -597,8 +606,8 @@ fn finishes_an_answer_stopped_after_any_file_operation() {
             stopped += 1;
             let stage = task.stage();
             assert!(
-                !matches!(stage, Stage::Error(TaskProblem::UnknownLayout)),
-                "{reply:?} after {operation}"
+                stage == before || stage == done.stage(),
+                "{reply:?} after {operation}: {stage:?}"
             );
             let open = !task.read("needs-human.md").contains("Answered:");
             if open {
@@ -1052,4 +1061,38 @@ fn moves_the_unfinished_handover_into_the_revision() {
         .unwrap();
     assert!(task.has("revisions/1/handover.md"));
     assert!(!task.has("handover.md"));
+}
+
+#[test]
+fn takes_a_question_of_the_spec_check_about_a_claim_back_to_the_rework() {
+    let question = "Question: Is AC-2 about the layout?\nContext: The claim says so.";
+    let folder = Folder::built(&[])
+        .reviewed(1, "CHANGES", "PASS")
+        .checked(1)
+        .with(
+            "review/round-1/spec-check.md",
+            crate::stage::tests::fixture("spec-check/valid-spec-cause.md"),
+        )
+        .with("spec.md", spec_with("draft", "", question));
+    let task = waiting(folder);
+    let intent = task.read("intent.md");
+
+    task.actions()
+        .answer(
+            &task.task,
+            &answer(Reply::Questions(vec![(
+                1,
+                QuestionReply::Text("It is.".to_owned()),
+            )])),
+            &environment(),
+        )
+        .unwrap();
+    assert_eq!(task.stage(), Stage::NeedsSpec);
+
+    task.put("spec.md", &spec("draft"));
+    task.actions()
+        .approve(&task.task, Target::Spec, None, &environment())
+        .unwrap();
+    assert_eq!(task.stage().name(), "needs-rework");
+    assert_eq!(task.read("intent.md"), intent);
 }

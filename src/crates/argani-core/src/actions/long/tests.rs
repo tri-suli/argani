@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::fs::{self, File};
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::super::testing::{Fixture, fixture, now, refusal};
 use super::*;
@@ -551,6 +551,99 @@ fn waits_a_minute_for_the_task_lock_before_it_gives_a_part_up() {
     );
     assert!(!fixture.has("first.log"));
     assert_eq!(notices(&fixture), []);
+}
+
+#[test]
+fn records_the_parts_once_after_the_task_lock_was_busy_for_half_a_minute() {
+    let fixture = fixture(Folder::spec_approved());
+    let locks = locks(&fixture.home).with_wait_limit(Duration::from_millis(1));
+    let other = crate::home::testing::locks(&fixture.home);
+    let held = std::cell::RefCell::new(None);
+    let taken = Cell::new(now());
+    let time = Cell::new(now());
+    // Each look at the clock is 10 seconds later; the other holder lets go after 30.
+    let clock = || {
+        time.set(time.get() + Duration::from_secs(10));
+        if time.get() >= taken.get() + Duration::from_secs(30) {
+            held.borrow_mut().take();
+        }
+        time.get()
+    };
+    let actions = Actions {
+        locks: &locks,
+        ..at_clock(&fixture, &clock)
+    };
+    let record = |name: &str| Plan {
+        writes: vec![Write::Event(Event::Notice {
+            key: name.to_owned(),
+            criteria: None,
+        })],
+        ..Plan::default()
+    };
+    actions
+        .long_action(
+            &fixture.task,
+            &run(),
+            |_, _| Ok(()),
+            |running| {
+                let lock = Lock::Task {
+                    project: "web".to_owned(),
+                    number: 1,
+                };
+                taken.set(time.get());
+                *held.borrow_mut() = Some(other.acquire(&lock, &holder()).unwrap());
+                running.apply_part("AC-1", |_| Ok(record("first")))?;
+                assert!(time.get() >= taken.get() + Duration::from_secs(30));
+                running.apply_part("AC-2", |_| Ok(record("second")))
+            },
+            |_, ()| Ok(Plan::default()),
+        )
+        .unwrap();
+    let recorded = ["first", "second"].map(|key| Event::Notice {
+        key: key.to_owned(),
+        criteria: None,
+    });
+    assert_eq!(notices(&fixture), recorded);
+}
+
+#[cfg(unix)]
+#[test]
+fn stops_a_running_command_and_its_children_soon_after_a_cancellation() {
+    let fixture = fixture(Folder::spec_approved());
+    let result = at_clock(&fixture, &SystemTime::now).long_action(
+        &fixture.task,
+        &run(),
+        |_, _| Ok(()),
+        |running| {
+            let folder = running.folder().to_owned();
+            // The child keeps the group alive unless the whole group is stopped.
+            let invocation = Invocation {
+                program: Program::Shell("sleep 60 & sleep 60; wait"),
+                directory: &folder,
+                limit: Some(Duration::from_secs(120)),
+                stdout: &folder.join("out"),
+                stderr: None,
+            };
+            let mut cancelled = None;
+            let outcome = runner::run(&invocation, &mut || {
+                let stop = running.should_stop();
+                cancelled.get_or_insert_with(|| {
+                    let actions = fixture.actions();
+                    actions.cancel(&fixture.task, None, Via::Cli).unwrap();
+                    Instant::now()
+                });
+                stop
+            })
+            .unwrap();
+            assert_eq!(outcome.ending, runner::Ending::Stopped);
+            let waited = cancelled.unwrap().elapsed();
+            assert!(waited < Duration::from_secs(3), "{waited:?}");
+            Ok(())
+        },
+        |_, ()| Ok(note("done")),
+    );
+    assert!(matches!(refusal(result), Refusal::TaskClosed { .. }));
+    assert!(!fixture.has("notes/result.log"));
 }
 
 #[test]

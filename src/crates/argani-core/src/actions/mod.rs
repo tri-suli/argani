@@ -2,6 +2,7 @@
 
 mod direction;
 mod framework;
+mod long;
 pub mod redaction;
 mod spec_check;
 #[cfg(test)]

@@ -92,6 +92,7 @@ impl Actions<'_> {
                     content: content.into_bytes(),
                 }],
                 closes_task: true,
+                ..Plan::default()
             })
         })
     }
@@ -132,7 +133,7 @@ impl Actions<'_> {
                     )
                     .into_bytes(),
                 }],
-                closes_task: false,
+                ..Plan::default()
             })
         })
     }
@@ -173,7 +174,7 @@ impl Actions<'_> {
                 };
             Ok(Plan {
                 writes: self.revision(task, current, number, target, note, via),
-                closes_task: false,
+                ..Plan::default()
             })
         })
     }

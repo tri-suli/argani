@@ -29,7 +29,7 @@ impl Actions<'_> {
                 .collect();
             Ok(Plan {
                 writes,
-                closes_task: false,
+                ..Plan::default()
             })
         })
     }

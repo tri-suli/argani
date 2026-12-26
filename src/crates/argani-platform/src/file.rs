@@ -3,7 +3,7 @@
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 pub use crate::system::{
     is_executable, is_network_file_system, is_private_to_user, open_within, open_without_following,
@@ -238,6 +238,11 @@ fn for_each_stale(directory: &Path, prefix: &str, remove: impl Fn(&Path)) {
             remove(&entry.path());
         }
     }
+}
+
+/// Marks a file or folder as modified now, which keeps it from being removed as stale.
+pub fn refresh_modified(path: &Path) -> io::Result<()> {
+    File::open(path)?.set_modified(SystemTime::now())
 }
 
 /// A random part for the name of a temporary file or folder.

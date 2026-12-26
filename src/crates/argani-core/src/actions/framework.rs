@@ -11,7 +11,9 @@ use argani_platform::file;
 use argani_platform::lock::{ActionLocks, Holder, Lock, LockGuard};
 
 use crate::home::error::at;
-use crate::home::{self, ArganiHome, Column, FoundTask, History, Project, TaskCode, TaskSnapshot};
+use crate::home::{
+    self, ArganiHome, Column, Event, FoundTask, History, Project, TaskCode, TaskSnapshot,
+};
 use crate::snapshot::{self, Marker};
 use crate::stage::{self, Stage};
 
@@ -38,6 +40,10 @@ pub enum Refusal {
         task: TaskCode,
     },
     NoteMissing,
+    /// The same action of the task holds its work marker.
+    ActionRunning {
+        task: TaskCode,
+    },
 }
 
 impl Refusal {
@@ -47,6 +53,7 @@ impl Refusal {
             Self::NotAllowed { .. } => key::ACTION_NOT_ALLOWED,
             Self::ReworkNoReview { .. } => key::REWORK_NO_REVIEW,
             Self::NoteMissing => key::USAGE,
+            Self::ActionRunning { .. } => key::ACTION_RUNNING,
         }
     }
 }
@@ -94,6 +101,8 @@ pub(super) enum Write {
     Folder(String),
     /// Moves a file or a folder.
     Move { from: String, to: String },
+    /// Adds an entry to the history.
+    Event(Event),
 }
 
 /// The writes of an action in the order that survives a stop between any two of them.
@@ -102,6 +111,8 @@ pub(super) struct Plan {
     pub(super) writes: Vec<Write>,
     /// The action ends the task, so its snapshot goes too (FR-BRD-021).
     pub(super) closes_task: bool,
+    /// The refusal that the action ends with after its writes.
+    pub(super) then_refuse: Option<Refusal>,
 }
 
 impl Actions<'_> {
@@ -127,7 +138,7 @@ impl Actions<'_> {
         };
         // Ledger: `ledger::ensure_writable` belongs here, before the first write.
         for write in plan.writes {
-            self.apply(task, write)?;
+            self.apply(task, &task_lock, write)?;
         }
         let project_folder = self.home.project_folder(&task.project);
         if let Some(project_lock) = &project_lock {
@@ -146,16 +157,19 @@ impl Actions<'_> {
         if plan.closes_task {
             snapshot::empty_trash(&project_folder);
         }
-        Ok(stage)
+        match plan.then_refuse {
+            Some(refusal) => Err(refusal.into()),
+            None => Ok(stage),
+        }
     }
 
-    fn acquire(&self, lock: &Lock) -> Result<LockGuard<'_>> {
+    pub(super) fn acquire(&self, lock: &Lock) -> Result<LockGuard<'_>> {
         self.locks
             .acquire(lock, self.holder)
             .map_err(|error| Error::Home(error.into()))
     }
 
-    fn current(&self, task: &FoundTask) -> Result<Current> {
+    pub(super) fn current(&self, task: &FoundTask) -> Result<Current> {
         let snapshot = TaskSnapshot::read(&task.folder)?;
         let project = self.home.project(&task.project).ok();
         let stage = stage::derive(Some(&snapshot), project.as_ref());
@@ -174,8 +188,9 @@ impl Actions<'_> {
         })
     }
 
-    fn apply(&self, task: &FoundTask, write: Write) -> Result<()> {
+    fn apply(&self, task: &FoundTask, task_lock: &LockGuard<'_>, write: Write) -> Result<()> {
         match write {
+            Write::Event(event) => History::append(&task.folder, task_lock, self.now, event)?,
             Write::File { name, content } => {
                 let path = self.path(task, &name)?;
                 path.parent()

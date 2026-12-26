@@ -333,6 +333,7 @@ fn names_the_catalog_entry_of_every_error() {
         ),
         (
             Error::ConfigInvalid {
+                unreadable: true,
                 project: text(),
                 file: path.clone(),
                 violations: Vec::new(),

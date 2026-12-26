@@ -158,6 +158,7 @@ fn unreadable(project: String, file: PathBuf, reason: Unreadable) -> Error {
     match reason {
         Unreadable::Newer { found } => Error::HomeSchemaNewer { file, found },
         Unreadable::Invalid(violations) => Error::ConfigInvalid {
+            unreadable: true,
             project,
             file,
             violations,

@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use super::resolve::{comparable, comparable_text, real_path};
 use super::unreadable;
 use crate::home::ArganiHome;
-use crate::home::config::{self, PROJECT_SCHEMA_VERSION, Project};
+use crate::home::config::{self, PROJECT_SCHEMA_VERSION, Project, Unreadable};
 use crate::home::error::{Error, RegistryProblem, Result, at, utf8};
 use crate::home::names::{PROJECT_NAME_PATTERN, is_prefix, is_project_name};
 use crate::home::violation::Violation;
@@ -146,6 +146,7 @@ impl ArganiHome {
 
     pub(in crate::home) fn invalid_project(&self, name: &str, violations: Vec<Violation>) -> Error {
         Error::ConfigInvalid {
+            unreadable: false,
             project: name.to_owned(),
             file: self.project_file(name),
             violations,
@@ -220,8 +221,14 @@ impl ArganiHome {
         let path = self.project_file(name);
         let mut content = Value::Object(document).to_string();
         content.push('\n');
-        let project = config::parse(content.as_bytes(), name, &self.real_root(), true)
-            .map_err(|reason| unreadable(name.to_owned(), path.clone(), reason))?;
+        let project =
+            config::parse(content.as_bytes(), name, &self.real_root(), true).map_err(|reason| {
+                match reason {
+                    // What cannot be read here comes from the values that are to be saved.
+                    Unreadable::Invalid(violations) => self.invalid_project(name, violations),
+                    newer => unreadable(name.to_owned(), path.clone(), newer),
+                }
+            })?;
         self.projects().and_then(|registered| {
             let mut violations = project.violations.clone();
             let other = registered

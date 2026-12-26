@@ -1006,3 +1006,25 @@ fn ends_without_a_panic_when_standard_output_cannot_be_written() {
     assert_eq!(code(&output), 4);
     assert!(!text(&output.stderr).contains("panicked"));
 }
+
+#[test]
+fn names_the_damaged_project_files_when_a_directory_has_no_project() {
+    let fixture = Fixture::new();
+    let file = fixture.home().join("projects/web/project.json");
+    fs::write(&file, "{").unwrap();
+
+    let (exit, value) = fixture.json(&["board"], "");
+
+    assert_eq!(
+        (exit, key(&value)),
+        (3, "project-not-registered"),
+        "{value}"
+    );
+    assert_eq!(value["messages"][1]["key"], "project-config-invalid");
+    let line = value["messages"][1]["text"].as_str().unwrap_or_default();
+    assert!(line.contains(&file.display().to_string()), "{line}");
+
+    fs::write(&file, "{\"schemaVersion\":2}").unwrap();
+    let (_, value) = fixture.json(&["board"], "");
+    assert_eq!(value["messages"][1]["key"], "home-schema-newer", "{value}");
+}

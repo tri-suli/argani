@@ -35,6 +35,8 @@ pub enum Error {
     },
     /// A `project.json`, or the values meant for one, that cannot be accepted.
     ConfigInvalid {
+        /// The stored file cannot be used at all, as opposed to a value that is refused.
+        unreadable: bool,
         project: String,
         file: PathBuf,
         violations: Vec<Violation>,

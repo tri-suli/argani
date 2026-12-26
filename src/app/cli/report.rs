@@ -1,13 +1,18 @@
 //! The message of what stopped a subcommand.
 
-use argani_core::home::{self, ArganiHome, Error, RegistryProblem, SCHEMA_VERSION};
+use std::path::{Path, PathBuf};
+
+use argani_core::home::{
+    self, ArganiHome, Error, PROJECT_SCHEMA_VERSION, RegistryProblem, SCHEMA_VERSION, Unreadable,
+    Violation,
+};
 use argani_messages::{Language, key, label};
 use argani_platform::clock;
 
 use super::answer::Answer;
 use super::call::internal_error;
 use super::forms::Matched;
-use super::result::Role;
+use super::result::{Role, result_of};
 
 pub fn usage(language: Language, matched: &Matched) -> Answer {
     let (command, forms) = matched.usage();
@@ -33,7 +38,7 @@ pub fn core(
         let message = error.key().unwrap_or(key::INTERNAL_ERROR);
         Answer::report(language, message, Role::Cause, values)
     };
-    let shown = |path: &std::path::Path| path.display().to_string();
+    let shown = |path: &Path| path.display().to_string();
     match error {
         Error::ArganiHomeInvalid { value } => report(&[("value", value)]),
         Error::ArganiHomeNotDirectory { home } | Error::HomeLegacyData { home } => {
@@ -49,30 +54,22 @@ pub fn core(
             ("supported", &SCHEMA_VERSION.to_string()),
         ]),
         Error::ConfigInvalid {
+            unreadable,
             project,
             file,
             violations,
         } => {
-            let Some(violation) = violations.first() else {
-                return internal();
-            };
-            let values = [
-                ("project", project.as_str()),
-                ("key", &violation.key),
-                ("problem", &violation.problem_text(language)),
-                (
-                    "suggestion",
-                    &violation.suggestion_text(language).unwrap_or_default(),
-                ),
-                ("file", &shown(file)),
-            ];
-            // `(file)` stands for a file that cannot be read at all.
-            let role = if violation.key == "(file)" {
+            // A file that cannot be read is an environment error, a refused value a rejection.
+            let role = if *unreadable {
                 Role::Cause
             } else {
                 Role::InvalidValue
             };
-            Answer::report(language, key::PROJECT_CONFIG_INVALID, role, &values)
+            let mut answer = Answer::new(result_of(key::PROJECT_CONFIG_INVALID, role));
+            if !add_violations(&mut answer, language, project, file, violations) {
+                return internal();
+            }
+            answer
         }
         Error::RegistryInconsistent { home, problem } => {
             let names = match problem {
@@ -83,12 +80,78 @@ pub fn core(
             };
             report(&[("home", &shown(home)), ("problem", &names)])
         }
-        Error::ProjectNotRegistered { directory, .. } => {
-            report(&[("directory", &shown(directory))])
+        Error::ProjectNotRegistered {
+            directory,
+            unreadable,
+        } => {
+            let mut answer = report(&[("directory", &shown(directory))]);
+            if let Some(home) = home {
+                add_unreadable(&mut answer, language, home, unreadable);
+            }
+            answer
         }
         Error::TaskNotFound { task } => report(&[("task", task)]),
         Error::Io { path, source } => io_error(language, &shown(path), source),
         // No subcommand that is built can meet the others.
         _ => internal(),
+    }
+}
+
+/// Every violation of one project in one line, separated by `; ` (FR-BRD-006). `false` without one.
+fn add_violations(
+    answer: &mut Answer,
+    language: Language,
+    project: &str,
+    file: &Path,
+    violations: &[Violation],
+) -> bool {
+    let Some((first, others)) = violations.split_first() else {
+        return false;
+    };
+    // The catalog words one violation; the others follow where its suggestion ends.
+    let mut suggestion = first.suggestion_text(language).unwrap_or_default();
+    for other in others {
+        suggestion = format!("{suggestion}; {}", other.text(language));
+    }
+    let values = [
+        ("project", project),
+        ("key", &first.key),
+        ("problem", &first.problem_text(language)),
+        ("suggestion", &suggestion),
+        ("file", &file.display().to_string()),
+    ];
+    answer.add(language, key::PROJECT_CONFIG_INVALID, &values);
+    true
+}
+
+/// One more line for each project file that could not take part in the search (FR-BRD-003).
+fn add_unreadable(
+    answer: &mut Answer,
+    language: Language,
+    home: &ArganiHome,
+    unreadable: &[PathBuf],
+) {
+    let projects = home.projects().unwrap_or_default();
+    for entry in projects
+        .iter()
+        .filter(|entry| unreadable.contains(&entry.file))
+    {
+        match &entry.project {
+            Err(Unreadable::Invalid(violations)) => {
+                add_violations(answer, language, &entry.folder, &entry.file, violations);
+            }
+            Err(Unreadable::Newer { found }) => {
+                let values = [
+                    ("file", entry.file.display().to_string()),
+                    ("found", found.to_string()),
+                    ("supported", PROJECT_SCHEMA_VERSION.to_string()),
+                ];
+                let values = values
+                    .each_ref()
+                    .map(|(name, value)| (*name, value.as_str()));
+                answer.add(language, key::HOME_SCHEMA_NEWER, &values);
+            }
+            Ok(_) => {}
+        }
     }
 }

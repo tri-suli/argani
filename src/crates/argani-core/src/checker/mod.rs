@@ -54,6 +54,20 @@ pub use artifact::{Artifact, Gate};
 pub(crate) use artifact::{return_file, round_file};
 pub use task_folder::{is_binary_written, time_limit, unknown_files};
 pub use template::template;
+
+/// Whether `program` is an executable on `PATH`, or, when it names a folder, one below
+/// `directory`. Nothing is run.
+pub fn program_exists(program: &str, directory: &std::path::Path) -> bool {
+    let runs = |path: std::path::PathBuf| {
+        std::fs::metadata(path)
+            .is_ok_and(|found| found.is_file() && argani_platform::file::is_executable(&found))
+    };
+    if program.contains('/') {
+        return runs(directory.join(program));
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).any(|folder| runs(directory.join(folder).join(program)))
+}
 pub(crate) use verification::{Method, collapsed};
 pub(crate) use violation::Report;
 pub use violation::Violation;

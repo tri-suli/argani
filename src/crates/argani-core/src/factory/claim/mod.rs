@@ -24,7 +24,7 @@ use crate::home::{
 
 pub const CLAIM_SCHEMA_VERSION: u64 = 1;
 /// A claim is held while its last activity is at most this old.
-const HELD_FOR: Duration = Duration::from_secs(30 * 60);
+pub const CLAIM_HELD_FOR: Duration = Duration::from_secs(30 * 60);
 /// How far ahead of the clock an activity may be before the claim counts as lapsed.
 const AHEAD_TOLERANCE: Duration = Duration::from_secs(5 * 60);
 /// A waiting action renews the claim every two seconds, so an older mark is a dead one.
@@ -81,7 +81,7 @@ impl Claim {
     pub fn is_held(&self, now: SystemTime) -> bool {
         now.duration_since(self.last_activity().time()).map_or_else(
             |ahead| ahead.duration() <= AHEAD_TOLERANCE,
-            |age| age <= HELD_FOR,
+            |age| age <= CLAIM_HELD_FOR,
         )
     }
 
@@ -110,7 +110,7 @@ impl Claim {
 
     /// When a claim with this last activity lapses.
     pub(super) fn lapse_after(last_activity: Timestamp) -> Timestamp {
-        (last_activity.time() + HELD_FOR).into()
+        (last_activity.time() + CLAIM_HELD_FOR).into()
     }
 
     pub(super) fn stop_waiting(&mut self) {

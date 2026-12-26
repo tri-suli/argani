@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::checker::reading::{self, Visit};
 use crate::checker::{
-    Approval, Artifact, Context, DEFAULT_CRITERIA_LIMIT, EvidenceFile, HumanAnswer, Method, Moment,
-    Source, Violation, check, collapsed, round_file,
+    Approval, Artifact, Context, DEFAULT_CRITERIA_LIMIT, Environment, EvidenceFile, HumanAnswer,
+    Method, Moment, Source, Violation, check, collapsed, round_file,
 };
-use crate::home::Project;
+use crate::home::{Project, TaskSnapshot};
 
 use super::{Finding, HUMAN_ACTION, TaskProblem};
 
@@ -393,4 +393,17 @@ impl<'a> Task<'a> {
         }
         found
     }
+}
+
+/// The rules that the artifact at `path` breaks when its writer checks it (FR-ART-019); `None`
+/// when no artifact has that name.
+pub fn check_artifact(
+    snapshot: &TaskSnapshot,
+    project: &Project,
+    path: &str,
+    environment: &Environment<'_>,
+) -> Option<Vec<Violation>> {
+    let artifact = Artifact::from_path(path)?;
+    let task = Task::new(&snapshot.files, project);
+    Some(task.violations(&artifact, Moment::Write(environment)))
 }

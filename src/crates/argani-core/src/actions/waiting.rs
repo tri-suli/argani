@@ -324,7 +324,33 @@ fn missing_entry(actions: &Actions<'_>, task: &FoundTask, current: &Current) -> 
     })
 }
 
+/// What an answer of the human has to fit.
+pub struct OpenEntry {
+    pub number: u32,
+    pub reason: String,
+    /// For each question, whether it offers choices.
+    pub choices: Vec<bool>,
+}
+
 impl Actions<'_> {
+    /// The entry of `needs-human.md` that waits for its answer. Read without a lock: an answer
+    /// names its visit, so that one for an entry that has changed is refused.
+    pub fn open_entry(&self, task: &FoundTask) -> Result<Option<OpenEntry>> {
+        let current = self.current(task)?;
+        let visit = reading::visits(text(&current, NEEDS_HUMAN)).pop();
+        Ok(visit
+            .filter(|visit| !visit.answered)
+            .map(|visit| OpenEntry {
+                number: visit.number,
+                choices: visit
+                    .questions
+                    .iter()
+                    .map(|block| reading::choice(block).0.is_some())
+                    .collect(),
+                reason: visit.reason,
+            }))
+    }
+
     /// Records what the task waits for, and keeps the copies that a spec check compares with.
     /// Running it twice writes nothing the second time.
     pub fn sync(&self, task: &FoundTask, session: Option<&SessionId>) -> Result<Stage> {

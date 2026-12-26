@@ -23,4 +23,4 @@ pub use journal::Pending;
 pub use links::{LinkChange, LinkReport};
 pub use snapshot::SnapshotOutcome;
 pub use split::SplitReport;
-pub use waiting::{Answer, AnswerProblem, QuestionReply, Reply};
+pub use waiting::{Answer, AnswerProblem, OpenEntry, QuestionReply, Reply};

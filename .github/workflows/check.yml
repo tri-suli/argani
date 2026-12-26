@@ -117,14 +117,14 @@ jobs:
           x86_64-unknown-linux-musl=${{ needs.benchmark-linux.result }},${{ needs.benchmark-linux-second.result }}
           aarch64-apple-darwin=${{ needs.benchmark-macos.result }},${{ needs.benchmark-macos-second.result }}
 
-  # The abstract model of the stage table, on the reference machine.
+  # The abstract model of the stage table and the conformance with it, on the reference machine.
   stage-model:
     name: stage-model
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
-      - run: cargo xtask stage-model --human-steps 2
+      - run: cargo xtask stage-model --human-steps 2 --conformance-steps 1
 
   # Pull requests to main need this status. Those that change the marketplace get it from the installation test.
   marketplace-status:

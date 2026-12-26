@@ -10,7 +10,9 @@ const COVERAGE: &str =
 const WINDOWS: &str = "cargo check --locked --target x86_64-pc-windows-msvc";
 const MODELS: &str =
     "cargo test --release --package argani --test stage_model --locked -- --nocapture";
-const NOT_YET: [(&str, u8); 3] = [("conformance", 3), ("concurrency", 3), ("office-load", 5)];
+const CONFORMANCE: &str =
+    "cargo test --release --package argani --test stage_conformance --locked -- --nocapture";
+const NOT_YET: [(&str, u8); 2] = [("concurrency", 3), ("office-load", 5)];
 
 const FUZZ_VERSION: &str = "cargo fuzz --version";
 const BUILD: &str = "rustup run nightly-2026-12-25 cargo fuzz build --fuzz-dir tests/server/fuzz ";
@@ -71,16 +73,19 @@ fn checks_the_product_for_the_windows_target() {
 }
 
 #[test]
-fn explores_the_stage_model_up_to_three_human_steps() {
+fn explores_the_model_up_to_three_human_steps_and_conforms_up_to_two() {
     let mut tools = Recorder::default();
     let (code, text) = output(Path::new("/repository"), Some("models"), &mut tools);
     assert_eq!(code, 0, "{text}");
-    assert_eq!(tools.commands, [MODELS]);
+    assert_eq!(tools.commands, [MODELS, CONFORMANCE]);
     assert_eq!(
         tools.variables,
         [
             "ARGANI_STAGE_MODEL_HUMAN_STEPS=3",
             "ARGANI_STAGE_MODEL_REPORT=/repository/src/target/stage-model-failure.txt",
+            "ARGANI_STAGE_MODEL_CONFORMANCE_STEPS=2",
+            "ARGANI_STAGE_MODEL_REPORT=/repository/src/target/stage-model-failure.txt",
+            "CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true",
         ]
     );
 }

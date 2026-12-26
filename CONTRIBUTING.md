@@ -13,7 +13,9 @@ musl target, which also needs `musl-gcc` (package `musl-tools` on Debian and Ubu
 | `cargo xtask check --stage <stage>` | Runs one stage, for example `structure` |
 
 The benchmarks (`cargo xtask benchmark`) and the stage model (`cargo xtask stage-model`) are not part of
-`cargo xtask check`; they run separately.
+`cargo xtask check`; they run separately. The conformance of the implementation with the stage model
+is the `stage_conformance` test target: `cargo xtask check` runs it at budget 0, and
+`cargo xtask stage-model --human-steps <n> --conformance-steps <m>` at a larger one.
 
 Run `cargo xtask` from the repository root or from `src/` and its subfolders, not from `plugins/argani/`,
 `docs/`, or `sample-projects/`. It does not work from `src/tests/server/fuzz/` either, which is a workspace of

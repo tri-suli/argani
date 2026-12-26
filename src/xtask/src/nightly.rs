@@ -43,8 +43,7 @@ const PARTS: [(&str, Part); 5] = [
     ("fuzzing", Part::Fuzzing),
 ];
 /// Parts of the suite whose subject does not exist yet, with the release phase that brings it.
-const NOT_YET: [(&str, u8, &str); 3] = [
-    ("conformance", 3, "conformance up to bound 2"),
+const NOT_YET: [(&str, u8, &str); 2] = [
     ("concurrency", 3, "full concurrency tests"),
     ("office-load", 5, "office load of NFR-OFC-004"),
 ];
@@ -230,7 +229,8 @@ fn run_part(
             ("windows-build", passed)
         }
         Part::Models => {
-            let passed = stage_model::run(root, &["--human-steps", "3"], tools, out) == EXIT_PASSED;
+            let options = ["--human-steps", "3", "--conformance-steps", "2"];
+            let passed = stage_model::run(root, &options, tools, out) == EXIT_PASSED;
             if !passed {
                 let failure = Failure {
                     subject: "models".to_owned(),

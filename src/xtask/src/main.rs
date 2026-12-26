@@ -17,7 +17,7 @@ mod traceability;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask check [--stage <stage>] | requirements-trace | build | release-build | stage-model --human-steps <n> | benchmark [--gate <target>=<first>,<second>...] | nightly [--part <name> [--group <n>/<of>] [--report-failures]]";
+const USAGE: &str = "usage: cargo xtask check [--stage <stage>] | requirements-trace | build | release-build | stage-model --human-steps <n> [--conformance-steps <m>] | benchmark [--gate <target>=<first>,<second>...] | nightly [--part <name> [--group <n>/<of>] [--report-failures]]";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();

@@ -265,10 +265,9 @@ fn effects(
             vec![file(name.to_owned(), document)]
         }
         Reply::Done { link, note } => {
-            let round = current
-                .project
-                .as_ref()
-                .map(|project| stage::rounds(&current.snapshot, project).last)
+            // The round that the decision approved.
+            let round = reading::round(text(current, "decision.md"))
+                .or(visit.round)
                 .unwrap_or_default();
             let mut content = format!(
                 "# Handover: {}\n\nRound: {round}\nMethod: human\nVia: {}\n",
@@ -335,6 +334,13 @@ impl Actions<'_> {
     /// Records the answer to the open entry: its effect first, the entry last.
     pub fn answer(&self, task: &FoundTask, answer: &Answer) -> Result<Stage> {
         self.write_task(task, |current| {
+            if let Stage::Error(problem) = &current.stage {
+                return Err(Refusal::Unreadable {
+                    task: task.code.clone(),
+                    problem: problem.clone(),
+                }
+                .into());
+            }
             let content = text(current, NEEDS_HUMAN);
             let entry = reading::visits(content)
                 .pop()

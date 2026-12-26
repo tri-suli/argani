@@ -624,3 +624,40 @@ fn stage_reads_an_entry_as_answered_whatever_fences_the_note_holds() {
         assert!(task.read("needs-human.md").contains("~~~~~~text\n"));
     }
 }
+
+/// Makes the configuration of the project unreadable, which gives every task the stage `error`.
+fn break_configuration(task: &Fixture) {
+    let file = task.home.project_folder("web").join("project.json");
+    std::fs::write(file, "{").unwrap();
+}
+
+#[test]
+fn refuses_every_answer_of_a_task_that_cannot_be_read_and_writes_nothing() {
+    let done = Reply::Done {
+        link: None,
+        note: None,
+    };
+    for (folder, reply) in [
+        (step_entry("handover-uncertain", "needs-handover"), done),
+        (rounds_used_up(), note()),
+        (rounds_used_up(), Reply::Cancel),
+        (Folder::clean(), note()),
+    ] {
+        let task = fixture(folder);
+        if matches!(task.stage(), Stage::NeedsHuman(Waiting::Missing(_))) {
+            task.actions().sync(&task.task, None).unwrap();
+        }
+        break_configuration(&task);
+        let before = task.tree();
+        let refused = refusal(task.actions().answer(&task.task, &answer(reply.clone())));
+        assert_eq!(
+            refused,
+            Refusal::Unreadable {
+                task: task.task.code.clone(),
+                problem: TaskProblem::ConfigUnreadable,
+            },
+            "{reply:?}"
+        );
+        assert_eq!(task.tree(), before, "{reply:?}");
+    }
+}

@@ -14,7 +14,7 @@ use argani_platform::lock::{Lock, LockError, LockGuard};
 use crate::factory::SessionId;
 use crate::home::error::at;
 use crate::home::{self, Event, FoundTask};
-use crate::snapshot::{Marker, Status};
+use crate::snapshot::{Marker, Status, work_folder_name};
 use crate::stage::Stage;
 
 use super::framework::{Actions, Current, Error, Plan, Refusal, Result, Write};
@@ -310,7 +310,7 @@ impl Actions<'_> {
         file::remove_stale_directories(&folders, "");
         file::random_number()
             .and_then(|number| {
-                let folder = folders.join(format!("{number:016x}"));
+                let folder = folders.join(work_folder_name(number));
                 file::create_directory(&folder).map(|()| folder)
             })
             .map_err(|source: io::Error| at(&folders)(source).into())

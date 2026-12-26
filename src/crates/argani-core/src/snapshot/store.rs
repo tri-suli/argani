@@ -44,6 +44,19 @@ pub struct Marker {
     pub other: Map<String, Value>,
 }
 
+/// The name of a work folder under `tmp/`.
+pub(crate) fn work_folder_name(number: u64) -> String {
+    format!("{number:016x}")
+}
+
+/// A `workDir` of any other form is not followed: the folder it names gets deleted.
+fn is_work_folder_name(name: &str) -> bool {
+    name.len() == 16
+        && name
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 pub fn snapshot_folder(project_folder: &Path) -> PathBuf {
     project_folder.join(SNAPSHOT_FOLDER)
 }
@@ -57,7 +70,9 @@ impl Marker {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(at(&file)(error)),
         };
-        parse_versioned(&file, Some(text)).map(Some)
+        let mut marker: Self = parse_versioned(&file, Some(text))?;
+        marker.work_dir = marker.work_dir.filter(|name| is_work_folder_name(name));
+        Ok(Some(marker))
     }
 
     pub fn write(&self, project_folder: &Path) -> Result<()> {

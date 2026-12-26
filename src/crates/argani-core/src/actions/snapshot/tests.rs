@@ -288,3 +288,46 @@ fn reads_the_builds_of_the_history() {
         "{result:?}"
     );
 }
+
+fn reservation_of(task: &Fixture, code: &str, work_dir: &str) {
+    reservation(task, code);
+    let mut found = marker(task).unwrap();
+    found.work_dir = Some(work_dir.to_owned());
+    found.write(&project_folder(task)).unwrap();
+}
+
+#[test]
+fn deletes_no_folder_for_a_work_dir_that_the_binary_did_not_make() {
+    let canaries = ["tmp/kept/a", "projects/kept", "kept"];
+    for value in ["..", "../projects", "", ".", "absolute", "0123456789abcdef"] {
+        for cancel in [true, false] {
+            let task = task();
+            let home = task.home.root().to_owned();
+            for name in canaries {
+                fs::create_dir_all(home.join(name)).unwrap();
+            }
+            let outside = root(&task).join("sub");
+            fs::create_dir_all(&outside).unwrap();
+            let linked = home.join("tmp/0123456789abcdef");
+            std::os::unix::fs::symlink(&outside, &linked).unwrap();
+            let value = match value {
+                "absolute" => outside.to_string_lossy().into_owned(),
+                other => other.to_owned(),
+            };
+            reservation_of(&task, "WEB-1", &value);
+            let actions = task.actions();
+            if cancel {
+                actions
+                    .cancel(&task.task, None, crate::actions::Via::Cli)
+                    .unwrap();
+            } else {
+                actions.create_snapshot(&task.task, None).unwrap();
+            }
+            actions.after_output().unwrap();
+            for name in canaries {
+                assert!(home.join(name).exists(), "{value:?} {cancel}: {name}");
+            }
+            assert!(outside.exists(), "{value:?} {cancel}");
+        }
+    }
+}

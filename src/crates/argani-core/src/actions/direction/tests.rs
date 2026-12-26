@@ -475,6 +475,32 @@ fn keeps_a_finished_task_closed_when_its_stage_is_an_error() {
 }
 
 #[test]
+fn takes_a_handover_as_finished_only_with_a_decision_of_the_last_round() {
+    let folder = Folder::second_round("PASS", "PASS")
+        .with("review/round-1/checklists.md", "bad\n")
+        .with("decision.md", decision("APPROVE", 1))
+        .with("handover.md", handover(2));
+    let fixture = fixture(folder);
+    assert!(matches!(fixture.stage(), Stage::Error(_)));
+    fixture
+        .actions()
+        .cancel(&fixture.task, None, Via::Cli)
+        .unwrap();
+}
+
+#[test]
+fn reworks_once_the_spec_check_of_round_one_has_started() {
+    // The spec check changed what has to be proved, so round 1 is no longer complete.
+    let folder = Folder::built(&[])
+        .reviewed(1, "CHANGES", "PASS")
+        .checked(1)
+        .without("review/round-1/acceptance.md");
+    let fixture = fixture(folder);
+    fixture.actions().rework(&fixture.task, "again").unwrap();
+    assert!(fixture.has("review/round-2/review-human.md"));
+}
+
+#[test]
 fn resumes_a_stopped_revision_that_another_problem_hides() {
     let folder = Folder::intent_approved()
         .with("revisions/1/spec.md", "old\n")

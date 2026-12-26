@@ -114,7 +114,8 @@ fn reports_an_unlisted_dependency_of_the_workspace_and_of_the_fuzz_workspace() {
     let root = TempDir::new().unwrap();
     let product = package(
         "argani",
-        "[workspace]\nexclude = [\"tests\"]\n[dependencies]\nfoo = { path = \"../foo\" }\n",
+        "[workspace]\nexclude = [\"tests\"]\n[dependencies]\nfoo = { path = \"../foo\" }\n\
+         toml = { path = \"../toml\" }\n",
     );
     let fuzz = package(
         "fuzz",
@@ -125,6 +126,9 @@ fn reports_an_unlisted_dependency_of_the_workspace_and_of_the_fuzz_workspace() {
         &[
             ("foo/Cargo.toml", &package("foo", "")),
             ("foo/src/lib.rs", ""),
+            // Listed for development only.
+            ("toml/Cargo.toml", &package("toml", "")),
+            ("toml/src/lib.rs", ""),
             ("src/Cargo.toml", &product),
             ("src/src/lib.rs", ""),
             ("src/tests/server/fuzz/Cargo.toml", &fuzz),
@@ -135,12 +139,13 @@ fn reports_an_unlisted_dependency_of_the_workspace_and_of_the_fuzz_workspace() {
     let source = root.path().join("src").canonicalize().unwrap();
     let violations = direct_crates(&source, true, &mut System);
 
-    assert_eq!(violations.len(), 2, "{violations:?}");
-    for (violation, manifest) in violations
-        .iter()
-        .zip(["src/Cargo.toml", "src/tests/server/fuzz/Cargo.toml"])
-    {
-        let start = format!("dependencies: '{manifest}' depends on 'foo'");
+    assert_eq!(violations.len(), 3, "{violations:?}");
+    for (violation, (manifest, name)) in violations.iter().zip([
+        ("src/Cargo.toml", "foo"),
+        ("src/Cargo.toml", "toml"),
+        ("src/tests/server/fuzz/Cargo.toml", "foo"),
+    ]) {
+        let start = format!("dependencies: '{manifest}' depends on '{name}'");
         assert!(violation.starts_with(&start), "{violation}");
     }
 }

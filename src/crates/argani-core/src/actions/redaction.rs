@@ -96,10 +96,12 @@ fn secrets(environment: &[(OsString, OsString)]) -> Vec<(String, &[u8])> {
 }
 
 /// Every block from the line that begins a private key to the line that ends it. A block without
-/// an end reaches to the end of the text, so that half a key is not shown.
+/// an end reaches to the last line that can be part of it, so that half a key is not shown.
 fn private_keys(text: &[u8]) -> Vec<Range<usize>> {
     let mut blocks = Vec::new();
     let mut begun = None;
+    // Where the open block stops if no line ends it.
+    let mut cut = None;
     let mut start = 0;
     for line in text.split_inclusive(|&byte| byte == b'\n') {
         let body = line.strip_suffix(b"\n").unwrap_or(line);
@@ -108,18 +110,33 @@ fn private_keys(text: &[u8]) -> Vec<Range<usize>> {
         let opens = last_boundary(body, b"-----BEGIN ");
         let closes = last_boundary(body, b"-----END ");
         if opens.is_some() {
+            if let (Some(from), Some(end)) = (begun, cut) {
+                blocks.push(from..end);
+                begun = None;
+            }
             begun.get_or_insert(start);
+            cut = None;
+        } else if begun.is_some() && closes.is_none() && !key_content(body) {
+            cut.get_or_insert(start - 1);
         }
         if closes.is_some()
             && closes > opens
             && let Some(from) = begun.take()
         {
             blocks.push(from..start + body.len());
+            cut = None;
         }
         start += line.len();
     }
-    blocks.extend(begun.map(|from| from..text.len()));
+    blocks.extend(begun.map(|from| from..cut.unwrap_or(text.len())));
     blocks
+}
+
+/// Whether a line can be inside a PEM block: base64, one of its headers, or blank.
+fn key_content(line: &[u8]) -> bool {
+    let line = line.trim_ascii();
+    let base64 = |byte: &u8| byte.is_ascii_alphanumeric() || b"+/=".contains(byte);
+    line.iter().all(base64) || line.starts_with(b"Proc-Type:") || line.starts_with(b"DEK-Info:")
 }
 
 /// Where the last `opening` with a label that ends with `PRIVATE KEY` and then five dashes is.

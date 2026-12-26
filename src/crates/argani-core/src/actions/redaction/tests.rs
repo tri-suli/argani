@@ -202,3 +202,27 @@ fn takes_time_in_proportion_to_the_text_and_not_to_the_square_of_its_secrets() {
     assert_eq!(redacted, "[redacted:TOKEN]\n".repeat(200_000));
     assert!(started.elapsed() < Duration::from_secs(20));
 }
+
+#[test]
+fn ends_a_key_block_without_an_end_where_the_lines_stop_being_a_key() {
+    let text = b"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\
+        DEK-Info: AES-128-CBC,00\n\nAAAA+/bb==\nerror: build failed\nnext\n";
+    assert_eq!(
+        redact(text, &[]),
+        "[redacted:private-key]\nerror: build failed\nnext\n"
+    );
+}
+
+#[test]
+fn keeps_a_whole_key_block_redacted_whatever_its_lines_look_like() {
+    let prefixed = b"app | -----BEGIN PRIVATE KEY-----\napp | AAAA\n\
+        app | -----END PRIVATE KEY-----\nnext";
+    assert_eq!(redact(prefixed, &[]), "[redacted:private-key]\nnext");
+    // A block without an end, then a whole one.
+    let both = b"-----BEGIN PRIVATE KEY-----\nAAAA\n- stop\n-----BEGIN PRIVATE KEY-----\n\
+        BBBB\n-----END PRIVATE KEY-----\nnext";
+    assert_eq!(
+        redact(both, &[]),
+        "[redacted:private-key]\n- stop\n[redacted:private-key]\nnext"
+    );
+}

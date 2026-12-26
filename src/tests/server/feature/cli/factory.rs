@@ -125,3 +125,18 @@ fn records_a_reported_link_and_rejects_one_without_an_origin() {
         );
     }
 }
+
+// shortcut: refused until release phase 4, which asks the human instead (FR-FAC-030).
+#[test]
+fn refuses_a_time_limit_above_the_maximum_without_writing() {
+    let fixture = task_fixture();
+    put(&fixture, "intent.md", &approved(&intent()));
+    let files = ["time-limit.md", "needs-human.md", "history.jsonl"];
+    let before = files.map(|name| read(&fixture, name));
+
+    let input = r#"{"limit":"900h","reason":"x"}"#;
+    let (exit, value) = factory(&fixture, "time-limit", input);
+
+    assert_eq!((exit, key(&value)), (1, "action-not-allowed"), "{value}");
+    assert_eq!(files.map(|name| read(&fixture, name)), before);
+}

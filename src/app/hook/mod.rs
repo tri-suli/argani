@@ -154,12 +154,13 @@ impl Context {
         }
     }
 
-    /// Keeps the claims of the session alive (FR-HOK-013).
+    /// Keeps the claims of the session alive (FR-HOK-013). Called last: what it tells is not
+    /// recorded as an event, and the same message is not told again.
     pub fn record_activity(&self, session: Option<&str>) {
         if let Some(session) = session {
             self.record(Some(session), |home| {
-                // Only standard error: the board shows a damaged claim, and an event for each
-                // hook call of every session would flood the event log.
+                // Only standard error: an event for each hook call of every session would flood
+                // the event log. The board shows an unreadable claim of a task that has a folder.
                 if let Some(unreadable) = record_session_activity(home, self.now, session)?
                     && self.is_first(&unreadable.to_string())
                 {

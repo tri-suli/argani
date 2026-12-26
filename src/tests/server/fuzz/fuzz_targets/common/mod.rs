@@ -14,20 +14,21 @@ use std::sync::OnceLock;
 
 use argani_core::home::{ArganiHome, Project, parse_project};
 
-/// A folder of this target, emptied when the process starts. The path does not change between runs,
-/// so that a saved input that names it reproduces.
+/// A folder of this process, emptied when it starts, so that two runs of a target do not share files.
+/// A saved input reaches it through a relative path.
 pub fn scratch(target: &str) -> &'static Path {
     static FOLDER: OnceLock<PathBuf> = OnceLock::new();
     FOLDER.get_or_init(|| {
-        // Memory where the system offers it: a stall of the disk would count against the second
-        // that one input may take.
+        // In memory where the system offers it: the second that one input may take is wall time.
         let memory = Path::new("/dev/shm");
         let base = if memory.is_dir() {
             memory.to_owned()
         } else {
             std::env::temp_dir()
         };
-        let folder = base.join("argani-fuzz").join(target);
+        let folder = base
+            .join("argani-fuzz")
+            .join(format!("{target}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).expect("the scratch folder can be made");
         folder

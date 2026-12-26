@@ -1,1 +1,1 @@
-{"session_id":"session-1","cwd":"/work/web","hook_event_name":"PreToolUse","agent_type":"argani:builder","agent_id":"agent-1","tool_name":"Write","tool_input":{"file_path":"/dev/shm/argani-fuzz/hook_input_parser/home/projects/web/tasks/01-contact/build.md","content":"# Build\n"}}
+{"session_id":"session-1","cwd":"/work/web","hook_event_name":"PreToolUse","agent_type":"argani:builder","agent_id":"agent-1","tool_name":"Write","tool_input":{"file_path":"../home/projects/web/tasks/12-contact/build.md","content":"# Build\n"}}

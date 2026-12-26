@@ -7,7 +7,6 @@ mod history;
 pub(crate) mod jsonl;
 mod location;
 mod names;
-mod number;
 mod registry;
 mod slug;
 mod snapshot;
@@ -25,6 +24,7 @@ pub(crate) use config::minutes as limit_duration;
 pub use config::{
     MAXIMUM_SIZE, PROJECT_SCHEMA_VERSION, Project, Risk, Unreadable, parse as parse_project,
 };
+pub(crate) use error::at;
 pub use error::{Error, RegistryProblem, Result};
 pub use filesystem::UnreliableFilesystem;
 pub use history::{

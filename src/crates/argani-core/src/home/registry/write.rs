@@ -17,8 +17,8 @@ use crate::home::ArganiHome;
 use crate::home::config::{self, PROJECT_SCHEMA_VERSION, Project};
 use crate::home::error::{Error, RegistryProblem, Result, at, utf8};
 use crate::home::names::{PROJECT_NAME_PATTERN, is_prefix, is_project_name};
-use crate::home::number::task_numbers;
 use crate::home::violation::Violation;
+use crate::ledger;
 
 /// Keys that an update never changes (FR-BRD-002).
 const FIXED_KEYS: [&str; 3] = ["schemaVersion", "name", "paths"];
@@ -204,10 +204,9 @@ impl ArganiHome {
             return Ok(());
         };
         let tasks = super::folder_names(&self.project_folder(name).join("tasks"))?;
-        let numbered = task_numbers(self)?
-            .0
-            .iter()
-            .any(|entry| entry.project == name || entry.prefix.eq_ignore_ascii_case(old));
+        let numbered = ledger::read(self)?
+            .task_numbers()
+            .any(|(prefix, project, _)| project == name || prefix.eq_ignore_ascii_case(old));
         if tasks.is_empty() && !numbered {
             return Ok(());
         }

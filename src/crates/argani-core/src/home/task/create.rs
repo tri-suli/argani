@@ -13,11 +13,11 @@ use crate::home::ArganiHome;
 use crate::home::config::Project;
 use crate::home::error::{Error, Result, at, utf8};
 use crate::home::history::{Column, Event, History};
-use crate::home::number::{record_number, task_numbers};
 use crate::home::slug::slug;
 use crate::home::task_data::{
     CheckedOrigin, DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData,
 };
+use crate::ledger;
 
 const UNFINISHED_PREFIX: &str = ".new-";
 
@@ -152,18 +152,19 @@ impl<'run> ProjectTasks<'run> {
         let numbers: Vec<_> = folders.iter().filter_map(|folder| folder.number).collect();
         // A claim without a folder is what a stopped creation or a removed task left behind.
         home.remove_orphan_claims(&project.name, &numbers);
-        let (recorded, skipped_lines) = task_numbers(home)?;
+        let recorded = ledger::read(home)?;
+        ledger::record_missing(home, &project.name, &recorded, &self.lock)?;
         let last = recorded
-            .iter()
-            .filter(|entry| entry.prefix.eq_ignore_ascii_case(&project.prefix))
-            .map(|entry| entry.number)
+            .task_numbers()
+            .filter(|(prefix, ..)| prefix.eq_ignore_ascii_case(&project.prefix))
+            .map(|(.., number)| number)
             .chain(folders.iter().filter_map(|folder| folder.number))
             .max()
             .unwrap_or(0);
         let number = last
             .checked_add(1)
             .ok_or_else(|| at(&home.ledger_file())(io::ErrorKind::InvalidData.into()))?;
-        record_number(
+        ledger::record_task_number(
             home,
             &data.created_at,
             &project.prefix,
@@ -192,7 +193,7 @@ impl<'run> ProjectTasks<'run> {
             .map_err(at(&staging))
             .map(|()| PreparedTask {
                 code: code(number),
-                skipped_lines,
+                skipped_lines: recorded.skipped_lines,
                 slug,
                 staging,
                 tasks: self,

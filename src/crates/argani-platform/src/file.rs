@@ -146,6 +146,15 @@ pub fn append_line(path: &Path, line: &str, sync: bool) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether a line can be appended to `path`, which is created empty when it is not there.
+pub fn check_appendable(path: &Path) -> io::Result<()> {
+    OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+        .map(drop)
+}
+
 /// Creates a new private file from a stream and makes its content durable. For a file that only
 /// becomes visible when its folder is renamed into place; every other write uses `write_atomic`.
 pub fn create_file(path: &Path, contents: &mut impl Read) -> io::Result<()> {
@@ -416,6 +425,20 @@ mod tests {
 
         assert!(!is_network_file_system(folder.path())?);
         assert!(is_network_file_system(&folder.path().join("missing")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn says_whether_a_file_takes_appends() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("ledger.jsonl");
+
+        check_appendable(&file)?;
+        fs::write(&file, "kept")?;
+        check_appendable(&file)?;
+
+        assert_eq!(fs::read_to_string(&file)?, "kept");
+        assert!(check_appendable(folder.path()).is_err());
         Ok(())
     }
 

@@ -201,7 +201,7 @@ fn skips_damaged_ledger_lines_and_counts_them() -> Result<()> {
 
     let prepared = tasks.prepare(&request("a", &directory, NewLink::None))?;
 
-    assert_eq!((prepared.code.number, prepared.skipped_lines), (8, 3));
+    assert_eq!((prepared.code.number, prepared.skipped_lines), (8, 5));
     Ok(())
 }
 

@@ -4,6 +4,7 @@ pub mod checker;
 pub mod events;
 pub mod factory;
 pub mod home;
+pub mod ledger;
 pub mod runner;
 pub mod snapshot;
 pub mod stage;

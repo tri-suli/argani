@@ -107,7 +107,7 @@ pub fn time_limit(value: &str) -> Option<Violation> {
 mod tests {
     use super::{Moment, time_limit, unknown_files};
 
-    // req: FR-ART-002
+    // req: FR-ART-002 AC 4
     #[test]
     fn leaves_temporary_files_and_reports_the_claim() {
         let files = [".tmp-1-ab", "review/round-1/.tmp-2-cd", "claim.json"];
@@ -118,7 +118,7 @@ mod tests {
         assert_eq!(found, ["claim.json"]);
     }
 
-    // req: FR-ART-002
+    // req: FR-ART-002 AC 1
     #[test]
     fn knows_only_the_listed_files() {
         let strangers = [
@@ -139,7 +139,7 @@ mod tests {
         );
     }
 
-    // req: FR-ART-002
+    // req: FR-ART-002 AC 1, FR-BRD-022 AC 1
     #[test]
     fn knows_the_handover_returns_and_board_files() {
         let files = [
@@ -148,6 +148,7 @@ mod tests {
             "task.json",
             "history.jsonl",
             "ratings.jsonl",
+            ".tmp-1-ab",
         ];
         assert_eq!(unknown_files(&files, Moment::Audit), []);
     }

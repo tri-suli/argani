@@ -158,7 +158,7 @@ fn keeps_every_file_outside_a_task_folder_for_the_binary() {
     }
 }
 
-// req: FR-HOK-004 AC 2
+// req: FR-HOK-004 AC 2, FR-BRD-022 AC 2
 #[test]
 fn keeps_the_files_of_the_binary_in_a_task_folder() {
     let fixture = Fixture::new();

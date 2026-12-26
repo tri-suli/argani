@@ -334,3 +334,40 @@ fn ignores_the_files_of_the_board() {
     assert_eq!(stage(), before);
     assert_eq!(before, Stage::NeedsIntentApproval);
 }
+
+// req: FR-BRD-022 AC 3
+#[test]
+fn keeps_the_stage_without_the_files_and_the_claim_of_the_board() {
+    let project_folder = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    let task = project_folder.path().join("tasks/01-a");
+    let write = |path: &Path, content: &str| {
+        let parent = path.parent().unwrap_or(path);
+        fs::create_dir_all(parent).unwrap_or_else(|error| panic!("{error}"));
+        fs::write(path, content).unwrap_or_else(|error| panic!("{error}"));
+    };
+    let stage = || {
+        let snapshot = TaskSnapshot::read(&task).unwrap_or_else(|error| panic!("{error:?}"));
+        derive(Some(&snapshot), Some(&project_with("")))
+    };
+    let board = [
+        task.join("task.json"),
+        task.join("history.jsonl"),
+        task.join("ratings.jsonl"),
+        project_folder.path().join("claims/1.json"),
+    ];
+    write(&task.join("request.md"), "a");
+    write(&task.join("intent.md"), &intent("draft"));
+    for path in &board {
+        write(path, "{}");
+    }
+    let before = stage();
+    assert_eq!(before, Stage::NeedsIntentApproval);
+    for path in &board {
+        write(path, "\u{0}not json");
+    }
+    assert_eq!(stage(), before);
+    for path in &board {
+        fs::remove_file(path).unwrap_or_else(|error| panic!("{error}"));
+    }
+    assert_eq!(stage(), before);
+}

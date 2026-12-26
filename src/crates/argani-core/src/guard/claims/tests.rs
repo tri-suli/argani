@@ -44,7 +44,7 @@ fn allows_the_outputs_of_the_running_runs_only() {
     );
 }
 
-// req: FR-HOK-003 AC 3, FR-HOK-003 AC 4
+// req: FR-HOK-003 AC 3, FR-HOK-003 AC 4, FR-ART-029 AC 14
 #[test]
 fn keeps_revisions_and_finished_returns() {
     let fixture = Fixture::new();

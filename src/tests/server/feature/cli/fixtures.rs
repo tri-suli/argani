@@ -83,13 +83,17 @@ fn reads_every_fixture_without_an_internal_error() {
         entries
     };
     // A panic in a hook is a `hook-error`, so those count too. The one that stays: an event
-    // that is given the input of another event cannot read it.
-    let errors = |fixture: &Fixture| {
+    // that is given the input of another event cannot read it. Of a fixture that is no hook input
+    // itself, the input is one of `before-write`.
+    let errors = |fixture: &Fixture, kind: &str| {
         let events = fixture.events();
         let errors = events
             .iter()
             .filter(|e| e["event"] == "internal-error" || e["event"] == "hook-error")
-            .filter(|e| e["error"] != "the hook input cannot be read")
+            .filter(|e| {
+                e["error"] != "the hook input cannot be read"
+                    || (kind != "hook-input" && e["hookEvent"] == "before-write")
+            })
             // A seed names a transcript of the machine it stands for.
             .filter(|e| e["error"] != "the agent transcript cannot be read");
         errors.count()
@@ -146,7 +150,7 @@ fn reads_every_fixture_without_an_internal_error() {
                 }
             }
             // The clock of the fixture does not move, so the count of its own lines is known.
-            let before = errors(&fixture);
+            let before = errors(&fixture, &kind);
 
             let board = fixture.call(&["board", "--all"], b"");
             assert_ne!(code(&board), 4, "{kind}/{name}: {}", text(&board.stdout));
@@ -164,7 +168,7 @@ fn reads_every_fixture_without_an_internal_error() {
                 assert_eq!(code(&output), 0, "{kind}/{name}, {event}");
             }
 
-            assert_eq!(errors(&fixture), before, "{kind}/{name}");
+            assert_eq!(errors(&fixture, &kind), before, "{kind}/{name}");
             run += 1;
         }
     }

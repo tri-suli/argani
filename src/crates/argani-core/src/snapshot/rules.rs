@@ -156,6 +156,7 @@ pub(super) fn walk(
     root: &Path,
     snapshot_ignore: &[String],
     default_ignore: bool,
+    recorded: &dyn Fn(&[u8]) -> bool,
     check: &mut dyn FnMut() -> Result<()>,
 ) -> Result<Vec<Found>> {
     let rules = Arc::new(Rules {
@@ -192,6 +193,11 @@ pub(super) fn walk(
             }
             Err(error) => {
                 let file = path_of(&error).unwrap_or(root).to_owned();
+                // A recorded path that is now a folder nobody can list is gone, not an error.
+                let relative = file.strip_prefix(root).unwrap_or(&file);
+                if recorded(path_bytes(relative)) {
+                    continue;
+                }
                 return Err(at(&file)(io::Error::other(error)));
             }
         };

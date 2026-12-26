@@ -10,7 +10,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 
-use rustix::fs::{Mode, OFlags, fcntl_setfl, openat, readlinkat};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, fcntl_setfl, openat, readlinkat, statat};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal};
 
@@ -146,6 +146,14 @@ pub fn open_within(root: &Path, relative: &Path) -> io::Result<Option<Entry>> {
             Err(Errno::NOENT) => Ok(None),
             // A socket.
             Err(Errno::NXIO | Errno::OPNOTSUPP) => Ok(Some(Entry::Other)),
+            // A folder or a pipe that may not be opened is still no file.
+            Err(Errno::ACCESS)
+                if statat(&at, part, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|found| {
+                    FileType::from_raw_mode(found.st_mode) != FileType::RegularFile
+                }) =>
+            {
+                Ok(Some(Entry::Other))
+            }
             Err(error) => Err(error.into()),
         };
     }

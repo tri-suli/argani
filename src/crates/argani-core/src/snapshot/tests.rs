@@ -1194,7 +1194,7 @@ fn what_changes_after_it_is_listed_is_not_followed_and_what_is_gone_is_left_out(
     fixture.link("was-link", "kept.txt");
     fs::create_dir(fixture.outside("elsewhere")).unwrap();
     fs::write(fixture.outside("elsewhere/file.txt"), "UNIQUE-MARKER\n").unwrap();
-    let found = walk(&fixture.project(), &[], true, &mut || Ok(())).unwrap();
+    let found = walk(&fixture.project(), &[], true, &|_| false, &mut || Ok(())).unwrap();
     fs::remove_dir_all(fixture.project().join("folder")).unwrap();
     fixture.link("folder", fixture.outside("elsewhere"));
     fixture.remove("gone.txt");
@@ -1285,7 +1285,7 @@ fn exactly_the_largest_total_is_allowed_and_one_byte_more_is_not() {
         let file = File::create(fixture.project().join(format!("sparse-{number}"))).unwrap();
         file.set_len(MAXIMUM_FILE_SIZE).unwrap();
     }
-    let listed = || walk(&fixture.project(), &[], true, &mut || Ok(())).unwrap();
+    let listed = || walk(&fixture.project(), &[], true, &|_| false, &mut || Ok(())).unwrap();
     check_size(&listed()).unwrap();
 
     fixture.write("one-more", "x");
@@ -1308,7 +1308,7 @@ fn what_vanishes_while_the_project_is_listed_is_left_out() {
             fixture.write(name, "x\n");
         }
         let mut calls = 0;
-        let found = walk(&fixture.project(), &[], true, &mut || {
+        let found = walk(&fixture.project(), &[], true, &|_| false, &mut || {
             calls += 1;
             if calls == gone_at {
                 fs::remove_dir_all(fixture.project().join("sub")).unwrap();
@@ -1335,4 +1335,25 @@ fn a_folder_that_cannot_be_listed_is_named_in_the_error() {
     // An error that names no file is told of the project.
     let nameless = ignore::Error::Io(io::ErrorKind::Other.into());
     assert_eq!(path_of(&nameless), None);
+}
+
+#[test]
+fn a_recorded_file_that_is_now_an_unreadable_pipe_or_folder_is_removed() {
+    let fixture = Fixture::new();
+    fixture.write("now-folder", "one\n");
+    fixture.write("now-pipe", "one\n");
+    fixture.create();
+    fixture.remove("now-folder");
+    fixture.remove("now-pipe");
+    fs::create_dir(fixture.project().join("now-folder")).unwrap();
+    fixture.pipe("now-pipe");
+    fixture.mode("now-folder", 0o000);
+    fixture.mode("now-pipe", 0o000);
+
+    let patch = fixture.diff_with(&[]);
+    fixture.mode("now-folder", 0o700);
+
+    let patch = String::from_utf8(patch.unwrap()).unwrap();
+    assert_eq!(changed(&patch), ["now-folder", "now-pipe"]);
+    assert_eq!(patch.matches("deleted file mode 100644\n").count(), 2);
 }

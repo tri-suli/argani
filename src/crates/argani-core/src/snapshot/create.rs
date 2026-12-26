@@ -24,6 +24,7 @@ pub fn create(project_root: &Path, snapshot_ignore: &[String], destination: &Pat
         project_root,
         snapshot_ignore,
         default_ignore,
+        &|_| false,
         &mut || Ok(()),
     )?;
     copy(project_root, found, default_ignore, destination)

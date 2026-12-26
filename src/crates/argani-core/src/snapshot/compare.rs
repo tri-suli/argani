@@ -1,6 +1,6 @@
 //! Comparing a snapshot with the folder of its project.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
@@ -45,13 +45,16 @@ pub(super) fn compare(
     mut time: Time,
 ) -> Result<Vec<u8>> {
     let (default_ignore, entries) = read_checked(snapshot, &mut time)?;
+    let recorded: BTreeSet<&[u8]> = entries.iter().map(|(path, _)| path.as_slice()).collect();
+    let listed = walk(
+        project_root,
+        snapshot_ignore,
+        default_ignore,
+        &|path| recorded.contains(path),
+        &mut || time.check(),
+    )?;
     let mut paths: BTreeMap<Vec<u8>, Option<Content>> =
-        walk(project_root, snapshot_ignore, default_ignore, &mut || {
-            time.check()
-        })?
-        .into_iter()
-        .map(|found| (found.path, None))
-        .collect();
+        listed.into_iter().map(|found| (found.path, None)).collect();
     paths.extend(
         entries
             .into_iter()

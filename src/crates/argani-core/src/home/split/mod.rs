@@ -245,6 +245,11 @@ impl ProjectTasks<'_> {
             .filter_map(|(code, data, _)| Some((data.split_index?, code.clone())))
             .collect();
         let mut created = SplitTasks::default();
+        // What a stopped run created and did not record.
+        for (code, data, title) in &existing {
+            let recorded = self.summarize(code, title, data).err();
+            created.index_warning = created.index_warning.take().or(recorded);
+        }
         for part in order.into_iter().map(|position| &parts[position]) {
             if codes.contains_key(&part.index) {
                 continue;
@@ -279,7 +284,7 @@ impl ProjectTasks<'_> {
                     // Every part reads the same ledger.
                     created.skipped_lines = prepared.skipped_lines;
                     let (task, warning) = prepared.publish()?;
-                    created.index_warning = warning;
+                    created.index_warning = created.index_warning.take().or(warning);
                     codes.insert(part.index, task.code.clone());
                     created.tasks.push(task);
                 }

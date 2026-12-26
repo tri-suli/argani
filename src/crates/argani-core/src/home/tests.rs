@@ -708,7 +708,9 @@ fn makes_each_file_durable_before_the_next_one() {
         names(renamed, &[]),
         [
             (Rename, "02-b".to_owned()),
-            (SyncDirectory, "tasks".to_owned())
+            (SyncDirectory, "tasks".to_owned()),
+            (Append, "ledger.jsonl".to_owned()),
+            (SyncFile, "ledger.jsonl".to_owned())
         ]
     );
     assert!(published.folder.join("history.jsonl").is_file());

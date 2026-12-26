@@ -201,18 +201,6 @@ fn never_gives_a_number_again() -> Result<()> {
 fn marks_a_folder_removed_by_hand_when_the_next_task_is_created() -> Result<()> {
     let (_folder, home, directory) = web();
     let first = create(&home, &directory, "a")?;
-    let locks = locks(&home);
-    let summary = crate::ledger::TaskSummary {
-        code: "WEB-1".to_owned(),
-        project: "web".to_owned(),
-        title: "a".to_owned(),
-        column: "Intake".to_owned(),
-        created_at: "2026-12-04T09:00:00.000Z".to_owned(),
-        done_at: None,
-        cancelled: false,
-        continues: None,
-    };
-    crate::ledger::record_task_summary(&home, &summary, &task_lock(&locks, 1))?;
     fs::remove_dir_all(first.folder).unwrap();
 
     create(&home, &directory, "b")?;
@@ -223,7 +211,13 @@ fn marks_a_folder_removed_by_hand_when_the_next_task_is_created() -> Result<()> 
         .collect();
     assert_eq!(
         kinds,
-        ["task-number", "task-summary", "task-missing", "task-number"]
+        [
+            "task-number",
+            "task-summary",
+            "task-missing",
+            "task-number",
+            "task-summary"
+        ]
     );
     Ok(())
 }
@@ -760,5 +754,28 @@ fn reports_what_stops_a_creation() -> Result<()> {
     );
     assert!(folders(&home).is_empty());
     assert_eq!(error.and_then(|e| e.key()), Some(key::LEDGER_UNWRITABLE));
+    Ok(())
+}
+
+#[test]
+fn records_the_summary_of_a_task_when_it_is_created() -> Result<()> {
+    let (_folder, home, directory) = web();
+
+    let task = create(&home, &directory, "Export data")?;
+
+    let entries = ledger(&home);
+    let kinds: Vec<_> = entries.iter().map(|entry| entry["kind"].clone()).collect();
+    assert_eq!(kinds, ["task-number", "task-summary"]);
+    let data = TaskData::read(&task.folder, &task.code)?;
+    for (key, value) in [
+        ("code", "WEB-1"),
+        ("project", "web"),
+        ("title", "Export data"),
+        ("column", "Intake"),
+        ("createdAt", data.created_at.as_str()),
+    ] {
+        assert_eq!(entries[1][key], value, "{key}");
+    }
+    assert_eq!(entries[1]["cancelled"], false);
     Ok(())
 }

@@ -241,3 +241,48 @@ fn warns_when_the_index_cannot_follow_the_parts() {
     // One for the write on the origin, one for the part.
     assert_eq!(actions.take_warnings().len(), 2);
 }
+
+/// How many summaries the ledger has of each task.
+fn summaries(task: &Fixture) -> Vec<(String, usize)> {
+    let entries = crate::ledger::read(&task.home).unwrap().entries;
+    let mut found = std::collections::BTreeMap::new();
+    for entry in entries {
+        if let crate::ledger::Entry::TaskSummary(summary) = entry {
+            *found.entry(summary.code).or_insert(0) += 1;
+        }
+    }
+    found.into_iter().collect()
+}
+
+#[test]
+fn leaves_no_part_without_a_summary_after_a_stop_at_any_file_operation() {
+    let child = "actions::split::tests::splits_in_a_child_process";
+    let mut stopped = 0;
+    for operation in 1.. {
+        let task = origin();
+        if finishes_in_child(&task, child, operation) {
+            break;
+        }
+        stopped += 1;
+        let report = report(vec![part(2, "Export", &[]), part(3, "Import", &[2])]);
+        let actions = task.actions();
+        actions.split_task(&task.task, None, &report).unwrap();
+        // A stop can cost a number, so the codes are those of the folders.
+        let parts = |found: Vec<(String, usize)>| {
+            let found = found.into_iter().filter(|(code, _)| code != "WEB-1");
+            found.collect::<Vec<_>>()
+        };
+        let folders = task.home.task_folders("web").unwrap();
+        let numbers = folders.iter().filter_map(|folder| folder.number);
+        let mut once: Vec<_> = numbers
+            .filter(|number| *number > 1)
+            .map(|number| (format!("WEB-{number}"), 1))
+            .collect();
+        once.sort();
+        assert_eq!(once.len(), 2, "after {operation}");
+        assert_eq!(parts(summaries(&task)), once, "after {operation}");
+        actions.split_task(&task.task, None, &report).unwrap();
+        assert_eq!(parts(summaries(&task)), once, "again after {operation}");
+    }
+    assert!(stopped > 0);
+}

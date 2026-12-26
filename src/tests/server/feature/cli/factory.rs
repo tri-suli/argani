@@ -57,6 +57,12 @@ fn creates_the_parts_of_a_split_once() {
     assert_eq!(part["after"], json!(["WEB-12"]));
     assert_eq!(part["reason"], "separate-deliverables");
     assert!(message(&value).contains("setelah WEB-12"), "{value}");
+    // The ledger has the part before any action on it.
+    let ledger = fs::read_to_string(fixture.home().join("ledger.jsonl")).unwrap();
+    let summary = ledger
+        .lines()
+        .filter(|line| line.contains("\"task-summary\"") && line.contains("\"WEB-13\""));
+    assert_eq!(summary.count(), 1, "{ledger}");
     // A second report creates nothing.
     let (exit, again) = factory(&fixture, "split", SPLIT);
     assert_eq!(

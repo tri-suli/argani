@@ -256,6 +256,26 @@ pub fn record_task_summary(
     Ok(changed)
 }
 
+/// Adds the summary of a task that the ledger has none for, as its creation does. The guard is
+/// the project lock.
+pub(crate) fn record_created(
+    home: &ArganiHome,
+    summary: &TaskSummary,
+    project_lock: &LockGuard<'_>,
+) -> Result<()> {
+    debug_assert!(
+        matches!(project_lock.lock(), Lock::Project { project } if *project == summary.project),
+        "the project lock is needed"
+    );
+    let ledger = read(home)?;
+    let task = (summary.project.as_str(), summary.code.as_str());
+    let known = ledger.tasks().get(&task).and_then(|state| state.summary);
+    if known.is_none() {
+        append_now(home, &Entry::TaskSummary(summary.clone()))?;
+    }
+    Ok(())
+}
+
 /// Marks the tasks of `project` that have a summary and no folder any more. The guard is the
 /// project lock, so that no task is being created meanwhile.
 pub fn record_missing(

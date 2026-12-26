@@ -19,7 +19,8 @@ use crate::home::task_data::{
     CheckedOrigin, DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData,
 };
 use crate::index;
-use crate::ledger;
+use crate::ledger::{self, Continuation, TaskSummary};
+use crate::stage;
 
 const UNFINISHED_PREFIX: &str = ".new-";
 
@@ -62,6 +63,7 @@ pub struct PreparedTask<'tasks> {
     /// Damaged ledger lines that were skipped (`data-line-skipped`).
     pub skipped_lines: usize,
     slug: String,
+    data: TaskData,
     pub(crate) staging: PathBuf,
     pub(crate) tasks: &'tasks ProjectTasks<'tasks>,
 }
@@ -195,11 +197,33 @@ impl<'run> ProjectTasks<'run> {
             .map_err(at(&staging))
             .map(|()| PreparedTask {
                 code: code(number),
+                data,
                 skipped_lines: recorded.skipped_lines,
                 slug,
                 staging,
                 tasks: self,
             })
+    }
+}
+
+impl ProjectTasks<'_> {
+    /// Records the summary that a task has before its first action, when the ledger has none:
+    /// its folder can then be found gone.
+    pub(crate) fn summarize(&self, code: &TaskCode, title: &str, data: &TaskData) -> Result<()> {
+        let summary = TaskSummary {
+            code: code.to_string(),
+            project: self.project.name.clone(),
+            title: title.to_owned(),
+            column: stage::Column::Intake.name().to_owned(),
+            created_at: data.created_at.clone(),
+            done_at: None,
+            cancelled: false,
+            continues: data.continues.as_ref().map(|link| Continuation {
+                code: link.code.clone(),
+                kind: link.kind,
+            }),
+        };
+        ledger::record_created(self.home, &summary, &self.lock)
     }
 }
 
@@ -214,7 +238,6 @@ impl PreparedTask<'_> {
             .tasks_folder(project)
             .join(format!("{:02}-{}", self.code.number, self.slug));
         file::rename_directory(&self.staging, &folder).map_err(at(&folder))?;
-        let warning = index::refresh(self.tasks.home, &self.tasks.lock).err();
         let task = FoundTask {
             project: project.clone(),
             title: request_title(&folder),
@@ -222,7 +245,10 @@ impl PreparedTask<'_> {
             slug: self.slug,
             folder,
         };
-        Ok((task, warning))
+        let warning = self.tasks.summarize(&task.code, &task.title, &self.data);
+        let warning = warning.err();
+        let refreshed = index::refresh(self.tasks.home, &self.tasks.lock);
+        Ok((task, warning.or(refreshed.err())))
     }
 }
 

@@ -130,11 +130,14 @@ impl Ledger {
 }
 
 impl Entry {
+    /// The project whose folder is looked up for the entry. A task number needs none.
     fn project(&self) -> Option<&str> {
         match self {
-            Entry::TaskNumber { project, .. } | Entry::TaskMissing { project, .. } => Some(project),
+            Entry::TaskMissing { project, .. } => Some(project),
             Entry::TaskSummary(summary) => Some(&summary.project),
-            Entry::EventsSummary { .. } | Entry::EventsCleanup { .. } => None,
+            Entry::TaskNumber { .. }
+            | Entry::EventsSummary { .. }
+            | Entry::EventsCleanup { .. } => None,
         }
     }
 }
@@ -155,7 +158,8 @@ fn parse(line: &[u8]) -> Option<Entry> {
         .as_u64()
         .is_some_and(|version| version > LEDGER_SCHEMA_VERSION);
     let entry: Entry = serde_json::from_value(value).ok()?;
-    // A name that is not a project name must never become part of a path.
+    // A name that is not a project name must never become part of a path. A number is kept, so
+    // that it is never given again.
     if !entry.project().is_none_or(is_project_name) {
         return None;
     }

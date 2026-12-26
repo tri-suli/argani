@@ -338,7 +338,7 @@ fn summarises_each_event_file_once_across_processes() {
 }
 
 #[test]
-fn skips_a_line_whose_project_name_is_not_one() -> Result<()> {
+fn keeps_only_the_number_of_a_line_whose_project_name_is_not_one() -> Result<()> {
     let (_folder, home) = web();
     let lines = concat!(
         "{\"kind\":\"task-number\",\"prefix\":\"WEB\",\"project\":\"../x\",\"number\":1}\n",
@@ -349,7 +349,10 @@ fn skips_a_line_whose_project_name_is_not_one() -> Result<()> {
 
     let ledger = read(&home)?;
 
-    assert_eq!((ledger.entries.len(), ledger.skipped_lines), (1, 2));
+    // The number stays taken, or a new task would get it again.
+    let numbers: Vec<_> = ledger.task_numbers().map(|(.., number)| number).collect();
+    assert_eq!(numbers, [1]);
+    assert_eq!((ledger.entries.len(), ledger.skipped_lines), (2, 1));
     assert_eq!(ledger.bytes, lines.len() as u64);
     Ok(())
 }

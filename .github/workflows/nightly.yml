@@ -33,6 +33,8 @@ jobs:
       # Each part reports its own result, whatever the one before it says.
       - if: ${{ !cancelled() }}
         run: cargo xtask nightly --part branch-coverage --report-failures
+      - if: ${{ !cancelled() }}
+        run: cargo xtask nightly --part models --report-failures
 
   windows-build:
     runs-on: windows-2025

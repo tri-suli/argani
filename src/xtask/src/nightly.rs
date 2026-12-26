@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::check::{self, EXIT_CANNOT_RUN, EXIT_FAILED, EXIT_PASSED};
 use crate::process::Toolbox;
+use crate::stage_model;
 
 const TOOL_VERSIONS: &str = include_str!("../data/tool-versions.toml");
 const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
@@ -18,16 +19,17 @@ enum Part {
     DependencyAudit,
     BranchCoverage,
     WindowsBuild,
+    Models,
 }
 
-const PARTS: [(&str, Part); 3] = [
+const PARTS: [(&str, Part); 4] = [
     ("dependency-audit", Part::DependencyAudit),
     ("branch-coverage", Part::BranchCoverage),
     ("windows-build", Part::WindowsBuild),
+    ("models", Part::Models),
 ];
 /// Parts of the suite whose subject does not exist yet, with the release phase that brings it.
-const NOT_YET: [(&str, u8, &str); 5] = [
-    ("models", 3, "stage table model up to bound 3"),
+const NOT_YET: [(&str, u8, &str); 4] = [
     ("conformance", 3, "conformance up to bound 2"),
     ("concurrency", 3, "full concurrency tests"),
     ("fuzzing", 3, "fuzzing of the parsers"),
@@ -168,6 +170,7 @@ fn run_part(root: &Path, part: Part, tools: &mut dyn Toolbox, out: &mut dyn Writ
             }
             passed
         }
+        Part::Models => stage_model::run(root, &["--human-steps", "3"], tools, out) == EXIT_PASSED,
     }
 }
 

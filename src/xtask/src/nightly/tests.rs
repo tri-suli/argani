@@ -8,8 +8,9 @@ use crate::check::tests::Recorder;
 const COVERAGE: &str =
     "rustup run nightly-2026-12-25 cargo llvm-cov --workspace --exclude xtask --branch --locked";
 const WINDOWS: &str = "cargo check --locked --target x86_64-pc-windows-msvc";
-const NOT_YET: [(&str, u8); 5] = [
-    ("models", 3),
+const MODELS: &str =
+    "cargo test --release --package argani --test stage_model --locked -- --nocapture";
+const NOT_YET: [(&str, u8); 4] = [
     ("conformance", 3),
     ("concurrency", 3),
     ("fuzzing", 3),
@@ -40,6 +41,15 @@ fn checks_the_product_for_the_windows_target() {
     let (code, text) = output(Path::new("/repository"), Some("windows-build"), &mut tools);
     assert_eq!(code, 0, "{text}");
     assert_eq!(tools.commands, [WINDOWS]);
+}
+
+#[test]
+fn explores_the_stage_model_up_to_three_human_steps() {
+    let mut tools = Recorder::default();
+    let (code, text) = output(Path::new("/repository"), Some("models"), &mut tools);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(tools.commands, [MODELS]);
+    assert_eq!(tools.variables, ["ARGANI_STAGE_MODEL_HUMAN_STEPS=3"]);
 }
 
 #[test]
@@ -81,7 +91,7 @@ fn runs_every_part_and_fails_when_one_fails() {
     tools.failing = Some("rustup".into());
     let (code, text) = output(root.path(), None, &mut tools);
     assert_eq!(code, 1, "{text}");
-    for command in ["cargo deny", COVERAGE, WINDOWS] {
+    for command in ["cargo deny", COVERAGE, WINDOWS, MODELS] {
         assert!(
             tools.commands.iter().any(|line| line.starts_with(command)),
             "{command}: {text}"
@@ -106,7 +116,7 @@ fn rejects_an_unknown_part() {
     let (code, text) = output(Path::new("/repository"), Some("everything"), &mut tools);
     assert_eq!(code, 2);
     assert!(
-        text.contains("dependency-audit, branch-coverage, windows-build"),
+        text.contains("dependency-audit, branch-coverage, windows-build, models"),
         "{text}"
     );
 }

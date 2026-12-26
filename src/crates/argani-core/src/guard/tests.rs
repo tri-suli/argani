@@ -396,3 +396,28 @@ fn tells_a_name_from_another_spelling_of_it() {
     assert!(super::path::is_listed(folder.path(), "web"));
     assert!(!super::path::is_listed(folder.path(), "WEB"));
 }
+
+#[test]
+fn follows_a_long_chain_of_links_into_the_home() {
+    let fixture = Fixture::new();
+    let mut target = fixture.home.root().join("home.json");
+    for name in ["a", "b", "c", "d", "e"] {
+        let link = fixture.project.join(name);
+        symlink(&target, &link).unwrap();
+        target = link;
+    }
+
+    assert_eq!(fixture.main(&target), Some("binary-only"));
+}
+
+#[test]
+fn permits_no_read_of_a_file_it_cannot_look_at() {
+    let fixture = Fixture::new();
+    let path = fixture.path("spec.md");
+    fs::set_permissions(&fixture.task, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let found = judge_read(&fixture.home, &fixture.project, &path);
+
+    fs::set_permissions(&fixture.task, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(found, Decision::None);
+}

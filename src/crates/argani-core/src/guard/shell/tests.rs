@@ -684,3 +684,33 @@ fn knows_the_home_variable_and_a_single_ampersand() {
         assert_eq!(fixture.judge(HOLDER, command), "none", "{command}");
     }
 }
+
+#[test]
+fn permits_no_launcher_call_whose_path_runs_a_command() {
+    let fixture = Fixture::new();
+
+    // Both paths lead to the launcher, but the shell runs a command first.
+    for command in [
+        "sh \"/p/$(touch x)/../native/argani\" factory",
+        "sh \"/p/`touch x`/../native/argani\" factory",
+    ] {
+        assert_eq!(fixture.judge(HOLDER, command), "none", "{command}");
+    }
+}
+
+#[test]
+fn looks_past_an_assignment_that_appends() {
+    let fixture = Fixture::new();
+
+    let command = "PATH+=:/x argani check ~/.argani/a";
+
+    assert_eq!(fixture.judge(HOLDER, command), "none");
+}
+
+#[test]
+fn judges_no_agent_whose_name_only_starts_like_an_argani_agent() {
+    let fixture = Fixture::new();
+    let other = (Caller::Subagent("arganix:builder"), false);
+
+    assert_eq!(fixture.judge(other, "cat ~/.argani/a"), "none");
+}

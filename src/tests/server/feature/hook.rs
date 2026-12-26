@@ -945,6 +945,7 @@ fn counts_every_event_of_a_run_as_activity() {
         ("before-shell", fixture.shell(agent, "ls")),
         ("before-write", fixture.write(agent, "src/a", "x")),
         ("agent-start", fixture.input("s1", agent, json!({}))),
+        ("agent-stop", fixture.input("s1", agent, json!({}))),
     ] {
         let _ = fs::remove_file(fixture.activity_file());
         fixture.hook(event, &input);

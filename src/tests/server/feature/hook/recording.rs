@@ -185,3 +185,118 @@ fn counts_the_last_report_of_a_message() {
         (&json!(121), &json!(121))
     );
 }
+
+#[test]
+fn takes_the_caller_from_the_instance_and_not_from_the_agent_type() {
+    let fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, None, &["build.md"])]);
+    let mut write = fixture.write(None, &fixture.file("build.md"), "x");
+    // A main session that was started as an agent has a type and no instance.
+    write["agent_type"] = json!(BUILDER);
+
+    denial(fixture.decision("before-write", &write));
+    assert_eq!(fixture.named("write-denied")[0]["rule"], "no-agent-run");
+}
+
+#[test]
+fn judges_the_target_of_a_notebook_edit() {
+    let fixture = Fixture::new();
+    let tool = json!({"tool_name": "NotebookEdit",
+        "tool_input": {"notebook_path": fixture.file("a.ipynb")}});
+
+    denial(fixture.decision("before-write", &fixture.input("s1", None, tool)));
+}
+
+#[test]
+fn judges_an_edit_of_every_occurrence_as_one() {
+    let fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, None, &["spec.md"])]);
+    fs::write(fixture.file("spec.md"), "# A draft\n\nStatus: draft\n").unwrap();
+
+    for (every, decision) in [(false, "allow"), (true, "deny")] {
+        let tool = json!({"tool_name": "Edit", "tool_input": {"file_path": fixture.file("spec.md"),
+            "old_string": "draft", "new_string": "approved", "replace_all": every}});
+        let input = fixture.input("s1", Some(BUILDER), tool);
+
+        let found = fixture.decision("before-write", &input).unwrap().0;
+
+        assert_eq!(found, decision, "replace_all {every}");
+    }
+}
+
+#[test]
+fn names_the_task_of_a_command_that_writes_the_home_variable() {
+    let fixture = Fixture::new();
+    fixture.claim("s1", &[]);
+    let command = "cat ${ARGANI_HOME}/projects/web/tasks/12-contact/spec.md";
+
+    denial(fixture.decision("before-shell", &fixture.shell(None, command)));
+
+    assert_eq!(fixture.named("write-denied")[0]["task"], "WEB-12");
+}
+
+/// Writes a claim whose running runs take `(agent, round, criteria)`, numbered from 1.
+fn claim_runs(fixture: &Fixture, runs: &[(&str, u32, &str)]) {
+    fixture.claim("s1", &[]);
+    let mut claim: Value =
+        serde_json::from_slice(&fs::read(fixture.claim_file()).unwrap()).unwrap();
+    claim["runningAgents"] = runs
+        .iter()
+        .enumerate()
+        .map(|(index, (agent, round, criterion))| {
+            json!({"run": index + 1, "role": "r", "agent": agent, "scope": "code",
+                "criteria": [criterion], "stage": "review", "round": round, "revision": 1,
+                "model": null, "startedAt": START, "returnCount": 0, "write": []})
+        })
+        .collect();
+    fs::write(fixture.claim_file(), claim.to_string()).unwrap();
+}
+
+#[test]
+fn records_what_the_only_run_of_an_agent_holds() {
+    let fixture = Fixture::new();
+    claim_runs(&fixture, &[(BUILDER, 3, "AC-2")]);
+
+    fixture.hook("agent-stop", &agent_input(&fixture, BUILDER, None));
+
+    let stop = &fixture.named("agent-stop")[0];
+    assert_eq!(
+        (
+            &stop["scope"],
+            &stop["criteria"],
+            &stop["round"],
+            &stop["run"]
+        ),
+        (&json!("code"), &json!(["AC-2"]), &json!(3), &json!(1))
+    );
+}
+
+#[test]
+fn binds_the_run_that_matches_everything_the_input_names() {
+    let fixture = Fixture::new();
+    claim_runs(
+        &fixture,
+        &[
+            ("argani:reviewer", 2, "AC-1"),
+            (BUILDER, 1, "AC-1"),
+            (BUILDER, 2, "AC-2"),
+            (BUILDER, 2, "AC-1"),
+        ],
+    );
+
+    stop_with(&fixture, "a", "Round: 2\nAcceptance criteria: AC-1");
+
+    assert_eq!(fixture.named("agent-stop")[0]["run"], 4);
+}
+
+#[test]
+fn records_no_agent_whose_name_only_starts_like_an_argani_agent() {
+    let fixture = Fixture::new();
+
+    fixture.hook(
+        "agent-stop",
+        &agent_input(&fixture, "arganix:builder", None),
+    );
+
+    assert!(fixture.events().is_empty());
+}

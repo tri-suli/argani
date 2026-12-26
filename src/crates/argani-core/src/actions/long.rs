@@ -70,6 +70,8 @@ impl<'a> Running<'a> {
         &self.folder
     }
 
+    // Its callers run commands of the project, which this layer does not do yet.
+    #[cfg_attr(not(test), expect(dead_code))]
     /// `true` once the task has changed. The work asks this about once a second.
     pub(super) fn should_stop(&mut self) -> bool {
         self.keep_fresh();

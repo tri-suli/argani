@@ -92,7 +92,7 @@ fn keeps_a_corrected_link_from_being_recognised_again() {
         .record_detected_link(&task.task, None, &origin(), LinkKind::FollowUp, "same page")
         .unwrap();
     assert!(matches!(report, LinkReport::Recorded), "{report:?}");
-    assert_eq!(continues(&task).1, false);
+    assert!(!continues(&task).1);
     let retype = LinkChange::Retype(LinkKind::Fix);
     assert!(actions.change_link(&task.task, &retype).unwrap());
     let other = LinkChange::Remove(TaskCode::parse("WEB-11").unwrap());

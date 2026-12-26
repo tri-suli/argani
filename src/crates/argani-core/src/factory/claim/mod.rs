@@ -112,6 +112,11 @@ impl Claim {
         self.hook_checked_at.unwrap_or(self.claimed_at)
     }
 
+    /// When a claim with this last activity lapses.
+    pub(super) fn lapse_after(last_activity: Timestamp) -> Timestamp {
+        (last_activity.time() + HELD_FOR).into()
+    }
+
     pub(super) fn stop_waiting(&mut self) {
         self.waiting = false;
         self.wait_until = None;

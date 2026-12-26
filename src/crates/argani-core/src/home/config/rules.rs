@@ -66,9 +66,9 @@ const AGENT_ROLES: [&str; 6] = [
     "reviewer",
 ];
 const MODEL_TIERS: [&str; 4] = ["haiku", "sonnet", "opus", "inherit"];
-const RISKS: [&str; 3] = ["low", "medium", "high"];
+pub(super) const RISKS: [&str; 3] = ["low", "medium", "high"];
 const LIMIT_KEYS: [&str; 4] = ["low", "medium", "high", "maximum"];
-const DEFAULT_LIMITS: [&str; 4] = ["30m", "60m", "120m", "240m"];
+pub(super) const DEFAULT_LIMITS: [&str; 4] = ["30m", "60m", "120m", "240m"];
 const APPROVAL_POINTS: [&str; 3] = ["intent", "spec", "handover"];
 const BUILT_IN_REASONS: [&str; 3] = ["external-device", "privileged-access", "credentials"];
 
@@ -515,7 +515,7 @@ fn agent_models(checker: &mut Checker, check_models: bool, value: &Value) {
 }
 
 /// Minutes of `<n>m` or `<n>h`, with `n` a positive integer.
-fn minutes(text: &str) -> Option<u64> {
+pub(crate) fn minutes(text: &str) -> Option<u64> {
     let (number, factor) = text
         .strip_suffix('m')
         .map(|number| (number, 1))

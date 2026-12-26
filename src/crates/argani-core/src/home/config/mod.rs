@@ -9,6 +9,8 @@ mod tests;
 use std::path::{Path, PathBuf};
 
 use argani_messages::key;
+pub(crate) use rules::minutes;
+
 use serde_json::{Map, Value};
 
 use super::violation::Violation;
@@ -18,6 +20,14 @@ pub const PROJECT_SCHEMA_VERSION: u64 = 1;
 /// Larger files and deeper documents are unreadable (FR-BRD-006, proposed values).
 pub const MAXIMUM_SIZE: usize = 1_000_000;
 const MAXIMUM_DEPTH: usize = 16;
+
+/// `Risk:` of an intent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Risk {
+    Low,
+    Medium,
+    High,
+}
 
 /// A project whose identity can be read. Invalid values are listed and not used.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +46,16 @@ impl Project {
     /// applies the default of the product.
     pub fn setting(&self, key: &str) -> Option<&Value> {
         self.settings.get(key)
+    }
+
+    /// The `timeLimits` value for the risk of a task, in minutes.
+    pub fn time_limit_minutes(&self, risk: Risk) -> u64 {
+        let index = risk as usize;
+        let own = self
+            .setting("timeLimits")
+            .and_then(|limits| limits.get(rules::RISKS[index]))
+            .and_then(Value::as_str);
+        rules::minutes(own.unwrap_or(rules::DEFAULT_LIMITS[index])).unwrap_or_default()
     }
 }
 

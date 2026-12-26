@@ -1,6 +1,8 @@
-//! Helpers of the unit tests of this module. Times are minutes after a fixed start, never the wall clock.
+//! Helpers of the unit tests of this module. Times are minutes after a fixed
+//! start, never the wall clock.
 
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use argani_platform::lock::{ActionLocks, Lock, LockGuard};
@@ -116,5 +118,15 @@ impl Fixture {
         let path = self.home.claim_file("web", 1);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
+    }
+
+    pub fn append_to_history(&self, bytes: &[u8]) {
+        OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(self.task.folder.join("history.jsonl"))
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
     }
 }

@@ -21,8 +21,9 @@ mod tests;
 mod time;
 mod violation;
 
+pub(crate) use config::minutes as limit_duration;
 pub use config::{
-    MAXIMUM_SIZE, PROJECT_SCHEMA_VERSION, Project, Unreadable, parse as parse_project,
+    MAXIMUM_SIZE, PROJECT_SCHEMA_VERSION, Project, Risk, Unreadable, parse as parse_project,
 };
 pub use error::{Error, RegistryProblem, Result};
 pub use filesystem::UnreliableFilesystem;

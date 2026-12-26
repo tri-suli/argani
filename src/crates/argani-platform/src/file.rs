@@ -9,7 +9,7 @@ pub use crate::system::{
     is_executable, is_network_file_system, open_within, open_without_following, path_bytes,
     path_from_bytes, same_file,
 };
-use crate::system::{private_directory, private_file, sync_to_disk};
+use crate::system::{open_append_unlinked, private_directory, private_file, sync_to_disk};
 use crate::{Operation, clock, completed};
 
 /// What a path below a root is when no link on the way is followed.
@@ -100,17 +100,32 @@ pub fn write_atomic(path: &Path, contents: &[u8], sync_directory: bool) -> io::R
 /// Appends one line to a `.jsonl` file with a single write call. A line cut off by a killed
 /// writer is closed first, so that it does not swallow the new one.
 pub fn append_line(path: &Path, line: &str, sync: bool) -> io::Result<()> {
+    let open = || {
+        let mut options = OpenOptions::new();
+        options.read(true).append(true).create(true).open(path)
+    };
+    append(open, path, line, sync)
+}
+
+/// [`append_line`] without a sync, through no link: neither the folder of `path` nor `path`
+/// itself may be one. Links further up are followed.
+pub fn append_line_unlinked(path: &Path, line: &str) -> io::Result<()> {
+    append(|| open_append_unlinked(path), path, line, false)
+}
+
+fn append(
+    open: impl FnOnce() -> io::Result<File>,
+    path: &Path,
+    line: &str,
+    sync: bool,
+) -> io::Result<()> {
     if line.contains('\n') {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "a line must not contain a line break",
         ));
     }
-    let mut file = OpenOptions::new()
-        .read(true)
-        .append(true)
-        .create(true)
-        .open(path)?;
+    let mut file = open()?;
     let mut last = *b"\n";
     let mut length = file.metadata()?.len();
     let mut grown = Instant::now();

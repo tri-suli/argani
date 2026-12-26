@@ -117,7 +117,7 @@ impl ArganiHome {
         file::create_directory(&folder)
             .and_then(|()| {
                 let path = self.event_file(&Timestamp::from(now).date());
-                file::append_line(&path, &line, false)
+                file::append_line_unlinked(&path, &line)
             })
             .map(|()| true)
     }

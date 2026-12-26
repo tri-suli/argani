@@ -303,3 +303,51 @@ fn records_no_agent_whose_name_only_starts_like_an_argani_agent() {
 
     assert!(fixture.events().is_empty());
 }
+
+#[test]
+fn writes_no_event_through_a_link() {
+    for linked in ["folder", "file"] {
+        let mut fixture = Fixture::new();
+        fixture.set_time("2026-03-01T10:00:00.000Z");
+        let stop = agent_input(&fixture, BUILDER, None);
+        fixture.hook("agent-stop", &stop);
+        let folder = fixture.home().join("events");
+        let day = fs::read_dir(&folder)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let kept = fs::read(&day).unwrap();
+        let (link, elsewhere) = if linked == "folder" {
+            (folder, fixture.root.join("elsewhere"))
+        } else {
+            (day.clone(), fixture.root.join("elsewhere.jsonl"))
+        };
+        fs::rename(&link, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+
+        let (stdout, stderr) = fixture.hook("agent-stop", &stop);
+        let write = fixture.write(None, &fixture.file("spec.md"), "x");
+
+        denial(fixture.decision("before-write", &write));
+        assert_eq!(
+            (stdout.as_str(), stderr.lines().count()),
+            ("", 1),
+            "{linked}: {stderr}"
+        );
+        assert_eq!(fs::read(&day).unwrap(), kept, "{linked}");
+    }
+}
+
+#[test]
+fn records_in_a_home_that_is_reached_through_a_link() {
+    let fixture = Fixture::new();
+    let real = fixture.root.join("real-home");
+    fs::rename(fixture.home(), &real).unwrap();
+    std::os::unix::fs::symlink(&real, fixture.home()).unwrap();
+
+    fixture.hook("agent-stop", &agent_input(&fixture, BUILDER, None));
+
+    assert_eq!(fixture.named("agent-stop").len(), 1);
+}

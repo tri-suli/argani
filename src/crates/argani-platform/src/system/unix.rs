@@ -28,6 +28,20 @@ pub fn private_file(options: &mut OpenOptions) {
     options.mode(0o600);
 }
 
+/// Opens `path` to append, creating it, and fails when it or its folder is a link. The file is
+/// opened below the folder that was checked, so nothing can be swapped in between.
+pub fn open_append_unlinked(path: &Path) -> io::Result<File> {
+    use rustix::fs::open;
+
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let folder = open(folder, flags, Mode::empty())?;
+    let flags = OFlags::RDWR | OFlags::APPEND | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(openat(folder, name, flags, Mode::from_raw_mode(0o666))?.into())
+}
+
 /// Plain `fsync`. `File::sync_all` is `F_FULLFSYNC` on macOS, which is too costly (FR-ARC-007).
 pub fn sync_to_disk(file: &File) -> io::Result<()> {
     Ok(rustix::fs::fsync(file)?)

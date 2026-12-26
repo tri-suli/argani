@@ -15,6 +15,21 @@ pub fn private_directory() -> DirBuilder {
 
 pub fn private_file(_options: &mut OpenOptions) {}
 
+/// Opens `path` to append, creating it, and fails when it or its folder is a link.
+pub fn open_append_unlinked(path: &Path) -> io::Result<File> {
+    // shortcut: a link made between this look and the open is followed, until Windows is a target
+    // that needs the handle-based form.
+    let linked = |path: &Path| {
+        path.symlink_metadata()
+            .is_ok_and(|found| found.is_symlink())
+    };
+    if linked(path) || path.parent().is_some_and(linked) {
+        return Err(io::Error::other("the path is a link"));
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).append(true).create(true).open(path)
+}
+
 pub fn sync_to_disk(file: &File) -> io::Result<()> {
     file.sync_all()
 }

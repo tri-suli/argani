@@ -10,12 +10,13 @@ mod process;
 mod product;
 mod rust_tests;
 mod sample_projects;
+mod stage_model;
 mod structure;
 mod traceability;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask check [--stage <stage>] | requirements-trace | build | release-build | benchmark [--gate <target>=<first>,<second>...] | nightly [--part <name> [--report-failures]]";
+const USAGE: &str = "usage: cargo xtask check [--stage <stage>] | requirements-trace | build | release-build | stage-model --human-steps <n> | benchmark [--gate <target>=<first>,<second>...] | nightly [--part <name> [--report-failures]]";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -37,6 +38,9 @@ fn main() -> ExitCode {
         ),
         ["build"] => product::command(root, product::Kind::Local, tools),
         ["release-build"] => product::command(root, product::Kind::Distribution, tools),
+        ["stage-model", options @ ..] => {
+            stage_model::run(root, options, tools, &mut std::io::stdout())
+        }
         ["benchmark"] => benchmark::run(
             root,
             std::env::var("BENCHMARK_RUN").ok().as_deref(),

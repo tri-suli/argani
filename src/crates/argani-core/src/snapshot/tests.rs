@@ -331,6 +331,10 @@ fn links_are_recorded_as_their_target_and_never_followed() {
         assert_eq!(fixture.entry(name)["kind"], "symlink", "{name}");
     }
     assert_eq!(fixture.entry("circle")["target"], ".");
+    for (name, outside) in [("to-file", "elsewhere/secret"), ("to-folder", "elsewhere")] {
+        let target = fixture.outside(outside);
+        assert_eq!(fixture.entry(name)["target"].as_str(), target.to_str());
+    }
     assert_eq!(files(&fixture.copy().join("files")), ["becomes-link"]);
 
     fixture.link("retargeted", "after");
@@ -515,6 +519,16 @@ fn a_file_above_the_limit_is_recorded_but_not_copied() {
     assert_eq!(changed(&patch), ["large-1", "large-2", "large-4"]);
     assert_eq!(patch.matches("Binary files ").count(), 3);
     assert!(!patch.contains("@@"));
+    let old = entry["sha256"].as_str().unwrap();
+    let zeros = |size: u64| sha256(&vec![0; usize::try_from(size).unwrap()]);
+    let (grown, absent) = (zeros(LARGE + 1), "0".repeat(64));
+    for (name, index) in [
+        ("large-1", format!("index {old}..{grown} 100644\n")),
+        ("large-2", format!("index {old}..{absent}\n")),
+        ("large-4", format!("index {absent}..{old}\n")),
+    ] {
+        assert!(part(&patch, name).contains(&index), "{name}: {patch}");
+    }
 
     let other = Fixture::new();
     other.sparse("exact", MAXIMUM_FILE_SIZE);
@@ -764,10 +778,16 @@ fn an_ignore_file_that_is_a_link_is_not_read() {
     fixture.create();
     assert_eq!(fixture.entry(".gitignore")["kind"], "symlink");
     assert_eq!(fixture.manifest()["defaultIgnore"], true);
+    assert_eq!(fixture.recorded(), [".gitignore", "secret.txt"]);
 
     fixture.write("secret.txt", "two\n");
+    let patch = fixture.diff();
 
-    assert_eq!(changed(&fixture.diff()), ["secret.txt"]);
+    assert_eq!(changed(&patch), ["secret.txt"]);
+    assert!(
+        patch.ends_with("-one\n+two\n") && !patch.contains("new file mode"),
+        "{patch}"
+    );
 }
 
 // req: FR-TEC-006 AC 20
@@ -1380,4 +1400,20 @@ fn a_line_comparison_that_ran_past_the_time_limit_is_thrown_away() {
     let result = patch::write(&mut Vec::new(), b"f", Some(&old), Some(&new), &mut time);
 
     assert!(matches!(result, Err(Error::DiffTimeout)));
+}
+
+// req: FR-TEC-006 AC 1
+#[test]
+fn a_snapshot_is_made_and_compared_without_git_on_the_path() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "snapshot::tests::a_change_of_one_file_is_the_whole_diff_and_the_project_stays_as_it_was",
+        ])
+        .env("PATH", "")
+        .output()
+        .unwrap();
+
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(report.contains("1 passed"), "{output:?}");
 }

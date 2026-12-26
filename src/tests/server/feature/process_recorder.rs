@@ -32,7 +32,6 @@ fn started() -> u32 {
     run(&mut Command::new("/bin/sh"), b"").unwrap().0
 }
 
-// req: FR-QAS-009 AC 2
 #[test]
 fn a_commit_by_the_binary_fails_and_a_push_of_the_project_passes() {
     let project = SampleProject::copy(CODE_WITH_TESTS);

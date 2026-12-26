@@ -156,9 +156,15 @@ pub(crate) fn visit(
     rest: &str,
 ) -> String {
     let round = round.map_or_else(String::new, |round| format!("Round: {round}\n"));
+    // An entry that asks nothing cannot be read while it is open.
+    let asked = if rest.contains("Question:") {
+        ""
+    } else {
+        "Question: a?\n"
+    };
     format!(
         "## Visit {number}\nReason: {reason}\nStage: needs-review\n{round}\
-         Asked: 2026-12-03T10:15:00Z\nSource: {source}\n{rest}\n"
+         Asked: 2026-12-03T10:15:00Z\nSource: {source}\n{asked}{rest}\n"
     )
 }
 

@@ -89,7 +89,7 @@ fn prepared(action: Action) -> Fixture {
     let waits = |reason: &str| {
         let entry = format!(
             "# Needs human: a\n\n## Visit 1\nReason: {reason}\nStage: needs-review\nRound: 1\n\
-             Asked: 2026-03-01T09:00:00Z\nSource: verification.md\n- x\n\n"
+             Asked: 2026-03-01T09:00:00Z\nSource: verification.md\nQuestion: a?\n\n"
         );
         put(&fixture, "needs-human.md", &entry);
     };

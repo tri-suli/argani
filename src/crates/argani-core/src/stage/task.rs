@@ -116,7 +116,24 @@ impl<'a> Task<'a> {
         if !self.has("request.md") {
             return Some(TaskProblem::RequestMissing);
         }
-        self.stopped_revision().or_else(|| self.invalid_round())
+        self.stopped_revision()
+            .or_else(|| self.invalid_round())
+            .or_else(|| self.broken_entry())
+    }
+
+    /// An open entry that does not say why the task waits, or what the human is asked.
+    fn broken_entry(&self) -> Option<TaskProblem> {
+        let asks = |block: &String| {
+            let first = block.lines().next().unwrap_or_default();
+            let text = first.split_once(':').map_or("", |(_, text)| text);
+            !text.trim().is_empty()
+        };
+        self.visits
+            .iter()
+            .any(|visit| {
+                !visit.answered && (visit.reason.is_empty() || !visit.questions.iter().any(asks))
+            })
+            .then(|| TaskProblem::Unreadable(Some("needs-human.md".to_owned())))
     }
 
     fn stopped_revision(&self) -> Option<TaskProblem> {

@@ -14,9 +14,15 @@ const NOTE_REASONS: [&str; 4] = [
 /// A task with one open entry of `reason`, whose questions are `questions`.
 pub(crate) fn waiting(reason: &str, questions: &str) -> Fixture {
     let fixture = task_fixture();
+    // An open entry asks something, or the task cannot be read.
+    let asked = if questions.contains("Question:") {
+        ""
+    } else {
+        "Question: a?\n"
+    };
     let entry = format!(
         "# Needs human: a\n\n## Visit 1\nReason: {reason}\nStage: needs-review\nRound: 2\n\
-         Asked: 2026-03-01T09:00:00Z\nSource: verification.md\n{questions}\n\n"
+         Asked: 2026-03-01T09:00:00Z\nSource: verification.md\n{asked}{questions}\n\n"
     );
     put(&fixture, "needs-human.md", &entry);
     fixture
@@ -238,7 +244,7 @@ fn does_not_answer_an_entry_that_came_after_the_one_it_read() {
     let entry = read(&fixture, "needs-human.md");
     let next = format!(
         "{entry}Answered: 2026-03-01T09:30:00Z\nVia: office\n\n## Visit 2\nReason: agent-failed\n\
-         Stage: needs-review\nAsked: 2026-03-01T09:45:00Z\nSource: verification.md\n- y\n"
+         Stage: needs-review\nAsked: 2026-03-01T09:45:00Z\nSource: verification.md\nQuestion: a?\n"
     );
     put(&fixture, "needs-human.md", &next);
     let replaced = fixture.root.join("task.json");
@@ -334,4 +340,34 @@ fn receives_only_the_text_before_a_marker_line() {
     assert!(shown.contains("sisa"), "{shown}");
     let entry = read(&fixture, "needs-human.md");
     assert!(entry.contains("~~~text\nsatu\n~~~"), "{entry}");
+}
+
+#[test]
+fn stops_at_an_open_entry_that_does_not_say_what_is_asked() {
+    for entry in [
+        "Reason:\nAsked: now\nQuestion: a?",
+        "Asked: now\nQuestion: a?",
+        "Reason: agent-failed\nAsked: now",
+        "Reason: agent-failed\nQuestion:\nContext: b.",
+    ] {
+        let fixture = task_fixture();
+        let content = format!("# Needs human: a\n\n## Visit 1\n{entry}\n");
+        put(&fixture, "needs-human.md", &content);
+        let before = data(&fixture);
+
+        let (_, board) = fixture.json(&["board"], "");
+        let task = &board["data"]["projects"][0]["tasks"][0];
+        assert_eq!(task["stage"], "error", "{entry}: {board}");
+        let shown = task.to_string();
+        assert!(shown.contains("needs-human.md"), "{entry}: {shown}");
+        for text in ["RETRY", "not an answer"] {
+            let (exit, value) = answer(&fixture, text);
+            assert_eq!(key(&value), "task-unreadable", "{entry} {exit}: {value}");
+            assert!(message(&value).contains("needs-human.md"), "{value}");
+        }
+        assert_eq!(data(&fixture), before, "{entry}");
+        // It can still be cancelled.
+        let (_, value) = fixture.json(&["task", "command", "--from-skill"], "cancel WEB-12");
+        assert_eq!(key(&value), "task-cancelled", "{entry}: {value}");
+    }
 }

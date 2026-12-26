@@ -3,6 +3,7 @@
 mod direction;
 mod framework;
 pub mod redaction;
+mod spec_check;
 #[cfg(test)]
 mod testing;
 

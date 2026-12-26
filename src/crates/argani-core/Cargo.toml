@@ -15,6 +15,8 @@ workspace = true
 argani-messages = { path = "../argani-messages" }
 argani-platform = { path = "../argani-platform" }
 globset = { version = "0.4.22", default-features = false }
+jiff = { version = "1.1", default-features = false, features = ["std", "perf-inline"] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 serde = { version = "1.0", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "1.0", default-features = false, features = ["std"] }
 unicode-normalization = "0.1.26"

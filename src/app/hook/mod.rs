@@ -5,6 +5,7 @@ pub mod events;
 mod input;
 mod output;
 
+use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -31,6 +32,8 @@ pub struct Context {
     /// The launcher of this package, `native/argani` next to `native/<target>/argani`.
     pub launcher: Option<PathBuf>,
     pub now: SystemTime,
+    /// The failures that this call has told of.
+    reported: RefCell<Vec<String>>,
 }
 
 /// Returns the line for standard output, if any.
@@ -53,6 +56,7 @@ impl Context {
             user_home,
             launcher,
             now: clock::now(),
+            reported: RefCell::default(),
         }
     }
 
@@ -83,12 +87,19 @@ impl Context {
 
     /// One line on standard error, and a `hook-error` event where one can be written.
     fn report(&self, session: Option<&str>, task: Option<&EventTask>, part: Part, message: &str) {
-        diagnose(message);
-        if let Some(home) = &self.home
-            && self.event != SESSION_START
-            && record_hook_error(home, self.now, session, task, self.event, part, message).is_err()
-        {
-            diagnose("the event log cannot be written");
+        if self.reported.borrow().iter().any(|told| told == message) {
+            return;
+        }
+        self.reported.borrow_mut().push(message.to_owned());
+        let unlogged = self.home.as_ref().is_some_and(|home| {
+            self.event != SESSION_START
+                && record_hook_error(home, self.now, session, task, self.event, part, message)
+                    .is_err()
+        });
+        if unlogged {
+            diagnose(&format!("{message}; the event log cannot be written"));
+        } else {
+            diagnose(message);
         }
     }
 

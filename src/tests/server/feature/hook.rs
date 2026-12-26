@@ -872,8 +872,8 @@ fn goes_on_when_the_event_log_cannot_be_written() {
 
     set_mode(&folder, 0o700);
     assert_eq!(stdout, "");
-    assert!(stderr.lines().all(|line| line.starts_with("argani hook: ")));
-    assert!(!stderr.is_empty());
+    assert!(stderr.starts_with("argani hook: "), "{stderr}");
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
     denial(refused);
 }
 

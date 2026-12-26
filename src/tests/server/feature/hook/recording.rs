@@ -100,3 +100,17 @@ fn answers_a_version_question_of_the_hook_command() {
         Some(0)
     );
 }
+
+#[test]
+fn reports_one_failure_of_a_call_once() {
+    let fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, None, &[])]);
+    set_mode(&fixture.claim_file(), 0o000);
+
+    let start = fixture.input("s1", Some(BUILDER), json!({}));
+    let (_, stderr) = fixture.hook("agent-start", &start);
+
+    set_mode(&fixture.claim_file(), 0o600);
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert_eq!(fixture.named("hook-error").len(), 1);
+}

@@ -91,11 +91,19 @@ impl Actions<'_> {
                     key: key::HUMAN_ACTION_NOTICE.name().to_owned(),
                     criteria: Some(criteria.clone()),
                 };
-                // Before the spec is written, so that no stop can lose it; a second try that
-                // finds it as the last entry adds none.
+                // Before the spec is written, so that no stop can lose it; a second try adds none.
+                // Looked for since the task last had another stage: an approval ends this one.
+                let waits = current.stage.name();
                 let history = History::read(&task.folder)?;
-                let recorded = history.entries.last();
-                if !criteria.is_empty() && recorded.is_none_or(|last| last.event != notice) {
+                let recorded = history
+                    .entries
+                    .iter()
+                    .rev()
+                    .take_while(|entry| {
+                        !matches!(&entry.event, Event::Stage { stage, .. } if stage != waits)
+                    })
+                    .any(|entry| entry.event == notice);
+                if !criteria.is_empty() && !recorded {
                     writes.push(Write::Event(notice));
                 }
             }

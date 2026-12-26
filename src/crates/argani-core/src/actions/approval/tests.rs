@@ -5,7 +5,8 @@ use super::*;
 use crate::actions::direction::Target;
 
 const DRAFT: &str = "Status: draft";
-use crate::home::Event;
+use super::super::direction::Via;
+use crate::home::{ClaimAction, Column as Board, Entry, Event};
 use crate::stage::tests::{Folder, human_verification};
 
 /// Approves the document of the stage with a `PATH` that has only `npm`.
@@ -201,6 +202,47 @@ fn approves_in_a_child_process() {
     });
 }
 
+/// The `criteria` of each notice of the history.
+fn notices(task: &Fixture) -> Vec<Option<Vec<String>>> {
+    let entries = task.history().entries.into_iter();
+    entries
+        .filter_map(|entry| match entry.event {
+            Event::Notice { criteria, .. } => Some(criteria),
+            _ => None,
+        })
+        .collect()
+}
+
+fn record(task: &Fixture, event: Event) {
+    let ts = std::time::SystemTime::now().into();
+    let line = serde_json::to_string(&Entry { ts, event }).unwrap();
+    let file = "history.jsonl";
+    let before = if task.has(file) {
+        task.read(file)
+    } else {
+        String::new()
+    };
+    task.put(file, &format!("{before}{line}\n"));
+}
+
+#[test]
+fn gives_a_new_notice_to_the_approval_that_follows_a_revision() {
+    let folder = draft_spec().with("verification.md", human_verification());
+    let task = fixture(folder.clone());
+    approve(&task).unwrap();
+    task.actions()
+        .revise(&task.task, Target::Spec, "lebih singkat", Via::Cli)
+        .unwrap();
+    for name in ["spec.md", "verification.md"] {
+        task.put(name, &String::from_utf8_lossy(&folder.text(name)));
+    }
+
+    approve(&task).unwrap();
+
+    let expected = Some(vec!["AC-2".to_owned()]);
+    assert_eq!(notices(&task), [expected.clone(), expected]);
+}
+
 #[test]
 fn records_the_notice_of_the_human_once_after_a_stop_at_any_file_operation() {
     let folder = draft_spec().with("verification.md", human_verification());
@@ -213,19 +255,27 @@ fn records_the_notice_of_the_human_once_after_a_stop_at_any_file_operation() {
         }
         stopped += 1;
         if task.stage() == Stage::NeedsSpecApproval {
+            // What a claim records may come between the stop and the second try.
+            record(
+                &task,
+                Event::Claim {
+                    action: ClaimAction::Acquire,
+                    session: "other".to_owned(),
+                    previous: None,
+                },
+            );
+            record(
+                &task,
+                Event::Stage {
+                    stage: "needs-spec-approval".to_owned(),
+                    column: Board::Spec,
+                    reason: None,
+                },
+            );
             approve(&task).unwrap();
         }
-        let notices: Vec<_> = task
-            .history()
-            .entries
-            .into_iter()
-            .filter_map(|entry| match entry.event {
-                Event::Notice { criteria, .. } => Some(criteria),
-                _ => None,
-            })
-            .collect();
         let expected = [Some(vec!["AC-2".to_owned()])];
-        assert_eq!(notices, expected, "after {operation}");
+        assert_eq!(notices(&task), expected, "after {operation}");
     }
     assert!(stopped > 0);
 }

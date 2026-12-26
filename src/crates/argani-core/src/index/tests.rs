@@ -1,0 +1,282 @@
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use argani_platform::lock::{ActionLocks, Lock, LockGuard};
+use rusqlite::Connection;
+use serde_json::json;
+
+use super::*;
+use crate::home::testing::{
+    PROCESS_INDEX, directory, holder, home, locks, register, run_together, wait_for_start,
+};
+use crate::home::{FoundTask, NewLink, NewTask};
+use crate::ledger::{TaskSummary, record_task_summary};
+
+fn web() -> (tempfile::TempDir, ArganiHome, PathBuf) {
+    let (folder, home) = home();
+    let directory = directory(folder.path(), "web");
+    register(&home, "web", "WEB", &directory, json!({})).unwrap();
+    (folder, home, directory)
+}
+
+fn create(home: &ArganiHome, directory: &Path, text: &str) -> (FoundTask, Option<Error>) {
+    let locks = locks(home);
+    let tasks = home.lock_tasks(&locks, &holder(), "web").unwrap();
+    let new = NewTask {
+        request: text,
+        working_directory: directory,
+        project_root: directory,
+        link: NewLink::None,
+    };
+    tasks.prepare(&new).unwrap().publish().unwrap()
+}
+
+fn task_lock(locks: &ActionLocks, number: u64) -> LockGuard<'_> {
+    let lock = Lock::Task {
+        project: "web".to_owned(),
+        number,
+    };
+    locks.acquire(&lock, &holder()).unwrap()
+}
+
+fn refreshed(home: &ArganiHome) -> Result<usize> {
+    let locks = locks(home);
+    refresh(home, &task_lock(&locks, 1))
+}
+
+fn summary(code: &str) -> TaskSummary {
+    TaskSummary {
+        code: code.to_owned(),
+        project: "web".to_owned(),
+        title: "Gone".to_owned(),
+        column: "Done".to_owned(),
+        created_at: "2026-12-04T09:00:00.100Z".to_owned(),
+        done_at: Some("2026-12-04T10:00:00.000Z".to_owned()),
+        cancelled: false,
+        continues: None,
+    }
+}
+
+fn summarise(home: &ArganiHome, task: &TaskSummary) {
+    let locks = locks(home);
+    record_task_summary(home, task, &task_lock(&locks, 1)).unwrap();
+}
+
+/// Every row as text, ordered, with `-` for no value.
+fn rows(home: &ArganiHome) -> Vec<String> {
+    let database = Connection::open(home.index_file()).unwrap();
+    let mut statement = database
+        .prepare(
+            "SELECT concat_ws('|', code, project, ifnull(folder, '-'), title, \
+             ifnull(continues_code, '-'), ifnull(continues_kind, '-'), \
+             ifnull(board_column, '-'), ifnull(created_at, '-'), ifnull(done_at, '-'), \
+             ifnull(cancelled, '-')) FROM task ORDER BY code, folder",
+        )
+        .unwrap();
+    let found = statement.query_map([], |row| row.get(0)).unwrap();
+    found.collect::<std::result::Result<_, _>>().unwrap()
+}
+
+#[test]
+fn holds_the_folders_and_the_summaries_of_the_folders_that_are_gone() -> Result<()> {
+    let (_folder, home, directory) = web();
+    let (first, _) = create(&home, &directory, "First");
+    let (second, _) = create(&home, &directory, "Second");
+    let data = second.folder.join("task.json");
+    let linked = fs::read_to_string(&data).unwrap().replace(
+        "\"continues\":null",
+        "\"continues\":{\"code\":\"WEB-1\",\"kind\":\"fix\",\"detectedBy\":\"human\",\"reason\":null}",
+    );
+    fs::write(data, linked).unwrap();
+    // A summary of a task whose folder is there never wins over the folder.
+    summarise(&home, &summary("WEB-1"));
+    summarise(&home, &summary("WEB-7"));
+    summarise(&home, &summary("not a code"));
+    let mut other = summary("API-2");
+    other.project = "api".to_owned();
+    other.continues = Some(crate::ledger::Continuation {
+        code: "API-1".to_owned(),
+        kind: LinkKind::FollowUp,
+    });
+    summarise(&home, &other);
+    fs::write(home.ledger_file(), {
+        let mut ledger = fs::read(home.ledger_file()).unwrap();
+        ledger.extend(b"{\"cut\n");
+        ledger
+    })
+    .unwrap();
+
+    // A folder without a task number is not a task.
+    fs::create_dir(home.tasks_folder("web").join("notes")).unwrap();
+
+    assert_eq!(refreshed(&home)?, 1);
+
+    let folder = |task: &FoundTask| task.folder.file_name().unwrap().display().to_string();
+    let done = "2026-12-04T09:00:00.100Z|2026-12-04T10:00:00.000Z|0";
+    assert_eq!(
+        rows(&home),
+        [
+            format!("API-2|api|-|Gone|API-1|follow-up|Done|{done}"),
+            format!("WEB-1|web|{}|First|-|-|-|-|-|-", folder(&first)),
+            format!("WEB-2|web|{}|Second|WEB-1|fix|-|-|-|-", folder(&second)),
+            format!("WEB-7|web|-|Gone|-|-|Done|{done}"),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn keeps_a_task_of_a_project_whose_file_cannot_be_read_out_of_the_index() -> Result<()> {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "a");
+    summarise(&home, &summary("WEB-1"));
+    fs::write(home.project_file("web"), "{").unwrap();
+
+    refreshed(&home)?;
+
+    assert!(rows(&home).is_empty());
+    Ok(())
+}
+
+// req: FR-BRD-007 AC 7
+#[test]
+fn goes_on_numbering_and_builds_the_index_again_after_it_was_deleted() {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "a");
+    fs::remove_file(home.index_file()).unwrap();
+
+    let (task, warning) = create(&home, &directory, "b");
+
+    assert_eq!(task.code.to_string(), "WEB-2");
+    assert!(warning.is_none(), "{warning:?}");
+    let found: Vec<_> = rows(&home).iter().map(|row| row[..5].to_owned()).collect();
+    assert_eq!(found, ["WEB-1", "WEB-2"]);
+}
+
+#[test]
+fn builds_a_damaged_or_differently_versioned_index_again() -> Result<()> {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "a");
+    let wanted = rows(&home);
+    let damaged = |content: &[u8]| {
+        fs::write(home.index_file(), content).unwrap();
+        refreshed(&home).unwrap();
+        assert_eq!(rows(&home), wanted);
+    };
+
+    damaged(b"not a database, and long enough to be taken for a header of one");
+    let mut torn = fs::read(home.index_file()).unwrap();
+    torn[100..].fill(0xab);
+    damaged(&torn);
+    damaged(b"");
+    // A table that cannot be replaced.
+    Connection::open(home.index_file())
+        .unwrap()
+        .execute_batch("DROP TABLE task; CREATE VIEW task AS SELECT 1")
+        .unwrap();
+    refreshed(&home)?;
+    assert_eq!(rows(&home), wanted);
+
+    let database = Connection::open(home.index_file()).unwrap();
+    database
+        .execute_batch("PRAGMA user_version = 99; CREATE TABLE newer (value TEXT)")
+        .unwrap();
+    drop(database);
+    refreshed(&home)?;
+
+    assert_eq!(rows(&home), wanted);
+    let database = Connection::open(home.index_file()).unwrap();
+    let kept: i64 = database
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'newer'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 0);
+    Ok(())
+}
+
+#[test]
+fn reports_an_index_that_cannot_be_written_and_leaves_the_data_alone() {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "a");
+    let mode = |mode| {
+        fs::set_permissions(home.index_file(), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o400);
+    let ledger = fs::read(home.ledger_file()).unwrap();
+
+    let (task, warning) = create(&home, &directory, "b");
+
+    assert!(task.folder.join("request.md").is_file());
+    let warning = warning.unwrap();
+    assert!(
+        matches!(&warning, Error::IndexUnwritable { .. }),
+        "{warning:?}"
+    );
+    assert_eq!(warning.key(), Some(argani_messages::key::INDEX_UNWRITABLE));
+    assert!(fs::read(home.ledger_file()).unwrap().starts_with(&ledger));
+    mode(0o600);
+    refreshed(&home).unwrap();
+    assert_eq!(rows(&home).len(), 2);
+}
+
+#[test]
+fn leaves_an_index_that_another_writer_keeps() {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "a");
+    let database = Connection::open(home.index_file()).unwrap();
+    database.execute_batch("BEGIN EXCLUSIVE").unwrap();
+
+    let outcome = refreshed(&home);
+
+    assert!(matches!(outcome, Err(Error::IndexUnwritable { .. })));
+    database.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(rows(&home).len(), 1);
+}
+
+#[test]
+fn reports_sources_that_cannot_be_read() {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "a");
+    let failed = || matches!(refreshed(&home), Err(Error::IndexUnwritable { .. }));
+    let mode = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for folder in [home.tasks_folder("web"), home.projects_folder()] {
+        mode(&folder, 0o000);
+        assert!(failed(), "{folder:?}");
+        mode(&folder, 0o700);
+    }
+    fs::remove_file(home.ledger_file()).unwrap();
+    fs::create_dir(home.ledger_file()).unwrap();
+    assert!(failed());
+}
+
+/// Actions on different tasks hold different locks, so SQLite keeps their writes apart.
+#[test]
+fn takes_the_writes_of_eight_processes_at_once() {
+    const HOME: &str = "ARGANI_CORE_TEST_INDEX_HOME";
+    const EACH: usize = 20;
+    if let Some(root) = std::env::var_os(HOME) {
+        let number: u64 = std::env::var(PROCESS_INDEX).unwrap().parse().unwrap();
+        let home = ArganiHome::locate(Some(&root), None).unwrap();
+        wait_for_start(&home);
+        let locks = locks(&home);
+        let guard = task_lock(&locks, number + 1);
+        for _ in 0..EACH {
+            refresh(&home, &guard).unwrap();
+        }
+        return;
+    }
+    let (_folder, home, directory) = web();
+    for text in 0..30 {
+        create(&home, &directory, &format!("task {text}"));
+    }
+    fs::remove_file(home.index_file()).unwrap();
+    run_together("takes_the_writes_of_eight_processes", HOME, &home, 8);
+
+    assert_eq!(rows(&home).len(), 30);
+}

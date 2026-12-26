@@ -579,7 +579,7 @@ fn claims_a_new_task_before_it_is_visible_and_drops_claims_without_a_task() {
     let prepared = tasks.prepare(&new).unwrap();
     let started = prepared.claim().start(at(0), &request("a")).unwrap().claim;
     assert!(home.task_folders("web").unwrap().is_empty());
-    let found = prepared.publish().unwrap();
+    let (found, _) = prepared.publish().unwrap();
 
     assert_eq!(
         home.read_claim("web", 1).unwrap(),

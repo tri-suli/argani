@@ -46,6 +46,10 @@ impl ArganiHome {
         self.root().join("ledger.jsonl")
     }
 
+    pub fn index_file(&self) -> PathBuf {
+        self.root().join("index.db")
+    }
+
     /// The home with symlinks resolved, to compare it with real paths.
     fn real_root(&self) -> PathBuf {
         self.root()

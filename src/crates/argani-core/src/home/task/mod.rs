@@ -78,7 +78,7 @@ fn parts(name: &str) -> Option<(u64, &str)> {
     (digits && valid).then_some((number, slug))
 }
 
-pub(super) fn request_title(folder: &Path) -> String {
+pub(crate) fn request_title(folder: &Path) -> String {
     fs::read(folder.join(REQUEST_FILE))
         .map(|content| title(&String::from_utf8_lossy(&content)))
         .unwrap_or_default()

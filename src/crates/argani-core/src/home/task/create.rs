@@ -17,6 +17,7 @@ use crate::home::slug::slug;
 use crate::home::task_data::{
     CheckedOrigin, DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData,
 };
+use crate::index;
 use crate::ledger;
 
 const UNFINISHED_PREFIX: &str = ".new-";
@@ -202,23 +203,25 @@ impl<'run> ProjectTasks<'run> {
 }
 
 impl PreparedTask<'_> {
-    /// Makes the folder visible under its final name.
-    pub fn publish(self) -> Result<FoundTask> {
+    /// Makes the folder visible under its final name and brings the index up to date. The
+    /// second value is the warning `index-unwritable`; the task exists all the same.
+    pub fn publish(self) -> Result<(FoundTask, Option<Error>)> {
         let project = &self.tasks.project.name;
         let folder = self
             .tasks
             .home
             .tasks_folder(project)
             .join(format!("{:02}-{}", self.code.number, self.slug));
-        file::rename_directory(&self.staging, &folder)
-            .map_err(at(&folder))
-            .map(|()| FoundTask {
-                project: project.clone(),
-                title: request_title(&folder),
-                code: self.code,
-                slug: self.slug,
-                folder,
-            })
+        file::rename_directory(&self.staging, &folder).map_err(at(&folder))?;
+        let warning = index::refresh(self.tasks.home, &self.tasks.lock).err();
+        let task = FoundTask {
+            project: project.clone(),
+            title: request_title(&folder),
+            code: self.code,
+            slug: self.slug,
+            folder,
+        };
+        Ok((task, warning))
     }
 }
 

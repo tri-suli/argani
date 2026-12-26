@@ -40,6 +40,7 @@ fn create(home: &ArganiHome, directory: &Path, text: &str) -> Result<FoundTask> 
     tasks
         .prepare(&request(text, directory, NewLink::None))?
         .publish()
+        .map(|(task, _)| task)
 }
 
 fn code(text: &str) -> TaskCode {
@@ -140,7 +141,7 @@ fn shows_the_folder_only_after_its_history_has_the_first_stage() -> Result<()> {
         ("WEB-1", 0)
     );
 
-    let (published, steps) = record(|| prepared.publish());
+    let (published, steps) = record(|| prepared.publish().map(|(task, _)| task));
     let task = published?;
 
     assert_eq!(steps[0].path, task.folder);
@@ -183,6 +184,37 @@ fn never_gives_a_number_again() -> Result<()> {
     register(&home, "web", "WEB", &directory, json!({}))?;
 
     assert_eq!(create(&home, &directory, "d")?.code.number, 4);
+    Ok(())
+}
+
+#[test]
+fn marks_a_folder_removed_by_hand_when_the_next_task_is_created() -> Result<()> {
+    let (_folder, home, directory) = web();
+    let first = create(&home, &directory, "a")?;
+    let locks = locks(&home);
+    let summary = crate::ledger::TaskSummary {
+        code: "WEB-1".to_owned(),
+        project: "web".to_owned(),
+        title: "a".to_owned(),
+        column: "Intake".to_owned(),
+        created_at: "2026-12-04T09:00:00.000Z".to_owned(),
+        done_at: None,
+        cancelled: false,
+        continues: None,
+    };
+    crate::ledger::record_task_summary(&home, &summary, &task_lock(&locks, 1))?;
+    fs::remove_dir_all(first.folder).unwrap();
+
+    create(&home, &directory, "b")?;
+
+    let kinds: Vec<_> = ledger(&home)
+        .iter()
+        .map(|entry| entry["kind"].clone())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["task-number", "task-summary", "task-missing", "task-number"]
+    );
     Ok(())
 }
 
@@ -250,7 +282,7 @@ fn gives_eight_processes_eight_numbers_without_a_gap() {
     assert_eq!(numbers, (1..=8 * EACH as u64).collect::<Vec<_>>());
 }
 
-// req: FR-BRD-007 AC 4
+// req: FR-BRD-007 AC 4, FR-BRD-027 AC 5
 #[test]
 fn survives_a_stop_after_every_file_operation_of_a_creation() {
     const HOME: &str = "ARGANI_CORE_TEST_STOPPED_HOME";
@@ -289,6 +321,13 @@ fn survives_a_stop_after_every_file_operation_of_a_creation() {
         numbers.dedup();
         assert_eq!(numbers.len(), found.len(), "operation {operation}");
         assert!(numbers.contains(&next.code.number));
+        let recorded = crate::ledger::read(&home).unwrap().entries;
+        assert!(
+            !recorded
+                .iter()
+                .any(|entry| matches!(entry, crate::ledger::Entry::TaskMissing { .. })),
+            "operation {operation}"
+        );
         for folder in found {
             assert!(
                 folder.path.join("request.md").is_file(),
@@ -333,7 +372,8 @@ fn links_a_fix_to_a_done_task_of_the_same_project() -> Result<()> {
     };
     let task = tasks
         .prepare(&request("fix it", &directory, link))?
-        .publish()?;
+        .publish()?
+        .0;
 
     let data = TaskData::read(&task.folder, &task.code)?;
     assert_eq!(

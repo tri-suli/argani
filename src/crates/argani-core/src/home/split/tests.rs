@@ -27,7 +27,7 @@ fn create(home: &ArganiHome, directory: &Path, text: &str) -> FoundTask {
         project_root: directory,
         link: NewLink::None,
     };
-    tasks.prepare(&new).unwrap().publish().unwrap()
+    tasks.prepare(&new).unwrap().publish().unwrap().0
 }
 
 fn origin() -> TaskCode {

@@ -111,6 +111,11 @@ pub enum Error {
         file: PathBuf,
         source: io::Error,
     },
+    /// A warning: the action is done and the index is filled again later.
+    IndexUnwritable {
+        file: PathBuf,
+        source: io::Error,
+    },
     Lock(LockError),
     Io {
         path: PathBuf,
@@ -160,6 +165,7 @@ impl Error {
             Error::TaskBusy { .. } => Some(key::TASK_BUSY),
             Error::TaskTakenOver { .. } => Some(key::TASK_TAKEN_OVER),
             Error::SubagentLimitReached { .. } => Some(key::SUBAGENT_LIMIT_REACHED),
+            Error::IndexUnwritable { .. } => Some(key::INDEX_UNWRITABLE),
             // The lock layer and the caller report these.
             Error::Lock(_)
             | Error::Io { .. }
@@ -171,7 +177,7 @@ impl Error {
 }
 
 /// The JSON files hold paths as text.
-pub(crate) fn utf8(path: &Path) -> Result<String> {
+pub(super) fn utf8(path: &Path) -> Result<String> {
     path.to_str()
         .map(str::to_owned)
         .ok_or_else(|| at(path)(io::ErrorKind::InvalidData.into()))

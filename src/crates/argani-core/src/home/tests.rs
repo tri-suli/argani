@@ -32,7 +32,7 @@ fn create(home: &ArganiHome, working: &Path, root: &Path, text: &str) -> Result<
         project_root: root,
         link: NewLink::None,
     };
-    tasks.prepare(&new)?.publish()
+    tasks.prepare(&new)?.publish().map(|(task, _)| task)
 }
 
 fn split(home: &ArganiHome, directory: &Path, description: &str) -> Result<SplitTasks> {
@@ -699,7 +699,7 @@ fn makes_each_file_durable_before_the_next_one() {
     };
     let (prepared, steps) = record(|| tasks.prepare(&new));
     // Making the folder visible writes nothing more into it.
-    let (published, renamed) = record(|| prepared.unwrap().publish());
+    let (published, renamed) = record(|| prepared.unwrap().publish().map(|(task, _)| task));
     let published = published.unwrap();
     assert_eq!(
         names(renamed, &[]),

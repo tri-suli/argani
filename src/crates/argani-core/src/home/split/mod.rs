@@ -150,6 +150,8 @@ pub struct SplitTasks {
     pub tasks: Vec<FoundTask>,
     /// Damaged ledger lines that were skipped (`data-line-skipped`).
     pub skipped_lines: usize,
+    /// The warning `index-unwritable`, when the index could not follow a part.
+    pub index_warning: Option<Error>,
 }
 
 impl ArganiHome {
@@ -262,7 +264,8 @@ impl ProjectTasks<'_> {
                 Ok(prepared) => {
                     // Every part reads the same ledger.
                     created.skipped_lines = prepared.skipped_lines;
-                    let task = prepared.publish()?;
+                    let (task, warning) = prepared.publish()?;
+                    created.index_warning = warning;
                     codes.insert(part.index, task.code.clone());
                     created.tasks.push(task);
                 }

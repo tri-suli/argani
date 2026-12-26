@@ -270,7 +270,7 @@ pub(crate) fn severities(findings: &[String]) -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Risk, question, risk, severities};
+    use super::{Risk, human_criteria, question, risk, severities};
 
     #[test]
     fn leaves_out_lines_that_belong_to_no_part() {
@@ -291,5 +291,21 @@ mod tests {
         let findings = ["- [Nit] a".to_owned(), "- plain".to_owned()];
 
         assert_eq!(severities(&findings), (0, 1));
+    }
+
+    #[test]
+    fn gives_each_reason_of_a_human_action_once() {
+        let criterion = |number| {
+            format!(
+                "## AC-{number}: c\n\n### Verification\nMethod: human-action\n\
+                 Reason: privileged-access\n\n"
+            )
+        };
+
+        let (criteria, reasons) =
+            human_criteria(&format!("{}{}", criterion(1), criterion(2)), &[1, 2]);
+
+        assert_eq!(criteria.len(), 2);
+        assert_eq!(reasons, ["privileged-access"]);
     }
 }

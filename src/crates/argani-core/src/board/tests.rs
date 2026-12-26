@@ -419,7 +419,8 @@ fn keeps_a_broken_task_on_the_board() {
 #[test]
 fn shows_how_a_task_was_handed_over() {
     let fixture = Fixture::new();
-    let steps = "# Handover: a\n\nRound: 1\nMethod: steps\nVia: argani\n\n## merge-request\n\
+    let steps = "# Handover: a\n\nRound: 1\nMethod: steps\nVia: argani\n\
+        Link: https://example.test/mr/11\n\n## merge-request\n\
         By: argani\nResult: done\nLink: https://example.test/mr/12\n\n## merge\nBy: human\n\
         Result: not run by argani\n\nCompleted: 2026-12-04T10:00:00Z\n";
     fixture.task("web", "01-steps", &done().with("handover.md", steps));
@@ -506,6 +507,8 @@ fn counts_the_agent_runs_and_their_tokens() {
             run(2, "ended", None),
             run(3, "abandoned", None),
             failed,
+            json!({"ts": "2026-12-04T09:00:00.000Z", "kind": "run-result", "run": 2,
+                "result": "passed", "violations": []}),
         ],
     );
     fixture.task("web", "02-b", &Folder::new());
@@ -562,9 +565,21 @@ fn measures_visits_criteria_and_time() {
         &[stage_entry("11:00:00", "needs-intake", "Intake")],
     );
 
+    fixture.task("web", "03-reopened", &Folder::new());
+    fixture.history(
+        "web",
+        "03-reopened",
+        &[
+            done_entry("09:00:00"),
+            stage_entry("10:00:00", "needs-build", "Build"),
+        ],
+    );
+
     let task = fixture.found("WEB-1");
     let cancelled = fixture.found("WEB-2");
+    let reopened = fixture.found("WEB-3");
 
+    assert_eq!(reopened.metrics.active_milliseconds, 2 * 3_600_000);
     assert_eq!(task.metrics.needs_human_count, 1);
     // 2026-12-03 10:15 to 11:00.
     assert_eq!(task.metrics.needs_human_milliseconds, 45 * 60 * 1000);
@@ -598,7 +613,7 @@ fn counts_the_visits_and_rounds_of_archived_revisions() {
             "# Revision 1: a\n\nTarget: spec\nDate: 2026-12-03T10:45:00Z\n",
         )
         .with("revisions/1/review/round-2/checklists.md", "x")
-        .with("revisions/1/review/round-1/checklists.md", "x")
+        .with("revisions/1/review/round-10/checklists.md", "x")
         .with("notes/review/round-9/a.md", "x")
         .visits(&[visit(1, "agent-failed", None, "argani", QUESTION).replace("10:15", "bad")]);
     fixture.task("web", "01-a", &files);
@@ -607,7 +622,7 @@ fn counts_the_visits_and_rounds_of_archived_revisions() {
 
     assert_eq!(task.metrics.needs_human_count, 2);
     assert_eq!(task.metrics.needs_human_milliseconds, 30 * 60 * 1000);
-    assert_eq!(task.metrics.review_rounds, 2);
+    assert_eq!(task.metrics.review_rounds, 10);
     assert_eq!(task.warnings.len(), 1);
     assert_eq!(task.warnings[0].key, "needs-human-time-invalid");
 }
@@ -706,12 +721,16 @@ fn shows_each_scope_of_the_last_round() {
     record["role"] = json!("reviewer");
     record["scope"] = json!("code");
     record["round"] = json!(1);
-    fixture.history("web", "01-a", &[record]);
-    write_claim(
-        &fixture,
-        1,
-        &claim("11:59:59", &[running("ux", 0), running("security", 9)]).to_string(),
-    );
+    let mut earlier = record.clone();
+    earlier["startedAt"] = json!("2026-12-04T08:00:00.000Z");
+    let mut other_round = record.clone();
+    other_round["round"] = json!(2);
+    other_round["startedAt"] = json!("2026-12-04T10:00:00.000Z");
+    fixture.history("web", "01-a", &[earlier, record, other_round]);
+    let mut other = running("security", 0);
+    other["round"] = json!(2);
+    let agents = [running("ux", 0), running("security", 9), other];
+    write_claim(&fixture, 1, &claim("11:59:59", &agents).to_string());
 
     let review = serde_json::to_value(fixture.found("WEB-1").review).unwrap();
 
@@ -777,10 +796,15 @@ fn shows_the_claim_as_it_holds_now() {
         };
         write_claim(&fixture, number, &content);
     }
+    let activity = json!({"schemaVersion": 1, "agentSession": "a",
+        "at": "2026-12-04T12:00:00.000Z"});
+    let path = fixture.home.activity_file("web", 1);
+    fs::write(path, activity.to_string()).unwrap();
 
     let held = fixture.found("WEB-1").claim.unwrap();
     let ahead = fixture.found("WEB-2");
 
+    assert_eq!(held["lastActivityAt"], "2026-12-04T12:00:00.000Z");
     assert_eq!(held["valid"], true);
     assert_eq!(held["waiting"], true);
     assert_eq!(held["waitUntil"], "2026-12-04T13:00:00.000Z");
@@ -819,6 +843,9 @@ fn shows_the_time_limit_and_its_changes() {
         &[json!({"ts": "2026-12-04T09:00:00.000Z", "kind": "build-started"})],
     );
     fixture.write("web", "03-c", "history.jsonl", b"{\n");
+    let draft_intent = Folder::new().with("intent.md", intent_with("draft", "", "None"));
+    fixture.task("web", "04-d", &draft_intent);
+    fixture.history("web", "04-d", &[]);
 
     let changed = fixture.found("WEB-1").time_limit.unwrap();
     let default = fixture.found("WEB-2").time_limit.unwrap();
@@ -837,6 +864,8 @@ fn shows_the_time_limit_and_its_changes() {
     assert_eq!((limit.limit_minutes, limit.source), (None, None));
     assert!(limit.partial);
     assert_eq!(draft.warnings[0].key, "data-line-skipped");
+    let unapproved = fixture.found("WEB-4").time_limit.unwrap();
+    assert_eq!((unapproved.limit_minutes, unapproved.source), (None, None));
 
     let file = fixture.home.project_file("web");
     let project = fs::read_to_string(&file).unwrap();
@@ -897,6 +926,11 @@ fn shows_the_rating_in_force() {
     assert_eq!(task.warnings[0].key, "data-line-skipped");
     write(&format!("{rated}\n{withdrawn}\n"));
     assert_eq!(fixture.found("WEB-1").rating, None);
+    write(&rated.replace("55", "70"));
+    assert_eq!(
+        fixture.found("WEB-1").rating.unwrap()["belowThreshold"],
+        false
+    );
 }
 
 #[test]
@@ -1037,6 +1071,7 @@ fn lists_the_known_issues_of_related_projects() {
     fixture.data("api", "05-dropped", link("API-1", "fix"));
     let waiting = Folder::new().visits(&[visit(1, "agent-question", None, "a", QUESTION)]);
     fixture.task("api", "09-waiting", &waiting);
+    fixture.write("api", "06-broken", "plan.md", b"x");
     // A folder that is no task has no code to list.
     fixture.task("api", "not-a-task", &Folder::new());
     let before = tree(fixture.folder.path());
@@ -1059,6 +1094,7 @@ fn lists_the_known_issues_of_related_projects() {
     assert_eq!(
         listed,
         [
+            ("API-6", "api", "", "error", Some("task-unreadable")),
             ("API-7", "api", "Add a contact page", "needs-build", None),
             (
                 "API-9",
@@ -1076,7 +1112,21 @@ fn lists_the_known_issues_of_related_projects() {
     }
     let found = issues(&fixture, &web(&fixture));
     assert_eq!(found.projects[0].issues.len(), 20);
-    assert_eq!(found.projects[0].more, 3);
+    assert_eq!(found.projects[0].more, 4);
+    // The list is by project, whatever order the configuration names them in.
+    let app = directory(fixture.folder.path(), "app");
+    register(&fixture.home, "app", "APP", &app, json!({})).unwrap();
+    fixture.task("app", "01-waiting", &waiting);
+    let file = fixture.home.project_file("web");
+    let related = fs::read_to_string(&file).unwrap();
+    fs::write(&file, related.replace("[\"api\"]", "[\"app\",\"api\"]")).unwrap();
+    let found = issues(&fixture, &web(&fixture));
+    let projects: Vec<_> = found
+        .projects
+        .iter()
+        .map(|project| project.issues[0].project.as_str())
+        .collect();
+    assert_eq!(projects, ["api", "app"]);
 }
 
 // req: FR-BRD-020 AC 2
@@ -1155,7 +1205,13 @@ fn takes_done_from_the_stage_and_not_from_the_ledger() {
     fixture.history("web", "11-dated", &[done_entry("09:00:00")]);
     fixture.task("web", "12-summed", &done());
     let time = Timestamp::from(at("10:00:00"));
-    let summaries = BTreeMap::from([("WEB-9".to_owned(), time), ("WEB-12".to_owned(), time)]);
+    let later = Timestamp::from(at("11:00:00"));
+    let summaries = BTreeMap::from([
+        ("WEB-9".to_owned(), time),
+        // Its history tells the time itself.
+        ("WEB-11".to_owned(), later),
+        ("WEB-12".to_owned(), time),
+    ]);
 
     let found = recent(&fixture, &summaries);
 

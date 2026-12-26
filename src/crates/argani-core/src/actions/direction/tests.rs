@@ -201,7 +201,6 @@ fn refuses_to_rework_before_a_round_is_complete() {
     }
 }
 
-// req: FR-ART-022 AC 4
 #[test]
 fn accepts_a_second_note_before_the_first_is_handled() {
     let fixture = fixture(in_second_review());

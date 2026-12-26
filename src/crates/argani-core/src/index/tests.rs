@@ -443,6 +443,21 @@ fn gives_nothing_once_a_project_file_reads_otherwise_than_it_did() {
 }
 
 #[test]
+fn gives_nothing_once_a_project_that_it_does_not_know_has_task_folders() {
+    let (folder, home, directory_of_web) = web();
+    create(&home, &directory_of_web, "First");
+    refreshed(&home).unwrap();
+    let api = directory(folder.path(), "api");
+    register(&home, "api", "API", &api, json!({})).unwrap();
+    // A project without tasks adds no row.
+    assert!(read(&home).is_some());
+
+    fs::create_dir_all(home.tasks_folder("api").join("01-new")).unwrap();
+
+    assert_eq!(read(&home), None);
+}
+
+#[test]
 fn fills_a_database_with_other_tables_anew() {
     let (_folder, home, directory) = web();
     create(&home, &directory, "First");

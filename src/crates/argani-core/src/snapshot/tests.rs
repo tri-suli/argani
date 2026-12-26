@@ -7,11 +7,14 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use argani_platform::Operation;
+use argani_platform::lock::{ActionLocks, Holder, Lock, LockGuard};
 use argani_platform::test_interface::{record, refuse_non_utf8_names};
 use serde_json::Value;
 
 use super::compare::{compare, load};
+use super::create::{check_size, copy};
 use super::patch::{self, Time, quoted};
+use super::rules::walk;
 use super::*;
 
 /// A project and the folder of its snapshot, both temporary.
@@ -96,6 +99,14 @@ impl Fixture {
     }
 
     /// The paths in the manifest, in its order.
+    fn pipe(&self, name: &str) {
+        let status = Command::new("mkfifo")
+            .arg(self.project().join(name))
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
     fn recorded(&self) -> Vec<String> {
         self.manifest()["entries"]
             .as_array()
@@ -554,7 +565,7 @@ fn a_comparison_past_its_time_limit_gives_no_result() {
     assert_eq!(late.key().name(), "snapshot-diff-timeout");
 
     // The limit passes at every point in turn, also in the middle of the line comparison.
-    let results: Vec<bool> = (1..=5)
+    let results: Vec<bool> = (1..=12)
         .map(|passes| {
             let mut checks = 0;
             let mut expired = || {
@@ -572,7 +583,9 @@ fn a_comparison_past_its_time_limit_gives_no_result() {
             }
         })
         .collect();
-    assert_eq!(results, [false, false, false, false, true]);
+    let failing = results.iter().take_while(|finished| !**finished).count();
+    assert!(failing >= 4 && failing < results.len(), "{results:?}");
+    assert!(results[failing..].iter().all(|finished| *finished));
 }
 
 impl Fixture {
@@ -612,7 +625,7 @@ fn a_damaged_snapshot_is_refused_and_an_extra_file_is_not_noticed() {
 }
 
 #[test]
-fn a_manifest_that_leaves_the_project_or_is_newer_is_refused() {
+fn a_manifest_that_leaves_the_project_is_refused() {
     let entry = |path: &str| {
         format!(
             r#"{{"schemaVersion":1,"defaultIgnore":false,"entries":[{{{path},"kind":"symlink","target":"x"}}]}}"#
@@ -626,7 +639,6 @@ fn a_manifest_that_leaves_the_project_or_is_newer_is_refused() {
         entry(r#""pathHex":"zz""#),
         entry(r#""path":"a\u0000""#),
         entry(r#""path":"a""#).replace(r#""target":"x""#, r#""targetHex":"0""#),
-        entry(r#""path":"a""#).replace(r#""schemaVersion":1"#, r#""schemaVersion":2"#),
     ] {
         let fixture = Fixture::new();
         fs::write(fixture.copy().join("manifest.json"), &manifest).unwrap();
@@ -649,11 +661,16 @@ fn everything_is_on_disk_before_the_snapshot_moves_into_place() {
     fs::create_dir(&work).unwrap();
     let project_folder = fixture.outside("argani-project");
     fs::create_dir(&project_folder).unwrap();
+    self::marker(&fixture, Status::Reserved)
+        .write(&project_folder)
+        .unwrap();
     let marker = marker(&fixture, Status::Ready);
 
     let (result, steps) = record(|| {
         create(&fixture.project(), &[], &work)?;
-        publish(&work, &project_folder, &marker)
+        locked(&fixture, |lock| {
+            publish(&work, &project_folder, &marker, lock)
+        })
     });
     result.unwrap();
 
@@ -927,7 +944,24 @@ fn marker(fixture: &Fixture, status: Status) -> Marker {
         work_dir: None,
         created_at: "2026-12-04T09:30:00.000Z".to_owned(),
         size_bytes: Some(4),
+        other: serde_json::Map::new(),
     }
+}
+
+/// Runs `action` under the lock of a project.
+fn locked<T>(fixture: &Fixture, action: impl FnOnce(&LockGuard) -> T) -> T {
+    let locks = ActionLocks::new(fixture.outside("home"));
+    let project = Lock::Project {
+        project: "DOC".to_owned(),
+    };
+    let holder = Holder {
+        pid: std::process::id(),
+        action: "test".to_owned(),
+        task: None,
+        session: None,
+        since: "2026-12-12T09:30:00.000Z".to_owned(),
+    };
+    action(&locks.acquire(&project, &holder).unwrap())
 }
 
 #[test]
@@ -939,25 +973,38 @@ fn publishes_replaces_and_removes_the_snapshot_of_a_project() {
     let usable = |task: &str, root: &Path| Marker::check_usable(&project_folder, task, root);
     assert_eq!(Marker::read(&project_folder).unwrap(), None);
     assert!(usable("DOC-3", &fixture.project()).is_err());
-    remove(&project_folder).unwrap();
+    locked(&fixture, |lock| remove(&project_folder, lock)).unwrap();
 
     let reserved = marker(&fixture, Status::Reserved);
     reserved.write(&project_folder).unwrap();
-    assert_eq!(Marker::read(&project_folder).unwrap(), Some(reserved));
-    usable("DOC-3", &fixture.project()).unwrap();
+    assert_eq!(
+        Marker::read(&project_folder).unwrap(),
+        Some(reserved.clone())
+    );
+    // Its folder is not built yet.
+    assert!(usable("DOC-3", &fixture.project()).is_err());
 
     let ready = marker(&fixture, Status::Ready);
     for _ in 0..2 {
+        reserved.write(&project_folder).unwrap();
         let work = fixture.outside("work");
         fs::create_dir(&work).unwrap();
         create(&fixture.project(), &[], &work).unwrap();
-        publish(&work, &project_folder, &ready).unwrap();
+        locked(&fixture, |lock| {
+            publish(&work, &project_folder, &ready, lock)
+        })
+        .unwrap();
+        // A snapshot that is ready is replaced only after it is reserved again.
+        let again = locked(&fixture, |lock| {
+            publish(&work, &project_folder, &ready, lock)
+        });
+        assert!(matches!(again, Err(Error::Invalid { .. })));
         usable("DOC-3", &fixture.project()).unwrap();
     }
     assert!(usable("DOC-4", &fixture.project()).is_err());
     assert!(usable("DOC-3", &fixture.outside("elsewhere")).is_err());
 
-    remove(&project_folder).unwrap();
+    locked(&fixture, |lock| remove(&project_folder, lock)).unwrap();
     assert!(!snapshot_folder(&project_folder).exists());
     assert_eq!(Marker::read(&project_folder).unwrap(), None);
     assert_eq!(fs::read_dir(&project_folder).unwrap().count(), 2);
@@ -990,22 +1037,245 @@ fn reports_a_project_folder_that_refuses_changes() {
         Err(Error::Io { .. })
     ));
     io_error(ready.write(&project_folder));
-    io_error(remove(&project_folder));
+    io_error(locked(&fixture, |lock| remove(&project_folder, lock)));
     fs::remove_dir(&file).unwrap();
 
     // A work folder that is not there.
-    io_error(publish(
-        &fixture.outside("missing"),
-        &project_folder,
-        &ready,
-    ));
+    marker(&fixture, Status::Reserved)
+        .write(&project_folder)
+        .unwrap();
+    let publish_from = |work: PathBuf| {
+        locked(&fixture, |lock| {
+            publish(&work, &project_folder, &ready, lock)
+        })
+    };
+    io_error(publish_from(fixture.outside("missing")));
+    marker(&fixture, Status::Reserved)
+        .write(&project_folder)
+        .unwrap();
 
     fs::create_dir(snapshot_folder(&project_folder)).unwrap();
     let lock = |mode| {
         fs::set_permissions(&project_folder, fs::Permissions::from_mode(mode)).unwrap();
     };
     lock(0o500);
-    io_error(remove(&project_folder));
-    io_error(publish(&fixture.copy(), &project_folder, &ready));
+    io_error(locked(&fixture, |lock| remove(&project_folder, lock)));
+    io_error(publish_from(fixture.copy()));
     lock(0o700);
+}
+
+// req: FR-TEC-006 AC 9
+#[test]
+fn a_folder_replaced_by_a_link_during_the_comparison_reads_nothing_outside() {
+    let fixture = Fixture::new();
+    fixture.write("folder/file.txt", "inside\n");
+    fixture.write("folder/new-later", "x\n");
+    fixture.create();
+    fixture.write("folder/file.txt", "changed\n");
+    fs::create_dir(fixture.outside("elsewhere")).unwrap();
+    fs::write(fixture.outside("elsewhere/file.txt"), "UNIQUE-MARKER\n").unwrap();
+
+    // The first check comes after the project is listed and before its files are read.
+    let mut swapped = false;
+    let mut expired = || {
+        if !swapped {
+            swapped = true;
+            fs::remove_dir_all(fixture.project().join("folder")).unwrap();
+            fixture.link("folder", fixture.outside("elsewhere"));
+        }
+        false
+    };
+    let time = Time {
+        deadline: Instant::now() + DIFF_TIME_LIMIT,
+        expired: &mut expired,
+    };
+    let patch = compare(&fixture.copy(), &fixture.project(), &[], time).unwrap();
+
+    assert!(!String::from_utf8_lossy(&patch).contains("UNIQUE-MARKER"));
+}
+
+#[test]
+fn a_name_with_a_space_gets_no_tab_after_dev_null() {
+    let fixture = Fixture::new();
+    fixture.write("old name", "x\n");
+    fixture.create();
+    fixture.remove("old name");
+    fixture.write("new name", "y\n");
+
+    let patch = fixture.diff();
+
+    assert!(
+        patch.contains("--- /dev/null\n+++ b/new name\t\n"),
+        "{patch}"
+    );
+    assert!(
+        patch.contains("--- a/old name\t\n+++ /dev/null\n"),
+        "{patch}"
+    );
+}
+
+#[test]
+fn braces_in_an_ignore_file_are_literal_as_in_git() {
+    let fixture = Fixture::new();
+    fixture.write(".gitignore", "{a,b}.txt\nc\\{d}\n[{]e\n");
+    for name in ["a.txt", "b.txt", "{a,b}.txt", "c{d}", "{e", "kept"] {
+        fixture.write(name, "x\n");
+    }
+
+    fixture.create();
+
+    assert_eq!(fixture.recorded(), [".gitignore", "a.txt", "b.txt", "kept"]);
+}
+
+#[test]
+fn an_ignore_file_that_cannot_be_read_stops_the_snapshot() {
+    let fixture = Fixture::new();
+    fixture.write(".gitignore", "secret.env\n");
+    fixture.write("secret.env", "x\n");
+    fixture.mode(".gitignore", 0o000);
+
+    // Left out of the copy itself, so only its rules are missing.
+    let error = fixture.create_with(&[".gitignore"]).unwrap_err();
+
+    assert_eq!(error.key().name(), "io-error");
+    assert!(!fixture.copy().join("files/secret.env").exists());
+}
+
+#[test]
+fn a_file_of_a_newer_version_is_reported_and_never_overwritten() {
+    let fixture = Fixture::new();
+    let newer = r#"{"schemaVersion":2,"something":"else"}"#;
+    fs::write(fixture.copy().join("manifest.json"), newer).unwrap();
+    for error in [
+        fixture.diff_with(&[]).unwrap_err(),
+        verify(&fixture.copy()).unwrap_err(),
+    ] {
+        assert_eq!(error.key().name(), "home-schema-newer");
+    }
+    let project_folder = fixture.outside("argani-project");
+    fs::create_dir(&project_folder).unwrap();
+    fs::write(project_folder.join("snapshot.json"), newer).unwrap();
+    assert_eq!(
+        Marker::read(&project_folder).unwrap_err().key().name(),
+        "home-schema-newer"
+    );
+    assert!(
+        marker(&fixture, Status::Ready)
+            .write(&project_folder)
+            .is_err()
+    );
+    assert_eq!(
+        fs::read_to_string(project_folder.join("snapshot.json")).unwrap(),
+        newer
+    );
+}
+
+// req: FR-TEC-006 AC 9
+#[test]
+fn what_changes_after_it_is_listed_is_not_followed_and_what_is_gone_is_left_out() {
+    let fixture = Fixture::new();
+    fixture.write("folder/file.txt", "inside\n");
+    fixture.write("gone.txt", "x\n");
+    fixture.write("kept.txt", "x\n");
+    fixture.write("piped.txt", "x\n");
+    fs::create_dir(fixture.outside("elsewhere")).unwrap();
+    fs::write(fixture.outside("elsewhere/file.txt"), "UNIQUE-MARKER\n").unwrap();
+    let found = walk(&fixture.project(), &[], true, &mut || Ok(())).unwrap();
+    fs::remove_dir_all(fixture.project().join("folder")).unwrap();
+    fixture.link("folder", fixture.outside("elsewhere"));
+    fixture.remove("gone.txt");
+    fixture.remove("piped.txt");
+    fixture.pipe("piped.txt");
+
+    copy(&fixture.project(), found, true, &fixture.copy()).unwrap();
+
+    assert_eq!(fixture.recorded(), ["kept.txt"]);
+    assert!(!fixture.copy().join("files/folder").exists());
+}
+
+// req: FR-TEC-006 AC 17
+#[test]
+fn the_time_limit_also_stops_the_listing_and_the_check_of_the_copies() {
+    let fixture = Fixture::new();
+    fixture.write("a.txt", "one\n");
+    fixture.create();
+    for allowed in 0..4 {
+        let mut checks = 0;
+        let mut expired = || {
+            checks += 1;
+            checks > allowed
+        };
+        let time = Time {
+            deadline: Instant::now() + DIFF_TIME_LIMIT,
+            expired: &mut expired,
+        };
+        let result = compare(&fixture.copy(), &fixture.project(), &[], time);
+        assert!(matches!(result, Err(Error::DiffTimeout)), "{allowed}");
+    }
+}
+
+#[test]
+fn fields_of_a_later_binary_survive_a_rewrite_of_the_marker() {
+    let fixture = Fixture::new();
+    let project_folder = fixture.outside("argani-project");
+    fs::create_dir(&project_folder).unwrap();
+    let mut later = marker(&fixture, Status::Reserved);
+    later.other.insert("addedLater".to_owned(), Value::from(7));
+    later.write(&project_folder).unwrap();
+
+    let mut read = Marker::read(&project_folder).unwrap().unwrap();
+    read.status = Status::Ready;
+    read.write(&project_folder).unwrap();
+
+    let text = fs::read_to_string(project_folder.join("snapshot.json")).unwrap();
+    assert!(text.contains(r#""addedLater":7"#), "{text}");
+}
+
+#[test]
+fn a_nul_byte_counts_only_within_the_first_8000_bytes() {
+    for (at, binary) in [(7999, true), (8000, false)] {
+        let fixture = Fixture::new();
+        fixture.create();
+        let mut content = vec![b'a'; 8001];
+        content[at] = 0;
+        fs::write(fixture.project().join("file"), content).unwrap();
+
+        assert_eq!(fixture.diff().contains("Binary files"), binary, "{at}");
+    }
+}
+
+#[test]
+fn a_hunk_shows_three_lines_of_context_on_each_side() {
+    let fixture = Fixture::new();
+    fixture.write("a.txt", "1\n2\n3\n4\n5\n6\n7\n8\n9\n");
+    fixture.create();
+    fixture.write("a.txt", "1\n2\n3\n4\nfive\n6\n7\n8\n9\n");
+
+    let patch = fixture.diff();
+
+    assert!(
+        patch.ends_with("@@ -2,7 +2,7 @@\n 2\n 3\n 4\n-5\n+five\n 6\n 7\n 8\n"),
+        "{patch}"
+    );
+}
+
+#[test]
+fn exactly_the_largest_total_is_allowed_and_one_byte_more_is_not() {
+    let fixture = Fixture::new();
+    for number in 1..=10 {
+        let file = File::create(fixture.project().join(format!("sparse-{number}"))).unwrap();
+        file.set_len(MAXIMUM_FILE_SIZE).unwrap();
+    }
+    let listed = || walk(&fixture.project(), &[], true, &mut || Ok(())).unwrap();
+    check_size(&listed()).unwrap();
+
+    fixture.write("one-more", "x");
+
+    assert!(matches!(
+        check_size(&listed()),
+        Err(Error::TooLarge {
+            size: 500_000_001,
+            ..
+        })
+    ));
 }

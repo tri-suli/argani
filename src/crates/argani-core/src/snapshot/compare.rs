@@ -6,7 +6,9 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use argani_platform::file::{is_executable, open_without_following, path_bytes, path_from_bytes};
+use argani_platform::file::{
+    Entry, is_executable, open_within, open_without_following, path_bytes, path_from_bytes,
+};
 
 use super::manifest::{self, Content, Hashing, Recorded, copy_path};
 use super::patch::{self, Mode, Side, Time, quoted};
@@ -18,6 +20,9 @@ const BINARY_PROBE: u64 = 8000;
 
 /// The unified diff between the snapshot and the project. A recorded path is always compared;
 /// the ignore rules only decide about new files.
+// shortcut: the whole diff and the text of the two sides of a file are held in memory, at most
+// about 50 MB a side and the diff of 500 MB of copies; write the diff to a file when that is too
+// much.
 pub fn diff(
     snapshot: &Path,
     project_root: &Path,
@@ -39,12 +44,14 @@ pub(super) fn compare(
     snapshot_ignore: &[String],
     mut time: Time,
 ) -> Result<Vec<u8>> {
-    let (default_ignore, entries) = read_checked(snapshot)?;
+    let (default_ignore, entries) = read_checked(snapshot, &mut time)?;
     let mut paths: BTreeMap<Vec<u8>, Option<Content>> =
-        walk(project_root, snapshot_ignore, default_ignore)?
-            .into_iter()
-            .map(|found| (found.path, None))
-            .collect();
+        walk(project_root, snapshot_ignore, default_ignore, &mut || {
+            time.check()
+        })?
+        .into_iter()
+        .map(|found| (found.path, None))
+        .collect();
     paths.extend(
         entries
             .into_iter()
@@ -65,12 +72,12 @@ pub(super) fn compare(
 
 /// Checks that every copy of a snapshot is there with its size and hash (FR-BRD-021).
 pub fn verify(snapshot: &Path) -> Result<()> {
-    let (_, entries) = read_checked(snapshot)?;
     let mut never = || false;
     let mut time = Time {
         deadline: Instant::now(),
         expired: &mut never,
     };
+    let (_, entries) = read_checked(snapshot, &mut time)?;
     for (path, content) in entries {
         old_side(snapshot, &path, content, &mut time)?;
     }
@@ -78,9 +85,10 @@ pub fn verify(snapshot: &Path) -> Result<()> {
 }
 
 /// The manifest, after the size of every copy is checked against it.
-fn read_checked(snapshot: &Path) -> Result<Recorded> {
+fn read_checked(snapshot: &Path, time: &mut Time) -> Result<Recorded> {
     let (default_ignore, entries) = manifest::read(snapshot)?;
     for (path, content) in &entries {
+        time.check()?;
         if let Content::File {
             size, copied: true, ..
         } = content
@@ -130,43 +138,26 @@ fn old_side(snapshot: &Path, path: &[u8], recorded: Content, time: &mut Time) ->
     }
 }
 
-/// `None` when the project has no file or link at this path any more.
+/// `None` when the project has no file or link at this path any more. A folder on the way that
+/// became a link leads out of the project, so the file is gone.
 fn new_side(project_root: &Path, path: &[u8], time: &mut Time) -> Result<Option<Side>> {
     let failed = |source| Error::Io {
         file: quoted("", path),
         source,
     };
-    let full = project_root.join(path_from_bytes(path.to_vec()));
-    // A folder on the way that became a link leads out of the project: the file is gone.
-    let folders = path.iter().filter(|byte| **byte == b'/').count();
-    let reachable = full
-        .ancestors()
-        .skip(1)
-        .take(folders)
-        .all(|folder| fs::symlink_metadata(folder).map_or(true, |found| found.is_dir()));
-    if !reachable {
-        return Ok(None);
+    let relative = path_from_bytes(path.to_vec());
+    match open_within(project_root, &relative).map_err(failed)? {
+        Some(Entry::Link(target)) => Ok(Some(link_side(path_bytes(&target).to_vec()))),
+        Some(Entry::File(mut open, metadata)) => {
+            let (sha256, content) = load(&mut open, time, &failed)?;
+            Ok(Some(Side {
+                mode: Mode::of_file(is_executable(&metadata)),
+                sha256,
+                content,
+            }))
+        }
+        Some(Entry::Other) | None => Ok(None),
     }
-    let metadata = match fs::symlink_metadata(&full) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(failed(error)),
-    };
-    if metadata.is_symlink() {
-        return fs::read_link(&full)
-            .map(|target| Some(link_side(path_bytes(&target).to_vec())))
-            .map_err(failed);
-    }
-    if !metadata.is_file() {
-        return Ok(None);
-    }
-    let mut open = open_without_following(&full).map_err(failed)?;
-    let (sha256, content) = load(&mut open, time, &failed)?;
-    Ok(Some(Side {
-        mode: Mode::of_file(is_executable(&metadata)),
-        sha256,
-        content,
-    }))
 }
 
 fn link_side(target: Vec<u8>) -> Side {

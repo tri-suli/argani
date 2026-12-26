@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use argani_platform::file::{
-    self, is_executable, open_without_following, path_bytes, path_from_bytes,
+    self, Entry as Opened, is_executable, open_within, path_bytes, path_from_bytes,
 };
 
 use super::manifest::{
@@ -17,9 +17,25 @@ use super::{Error, MAXIMUM_FILE_SIZE, MAXIMUM_SIZE, Result, SCHEMA_VERSION, at, 
 
 /// Writes `files/` and `manifest.json` into the empty folder `destination`, durably, and returns
 /// the size of the copies. On an error `destination` holds a part that must not be published.
+// shortcut: one fsync after the other; sync in parallel when a snapshot of many files is too slow.
 pub fn create(project_root: &Path, snapshot_ignore: &[String], destination: &Path) -> Result<u64> {
-    let default_ignore = !has_ignore_file(project_root);
-    let found = walk(project_root, snapshot_ignore, default_ignore)?;
+    let default_ignore = !has_ignore_file(project_root)?;
+    let found = walk(
+        project_root,
+        snapshot_ignore,
+        default_ignore,
+        &mut || Ok(()),
+    )?;
+    copy(project_root, found, default_ignore, destination)
+}
+
+/// Copies what was listed. A file that is gone by now is left out.
+pub(super) fn copy(
+    project_root: &Path,
+    found: Vec<Found>,
+    default_ignore: bool,
+    destination: &Path,
+) -> Result<u64> {
     check_size(&found)?;
 
     let files = destination.join(FILES_FOLDER);
@@ -28,11 +44,14 @@ pub fn create(project_root: &Path, snapshot_ignore: &[String], destination: &Pat
     let mut entries = Vec::with_capacity(found.len());
     let mut size = 0;
     for item in found {
-        let (content, copied) =
+        let recorded =
             record(project_root, &item, destination, &mut folders).map_err(|source| Error::Io {
                 file: patch::quoted("", &item.path),
                 source,
             })?;
+        let Some((content, copied)) = recorded else {
+            continue;
+        };
         size += copied;
         entries.push(Entry {
             path: PathName::new(&item.path),
@@ -65,43 +84,47 @@ fn record(
     item: &Found,
     destination: &Path,
     folders: &mut BTreeSet<PathBuf>,
-) -> io::Result<(Content, u64)> {
-    let source = project_root.join(path_from_bytes(item.path.clone()));
-    if item.metadata.is_symlink() {
-        return std::fs::read_link(source).map(|target| {
+) -> io::Result<Option<(Content, u64)>> {
+    let relative = path_from_bytes(item.path.clone());
+    let (open, metadata) = match open_within(project_root, &relative)? {
+        Some(Opened::File(open, metadata)) => (open, metadata),
+        Some(Opened::Link(target)) => {
             let target = TargetName::new(path_bytes(&target));
-            (Content::Symlink { target }, 0)
-        });
-    }
-    open_without_following(&source).and_then(|open| {
-        let length = item.metadata.len();
-        let copied = length <= MAXIMUM_FILE_SIZE;
-        // A file that grows meanwhile is copied only as far as it was counted.
-        let limit = if copied { length } else { u64::MAX };
-        let mut part = open.take(limit);
-        let mut reading = Hashing::new(&mut part);
-        let written = if copied {
-            let copy = copy_path(destination, &item.path);
-            create_parents(&copy, destination, folders)
-                .and_then(|()| file::create_file(&copy, &mut reading))
-        } else {
-            io::copy(&mut reading, &mut io::sink()).map(drop)
+            return Ok(Some((Content::Symlink { target }, 0)));
+        }
+        Some(Opened::Other) | None => return Ok(None),
+    };
+    // The listed size is what the total was counted with: a file that grows meanwhile is copied
+    // only as far as that.
+    let length = if item.metadata.is_file() {
+        item.metadata.len()
+    } else {
+        metadata.len()
+    };
+    let copied = length <= MAXIMUM_FILE_SIZE;
+    let mut part = open.take(if copied { length } else { u64::MAX });
+    let mut reading = Hashing::new(&mut part);
+    let written = if copied {
+        let copy = copy_path(destination, &item.path);
+        create_parents(&copy, destination, folders)
+            .and_then(|()| file::create_file(&copy, &mut reading))
+    } else {
+        io::copy(&mut reading, &mut io::sink()).map(drop)
+    };
+    written.map(|()| {
+        let size = reading.size;
+        let content = Content::File {
+            executable: is_executable(&metadata),
+            size,
+            sha256: reading.sha256(),
+            copied,
         };
-        written.map(|()| {
-            let size = reading.size;
-            let content = Content::File {
-                executable: is_executable(&item.metadata),
-                size,
-                sha256: reading.sha256(),
-                copied,
-            };
-            (content, if copied { size } else { 0 })
-        })
+        Some((content, if copied { size } else { 0 }))
     })
 }
 
 /// Refuses before anything is copied.
-fn check_size(found: &[Found]) -> Result<()> {
+pub(super) fn check_size(found: &[Found]) -> Result<()> {
     let mut copied: Vec<&Found> = found
         .iter()
         .filter(|item| item.metadata.is_file() && item.metadata.len() <= MAXIMUM_FILE_SIZE)

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use argani_messages::{Key, key};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 mod compare;
 mod create;
@@ -42,6 +44,11 @@ pub enum Error {
         file: PathBuf,
     },
     DiffTimeout,
+    /// A file of a newer Argani, which is never taken for a damaged one nor overwritten.
+    SchemaNewer {
+        file: PathBuf,
+        found: u64,
+    },
     /// `file` is quoted the way a diff names it when it is a file of the project.
     Io {
         file: String,
@@ -56,6 +63,7 @@ impl Error {
             Error::TooLarge { .. } => key::SNAPSHOT_TOO_LARGE,
             Error::Invalid { .. } => key::SNAPSHOT_INVALID,
             Error::DiffTimeout => key::SNAPSHOT_DIFF_TIMEOUT,
+            Error::SchemaNewer { .. } => key::HOME_SCHEMA_NEWER,
             Error::Io { .. } => key::IO_ERROR,
         }
     }
@@ -70,5 +78,23 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> Error {
 fn invalid(file: &Path) -> Error {
     Error::Invalid {
         file: file.to_owned(),
+    }
+}
+
+/// Reads `snapshot.json` or `manifest.json` (PRD-05 section 10.2).
+fn parse_versioned<T: DeserializeOwned>(file: &Path, text: Option<Vec<u8>>) -> Result<T> {
+    let value = text.and_then(|text| serde_json::from_slice::<Value>(&text).ok());
+    let version = value
+        .as_ref()
+        .and_then(|value| value["schemaVersion"].as_u64());
+    match version {
+        Some(found) if found > u64::from(SCHEMA_VERSION) => Err(Error::SchemaNewer {
+            file: file.to_owned(),
+            found,
+        }),
+        _ => value
+            .filter(|_| version == Some(u64::from(SCHEMA_VERSION)))
+            .and_then(|value| serde_json::from_value(value).ok())
+            .ok_or_else(|| invalid(file)),
     }
 }

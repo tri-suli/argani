@@ -175,9 +175,16 @@ pub(super) fn write(
         // A new or removed empty file.
         return Ok(());
     }
-    // git ends the name with a tab when it holds a space.
-    let end = if path.contains(&b' ') { "\t" } else { "" };
-    patch.extend_from_slice(format!("--- {from}{end}\n+++ {to}{end}\n").as_bytes());
+    // git ends the name with a tab when it holds a space; `/dev/null` gets none.
+    let tab = |side: Option<&Side>| {
+        if side.is_some() && path.contains(&b' ') {
+            "\t"
+        } else {
+            ""
+        }
+    };
+    let names = format!("--- {from}{}\n+++ {to}{}\n", tab(old), tab(new));
+    patch.extend_from_slice(names.as_bytes());
     hunks(patch, before, after, time)
 }
 

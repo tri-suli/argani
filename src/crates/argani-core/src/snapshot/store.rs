@@ -6,9 +6,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use argani_platform::file;
+use argani_platform::lock::LockGuard;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
-use super::{Result, at, compare::verify, invalid};
+use super::{Error, Result, at, compare::verify, invalid, parse_versioned};
 
 /// The layout version of `snapshot.json` and `manifest.json`.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -37,6 +39,9 @@ pub struct Marker {
     pub work_dir: Option<String>,
     pub created_at: String,
     pub size_bytes: Option<u64>,
+    /// Fields of a later binary, kept when the file is written again (PRD-05 section 10.2).
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
 }
 
 pub fn snapshot_folder(project_folder: &Path) -> PathBuf {
@@ -52,15 +57,12 @@ impl Marker {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(at(&file)(error)),
         };
-        serde_json::from_slice::<Self>(&text)
-            .ok()
-            .filter(|marker| marker.schema_version == SCHEMA_VERSION)
-            .map(Some)
-            .ok_or_else(|| invalid(&file))
+        parse_versioned(&file, Some(text)).map(Some)
     }
 
     pub fn write(&self, project_folder: &Path) -> Result<()> {
         let file = project_folder.join(MARKER_FILE);
+        refuse_newer(project_folder)?;
         serde_json::to_vec(self)
             .map_err(io::Error::from)
             .and_then(|text| file::write_atomic(&file, &text, true))
@@ -73,7 +75,8 @@ impl Marker {
             .filter(|marker| marker.task == task && marker.work_tree == project_root)
             .ok_or_else(|| invalid(&project_folder.join(MARKER_FILE)))?;
         match marker.status {
-            Status::Reserved => Ok(()),
+            // Its folder is not built yet.
+            Status::Reserved => Err(invalid(&project_folder.join(MARKER_FILE))),
             Status::Ready => verify(&snapshot_folder(project_folder)),
         }
     }
@@ -81,7 +84,17 @@ impl Marker {
 
 /// Moves the finished folder `work` into place and then writes `marker`. The marker on disk must
 /// still say `reserved`, so that no reader takes the moment without a folder for damage.
-pub fn publish(work: &Path, project_folder: &Path, marker: &Marker) -> Result<()> {
+pub fn publish(
+    work: &Path,
+    project_folder: &Path,
+    marker: &Marker,
+    _project_lock: &LockGuard,
+) -> Result<()> {
+    let reserved =
+        Marker::read(project_folder)?.is_some_and(|found| found.status == Status::Reserved);
+    if !reserved {
+        return Err(invalid(&project_folder.join(MARKER_FILE)));
+    }
     discard(project_folder)?;
     let folder = snapshot_folder(project_folder);
     file::rename_directory(work, &folder).map_err(at(&folder))?;
@@ -89,11 +102,20 @@ pub fn publish(work: &Path, project_folder: &Path, marker: &Marker) -> Result<()
 }
 
 /// Takes the snapshot away. `empty_trash` frees its space after the locks are released.
-pub fn remove(project_folder: &Path) -> Result<()> {
+pub fn remove(project_folder: &Path, _project_lock: &LockGuard) -> Result<()> {
+    refuse_newer(project_folder)?;
     discard(project_folder)?;
     let file = project_folder.join(MARKER_FILE);
     match fs::remove_file(&file) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(at(&file)(error)),
+        _ => Ok(()),
+    }
+}
+
+/// A `snapshot.json` that is only damaged may be replaced or removed.
+fn refuse_newer(project_folder: &Path) -> Result<()> {
+    match Marker::read(project_folder) {
+        Err(newer @ Error::SchemaNewer { .. }) => Err(newer),
         _ => Ok(()),
     }
 }

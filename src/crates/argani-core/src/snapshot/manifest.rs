@@ -8,7 +8,7 @@ use argani_platform::file::{open_without_following, path_from_bytes};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Result, invalid};
+use super::{Result, invalid, parse_versioned};
 
 pub(super) const MANIFEST_FILE: &str = "manifest.json";
 /// The folder of the copies.
@@ -161,17 +161,15 @@ pub(super) type Recorded = (bool, Vec<(Vec<u8>, Content)>);
 
 pub(super) fn read(snapshot: &Path) -> Result<Recorded> {
     let file = snapshot.join(MANIFEST_FILE);
-    let parsed = open_without_following(&file)
-        .ok()
-        .and_then(|open| serde_json::from_reader::<_, Manifest>(io::BufReader::new(open)).ok())
-        .filter(|manifest| manifest.schema_version == super::SCHEMA_VERSION);
-    let entries = parsed.and_then(|manifest| {
-        let entries: Option<Vec<_>> = manifest
-            .entries
-            .into_iter()
-            .map(|entry| Some((entry.path.bytes()?, entry.content)))
-            .collect();
-        entries.map(|entries| (manifest.default_ignore, entries))
-    });
-    entries.ok_or_else(|| invalid(&file))
+    let mut text = Vec::new();
+    let read = open_without_following(&file).and_then(|mut open| open.read_to_end(&mut text));
+    let manifest: Manifest = parse_versioned(&file, read.ok().map(|_| text))?;
+    let entries: Option<Vec<_>> = manifest
+        .entries
+        .into_iter()
+        .map(|entry| Some((entry.path.bytes()?, entry.content)))
+        .collect();
+    entries
+        .map(|entries| (manifest.default_ignore, entries))
+        .ok_or_else(|| invalid(&file))
 }

@@ -1,16 +1,16 @@
 //! Which files of a project belong to its snapshot (FR-TEC-006 point 4).
 
 use std::collections::HashMap;
-use std::fs::{self, Metadata};
-use std::io;
+use std::fs::Metadata;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use argani_platform::file::path_bytes;
+use argani_platform::file::{Entry, open_within, path_bytes};
 use ignore::WalkBuilder;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
-use super::{Error, Result};
+use super::{Error, Result, at};
 
 /// Apply only to a project without an ignore file of its own.
 const DEFAULT_PATTERNS: [&str; 9] = [
@@ -33,15 +33,36 @@ struct Rules {
     defaults: Option<Gitignore>,
     /// The ignore file of every folder seen so far.
     folders: Mutex<HashMap<PathBuf, Option<Gitignore>>>,
+    /// The first ignore file that could not be read.
+    unreadable: Mutex<Option<(PathBuf, io::Error)>>,
 }
 
 /// A pattern that is not valid matches nothing, as git reads it.
 fn matcher<'a>(folder: &Path, lines: impl IntoIterator<Item = &'a str>) -> Option<Gitignore> {
     let mut builder = GitignoreBuilder::new(folder);
     for line in lines {
-        let _ = builder.add_line(None, line);
+        let _ = builder.add_line(None, &literal_braces(line));
     }
     builder.build().ok()
+}
+
+/// git reads `{` and `}` as themselves; `ignore` would take them for alternatives.
+fn literal_braces(line: &str) -> String {
+    let mut pattern = String::with_capacity(line.len());
+    let (mut escaped, mut in_class) = (false, false);
+    for character in line.chars() {
+        if !escaped && !in_class && matches!(character, '{' | '}') {
+            pattern.push('\\');
+        }
+        in_class = match character {
+            '[' if !escaped => true,
+            ']' if !escaped => false,
+            _ => in_class,
+        };
+        escaped = !escaped && character == '\\';
+        pattern.push(character);
+    }
+    pattern
 }
 
 /// `true` or `false` when a pattern decides, `None` when none matches.
@@ -50,22 +71,45 @@ fn decides(matcher: &Option<Gitignore>, path: &Path, is_folder: bool) -> Option<
     (!found.is_none()).then(|| found.is_ignore())
 }
 
-/// Only a regular file is an ignore file: a symbolic link is not followed.
-pub(super) fn has_ignore_file(folder: &Path) -> bool {
-    fs::symlink_metadata(folder.join(IGNORE_FILE)).is_ok_and(|found| found.is_file())
+/// The text of the ignore file of a folder. Only a regular file is one: a link is not followed,
+/// neither as the file nor on the way to it.
+fn ignore_text(root: &Path, folder: &Path) -> io::Result<Option<String>> {
+    let relative = folder
+        .strip_prefix(root)
+        .unwrap_or(folder)
+        .join(IGNORE_FILE);
+    let Some(Entry::File(mut file, _)) = open_within(root, &relative)? else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
-fn ignore_file(folder: &Path) -> Option<Gitignore> {
-    if !has_ignore_file(folder) {
-        return None;
-    }
-    // One that cannot be read also fails the copy or the comparison of that file.
-    let bytes = fs::read(folder.join(IGNORE_FILE)).unwrap_or_default();
-    let text = String::from_utf8_lossy(&bytes);
-    matcher(folder, text.trim_start_matches('\u{feff}').lines())
+pub(super) fn has_ignore_file(root: &Path) -> Result<bool> {
+    ignore_text(root, root)
+        .map(|text| text.is_some())
+        .map_err(at(&root.join(IGNORE_FILE)))
 }
 
 impl Rules {
+    fn ignore_file(&self, folder: &Path) -> Option<Gitignore> {
+        match ignore_text(&self.root, folder) {
+            Ok(text) => {
+                let text = text?;
+                matcher(folder, text.trim_start_matches('\u{feff}').lines())
+            }
+            Err(error) => {
+                let mut first = self
+                    .unreadable
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                first.get_or_insert((folder.join(IGNORE_FILE), error));
+                None
+            }
+        }
+    }
+
     fn ignores(&self, path: &Path, is_folder: bool) -> bool {
         if path.file_name().is_some_and(|name| name == ".git") {
             return true;
@@ -78,7 +122,7 @@ impl Rules {
         for folder in path.ancestors().skip(1) {
             let rules = folders
                 .entry(folder.to_owned())
-                .or_insert_with(|| ignore_file(folder));
+                .or_insert_with(|| self.ignore_file(folder));
             if let Some(ignored) = decides(rules, path, is_folder) {
                 return ignored;
             }
@@ -103,6 +147,7 @@ pub(super) fn walk(
     root: &Path,
     snapshot_ignore: &[String],
     default_ignore: bool,
+    check: &mut dyn FnMut() -> Result<()>,
 ) -> Result<Vec<Found>> {
     let rules = Arc::new(Rules {
         root: root.to_owned(),
@@ -111,7 +156,9 @@ pub(super) fn walk(
             .then(|| matcher(root, DEFAULT_PATTERNS))
             .flatten(),
         folders: Mutex::default(),
+        unreadable: Mutex::default(),
     });
+    let seen = Arc::clone(&rules);
     let mut builder = WalkBuilder::new(root);
     builder
         .standard_filters(false)
@@ -126,6 +173,7 @@ pub(super) fn walk(
     };
     let mut found = Vec::new();
     for entry in builder.build() {
+        check()?;
         let entry = entry.map_err(failed)?;
         let metadata = entry.metadata().map_err(failed)?;
         // Folders, pipes, and sockets are not recorded.
@@ -137,6 +185,13 @@ pub(super) fn walk(
             path: path_bytes(relative).to_vec(),
             metadata,
         });
+    }
+    let mut unreadable = seen
+        .unreadable
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some((file, error)) = unreadable.take() {
+        return Err(at(&file)(error));
     }
     found.sort_by(|one, other| one.path.cmp(&other.path));
     Ok(found)

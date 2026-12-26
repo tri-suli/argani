@@ -592,7 +592,7 @@ fn finishes_an_answer_stopped_after_any_file_operation() {
                 "{reply:?} after {operation}"
             );
             let open = !task.read("needs-human.md").contains("Answered:");
-            if open && stage != Stage::Cancelled {
+            if open {
                 task.actions()
                     .answer(&task.task, &answer(reply.clone()), &environment())
                     .unwrap();
@@ -887,4 +887,40 @@ fn refuses_a_choice_of_a_multiple_question_that_is_given_twice() {
         }
     );
     assert_eq!(task.tree(), before);
+}
+
+#[test]
+fn completes_the_entry_of_a_cancellation_that_is_already_written() {
+    let folder = step_entry("agent-failed", "needs-review").with("cancel.md", "# Cancelled: a\n");
+    let task = fixture(folder.clone());
+    let reply = answer(Reply::Cancel);
+    task.actions()
+        .answer(&task.task, &reply, &environment())
+        .unwrap();
+    assert!(
+        task.read("needs-human.md")
+            .ends_with("Answer: CANCEL\nAnswered: 2026-12-05T10:00:00Z\nVia: cli\n")
+    );
+    assert_eq!(task.read("cancel.md"), "# Cancelled: a\n");
+
+    // Nothing is left to complete, and no other answer completes anything.
+    for (task, reply) in [(task, Reply::Cancel), (fixture(folder), Reply::Retry)] {
+        let before = task.tree();
+        let refused = refusal(task.actions().answer(
+            &task.task,
+            &answer(reply.clone()),
+            &environment(),
+        ));
+        assert!(
+            matches!(
+                refused,
+                Refusal::TaskClosed {
+                    cancelled: true,
+                    ..
+                }
+            ),
+            "{reply:?}: {refused:?}"
+        );
+        assert_eq!(task.tree(), before, "{reply:?}");
+    }
 }

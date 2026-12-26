@@ -253,6 +253,8 @@ fn effects(
     };
     let timestamp = Timestamp::from(actions.now);
     match &answer.reply {
+        // Written already when an earlier cancellation left its entry open.
+        Reply::Cancel if current.snapshot.files.contains_key("cancel.md") => Vec::new(),
         Reply::Cancel => vec![cancellation(task, timestamp, None, answer.via)],
         Reply::Note(note)
             if matches!(
@@ -358,12 +360,13 @@ impl Actions<'_> {
             let entry = reading::visits(content)
                 .pop()
                 .filter(|visit| !visit.answered);
-            // A `DONE` answer that stopped after `handover.md` still has its entry to write.
-            let finishing = matches!(answer.reply, Reply::Done { .. })
-                && entry
-                    .as_ref()
-                    .is_some_and(|visit| visit.reason == "handover-uncertain")
-                && !current.snapshot.files.contains_key("cancel.md");
+            // A `DONE` or `CANCEL` answer that stopped before its entry still has it to write.
+            let cancelled = current.snapshot.files.contains_key("cancel.md");
+            let finishing = entry.as_ref().is_some_and(|visit| match answer.reply {
+                Reply::Done { .. } => visit.reason == "handover-uncertain" && !cancelled,
+                Reply::Cancel => cancelled,
+                _ => false,
+            });
             if !finishing {
                 open(task, current)?;
             }

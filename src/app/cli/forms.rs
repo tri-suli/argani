@@ -275,36 +275,47 @@ mod tests {
     use super::*;
     use crate::cli::arguments::Arguments;
 
-    /// `Ok` is a subcommand of the binary, `Err` a function of the core.
-    type Target = Result<&'static str, &'static str>;
+    #[derive(Clone, Copy)]
+    enum Target {
+        Subcommand(&'static str),
+        /// A function of the core; `core_functions` names each, so that it cannot go away.
+        Core,
+        NotBuilt,
+    }
+    use Target::{Core, NotBuilt, Subcommand as Cli};
 
     /// The logical actions of PRD-04 section 10.4.
     const LOGICAL_ACTIONS: [(&str, Target); 24] = [
-        ("start the factory", Ok("factory start")),
-        ("factory step", Ok("factory step")),
-        ("report the end of an agent run", Ok("factory report-run")),
-        ("approve intent or spec", Ok("task approve")),
-        ("create the snapshot", Ok("task create-snapshot")),
-        ("open a round or a drift round", Ok("task open-round")),
-        ("run the command criteria", Ok("task run-acceptance")),
-        ("record criterion results", Ok("task record-acceptance")),
-        ("add human evidence", Ok("task add-human-evidence")),
-        ("check drift", Err("actions::check_drift")),
-        ("run a handover step", Ok("task run-handover-step")),
-        ("report a handover step", Ok("task report-handover-step")),
-        ("record needs human", Ok("task needs-human")),
-        ("change the time limit", Ok("factory time-limit")),
-        ("split a task", Ok("factory split")),
-        ("record a follow-up link", Ok("factory record-link")),
-        ("change a follow-up link", Ok("task command")),
-        ("answer", Ok("task command")),
-        ("wait for the answer", Ok("task wait")),
-        ("scope status", Err("board::Review")),
-        ("release the claim", Ok("factory release")),
-        ("synchronise", Ok("task sync")),
-        ("register a project", Ok("project register")),
-        ("compute the board", Ok("board")),
+        ("start the factory", Cli("factory start")),
+        ("factory step", Cli("factory step")),
+        ("report the end of an agent run", Cli("factory report-run")),
+        ("approve intent or spec", Cli("task approve")),
+        ("create the snapshot", Cli("task create-snapshot")),
+        ("open a round or a drift round", Cli("task open-round")),
+        ("run the command criteria", Cli("task run-acceptance")),
+        ("record criterion results", Cli("task record-acceptance")),
+        ("add human evidence", Cli("task add-human-evidence")),
+        ("check drift", NotBuilt),
+        ("run a handover step", Cli("task run-handover-step")),
+        ("report a handover step", Cli("task report-handover-step")),
+        ("record needs human", Cli("task needs-human")),
+        ("change the time limit", Cli("factory time-limit")),
+        ("split a task", Cli("factory split")),
+        ("record a follow-up link", Cli("factory record-link")),
+        ("change a follow-up link", Cli("task command")),
+        ("answer", Cli("task command")),
+        ("wait for the answer", Cli("task wait")),
+        ("scope status", Core),
+        ("release the claim", Cli("factory release")),
+        ("synchronise", Cli("task sync")),
+        ("register a project", Cli("project register")),
+        ("compute the board", Cli("board")),
     ];
+
+    /// Scope status is part of the board (PRD-05 FR-BRD-026).
+    fn core_functions() {
+        let _scope_status = argani_core::board::compute;
+    }
 
     fn words(text: &str) -> Vec<String> {
         text.split(' ').map(str::to_owned).collect()
@@ -343,15 +354,22 @@ mod tests {
         assert_eq!(rows, declared());
     }
 
-    // req: FR-ARC-008 AC 3
+    /// Not yet all of FR-ARC-008 AC 3: checking drift has no function.
     #[test]
     fn maps_every_logical_action_to_one_subcommand_or_core_function() {
+        core_functions();
+        let mut without = Vec::new();
         for (action, target) in LOGICAL_ACTIONS {
-            if let Ok(subcommand) = target {
-                let found = declared().iter().filter(|name| *name == subcommand).count();
-                assert_eq!(found, 1, "{action}");
+            match target {
+                Cli(subcommand) => {
+                    let found = declared().iter().filter(|name| *name == subcommand).count();
+                    assert_eq!(found, 1, "{action}");
+                }
+                Core => {}
+                NotBuilt => without.push(action),
             }
         }
+        assert_eq!(without, ["check drift"]);
     }
 
     #[test]

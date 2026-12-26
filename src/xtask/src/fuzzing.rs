@@ -84,25 +84,41 @@ pub(crate) fn run(
         }
     };
     // Every target runs, so that one finding does not hide another.
+    let mut build_reported = false;
     for target in targets.iter().skip(number - 1).step_by(total) {
-        if let Some(cause) = fuzz(&source, toolchain, target, tools, out) {
-            let failure = Failure {
-                subject: format!("fuzzing {target}"),
-                cause: Some(cause),
-            };
-            failed(failure, tools, out);
-        }
+        let (subject, cause) = match fuzz(&source, toolchain, target, tools, out) {
+            Ok(()) => continue,
+            Err(Broken::Build(_)) if build_reported => continue,
+            Err(Broken::Build(cause)) => {
+                build_reported = true;
+                ("fuzzing build".to_owned(), cause)
+            }
+            Err(Broken::Run(cause)) => (format!("fuzzing {target}"), cause),
+        };
+        let failure = Failure {
+            subject,
+            cause: Some(cause),
+        };
+        failed(failure, tools, out);
     }
 }
 
-/// Builds and runs one target; why it failed, when it did.
+/// Why a target failed.
+enum Broken {
+    /// Mostly code that the targets share, so that one issue stands for all of them; the log names
+    /// each.
+    Build(String),
+    Run(String),
+}
+
+/// Builds and runs one target.
 fn fuzz(
     source: &Path,
     toolchain: &str,
     target: &str,
     tools: &mut dyn Toolbox,
     out: &mut dyn Write,
-) -> Option<String> {
+) -> Result<(), Broken> {
     // New inputs go to the first folder; the second holds the seeds and is only read.
     let corpus = format!("{FUZZ}/corpus/{target}");
     let kind = target.trim_end_matches("_parser").replace('_', "-");
@@ -110,7 +126,7 @@ fn fuzz(
     if !source.join(&seeds).is_dir() || fs::create_dir_all(source.join(&corpus)).is_err() {
         let message = format!("needs the seed folder src/{seeds} and the folder src/{corpus}");
         let _ = writeln!(out, "nightly: {target}: {message}");
-        return Some(message);
+        return Err(Broken::Run(message));
     }
     let cargo_fuzz = ["rustup", "run", toolchain, "cargo", "fuzz"];
     // Built on its own, so that a target that does not compile is not taken for a finding.
@@ -121,14 +137,16 @@ fn fuzz(
         let lines: Vec<&str> = errors.lines().collect();
         let last = lines[lines.len().saturating_sub(QUOTED_LINES)..].join("\n");
         let _ = writeln!(out, "{errors}\nnightly: {target}: did not build");
-        return Some(format!("The target did not build.\n{last}"));
+        return Err(Broken::Build(format!(
+            "The target {target} did not build.\n{last}"
+        )));
     }
     let artifacts = source.join(FUZZ).join("artifacts").join(target);
     let before = files(&artifacts);
     let arguments = ["run", "--fuzz-dir", FUZZ, target, &corpus, &seeds, "--"];
     let command = [&cargo_fuzz[..], &arguments, &LIMITS].concat();
     if tools.run(source, &command) {
-        return None;
+        return Ok(());
     }
     let inputs: Vec<String> = files(&artifacts)
         .difference(&before)
@@ -136,13 +154,15 @@ fn fuzz(
         .collect();
     if inputs.is_empty() {
         let _ = writeln!(out, "nightly: {target}: failed without an input");
-        return Some("The run failed without leaving an input; the log says why.".to_owned());
+        return Err(Broken::Run(
+            "The run failed without leaving an input; the log says why.".to_owned(),
+        ));
     }
     let _ = writeln!(
         out,
         "nightly: {target}: failed; the input is in src/{FUZZ}/artifacts/{target}/"
     );
-    Some(inputs.join("\n"))
+    Err(Broken::Run(inputs.join("\n")))
 }
 
 fn files(folder: &Path) -> BTreeSet<PathBuf> {

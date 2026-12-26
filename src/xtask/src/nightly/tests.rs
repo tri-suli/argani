@@ -386,21 +386,45 @@ fn refuses_a_group_that_does_not_exist() {
 #[test]
 fn a_target_that_does_not_build_says_so_and_is_not_run() {
     let (root, mut tools) = fuzzed("0.13.2", None);
-    tools.results.insert(
-        format!("{BUILD}intent_parser"),
-        (101, String::new(), "error[E0425]: cannot find value".into()),
+    let home = std::env::home_dir().unwrap();
+    let error = format!(
+        "error[E0425]: cannot find value\n --> {}/src/lib.rs:1:20\n --> {}/.cargo/dep.rs:2:1",
+        root.path().display(),
+        home.display()
     );
+    let result = (101, String::new(), error);
+    tools
+        .results
+        .insert(format!("{BUILD}intent_parser"), result);
     let [create] = &created(root.path(), "fuzzing", &mut tools)[..] else {
         panic!("{:?}", tools.commands);
     };
     assert!(create.contains("did not build"), "{create}");
     assert!(create.contains("error[E0425]"), "{create}");
     assert!(!create.contains("Input "), "{create}");
+    assert!(create.contains("--> ./src/lib.rs:1:20"), "{create}");
+    assert!(create.contains("--> ~/.cargo/dep.rs:2:1"), "{create}");
     let runs = tools.commands.iter();
     assert_eq!(
         runs.filter(|line| line.contains("fuzz run")).count(),
         1,
         "{:?}",
         tools.commands
+    );
+}
+
+#[test]
+fn targets_that_do_not_build_share_one_issue() {
+    let (root, mut tools) = fuzzed("0.13.2", None);
+    for target in ["intent_parser", "spec_check_parser"] {
+        let result = (101, String::new(), "error: shared".into());
+        tools.results.insert(format!("{BUILD}{target}"), result);
+    }
+    let [create] = &created(root.path(), "fuzzing", &mut tools)[..] else {
+        panic!("{:?}", tools.commands);
+    };
+    assert!(
+        create.contains("--title nightly: fuzzing build failed"),
+        "{create}"
     );
 }

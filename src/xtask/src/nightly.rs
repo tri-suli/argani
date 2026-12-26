@@ -137,6 +137,7 @@ fn file_issue(
         commit.trim()
     );
     if let Some(cause) = &failure.cause {
+        let cause = without_local_paths(root, cause);
         // Tildes, because the input of a fuzz target may hold backticks.
         body = format!("{body}\n\n~~~~~~text\n{cause}\n~~~~~~");
     }
@@ -167,6 +168,17 @@ fn file_issue(
         ],
     };
     tools.run(root, &command).then_some(())
+}
+
+/// `text` as others may read it: compilers print whole paths, which may hold the name of a user.
+fn without_local_paths(root: &Path, text: &str) -> String {
+    let text = text.replace(&root.display().to_string(), ".");
+    match std::env::home_dir() {
+        Some(home) if home.components().count() > 1 => {
+            text.replace(&home.display().to_string(), "~")
+        }
+        _ => text,
+    }
 }
 
 fn run_part(

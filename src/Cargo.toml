@@ -104,5 +104,9 @@ name = "stage_model"
 path = "tests/server/feature/stage_model.rs"
 test = false
 
+[[test]]
+name = "stage_conformance"
+path = "tests/server/feature/stage_conformance.rs"
+
 [lints]
 workspace = true

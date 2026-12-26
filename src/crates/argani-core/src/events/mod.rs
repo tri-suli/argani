@@ -147,12 +147,13 @@ impl ArganiHome {
     }
 
     /// The events of the dates from `from` to `now`; only the date of `from` when the clock
-    /// went back.
+    /// went back. A file that cannot be read counts as one damaged line, so that it never stops
+    /// a task.
     pub(crate) fn events_between(
         &self,
         from: SystemTime,
         now: SystemTime,
-    ) -> Result<(Vec<LoggedEvent>, usize)> {
+    ) -> (Vec<LoggedEvent>, usize) {
         let day = |time: SystemTime| {
             let since_epoch = time.duration_since(UNIX_EPOCH).unwrap_or_default();
             u32::try_from(since_epoch.as_secs() / DAY.as_secs()).unwrap_or(u32::MAX)
@@ -161,11 +162,11 @@ impl ArganiHome {
         let mut skipped = 0;
         for number in day(from)..=day(now).max(day(from)) {
             let date = Timestamp::from(UNIX_EPOCH + DAY * number).date();
-            let (found, damaged) = self.read_events(&date)?;
+            let (found, damaged) = self.read_events(&date).unwrap_or((Vec::new(), 1));
             events.extend(found);
             skipped += damaged;
         }
-        Ok((events, skipped))
+        (events, skipped)
     }
 
     /// Removes the oldest files until none is older than 90 days and the folder holds at most

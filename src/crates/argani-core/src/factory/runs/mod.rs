@@ -93,7 +93,7 @@ impl TaskClaim<'_> {
             let last = numbers
                 .chain([
                     history.last_run_number(),
-                    self.lost_run_number(now, &history)?,
+                    self.lost_run_number(now, &history),
                 ])
                 .max()
                 .unwrap_or(0);
@@ -148,7 +148,7 @@ impl TaskClaim<'_> {
         };
         let agent = claim.running_agents.remove(index).run;
         let started = agent.started_at;
-        let (events, skipped_lines) = self.home.events_between(started.time(), now)?;
+        let (events, skipped_lines) = self.home.events_between(started.time(), now);
         let code = self.code.to_string();
         // A run that waits for a background command stops more than once; the tokens of a line
         // are cumulative, so the last line counts and nothing is added up.
@@ -204,7 +204,7 @@ impl TaskClaim<'_> {
 
     /// The highest run number that only the event log knows. An `acquire` without a previous
     /// claim that follows any `claim` entry but a `release` means that a claim file was lost.
-    fn lost_run_number(&self, now: SystemTime, history: &History) -> Result<u32> {
+    fn lost_run_number(&self, now: SystemTime, history: &History) -> u32 {
         let mut last_action = None;
         let mut before: Timestamp = now.into();
         for entry in &history.entries {
@@ -222,19 +222,19 @@ impl TaskClaim<'_> {
             }
             before = entry.ts;
         }
-        Ok(0)
+        0
     }
 
     /// The highest run number of this task in the event log from `since` on.
-    fn logged_run_number(&self, since: SystemTime, now: SystemTime) -> Result<u32> {
+    fn logged_run_number(&self, since: SystemTime, now: SystemTime) -> u32 {
         let code = self.code.to_string();
-        let (events, _) = self.home.events_between(since, now)?;
+        let (events, _) = self.home.events_between(since, now);
         let numbers = events.iter().filter_map(|event| {
             let field = |name| event.fields.get(name).and_then(Value::as_str);
             let own = field("project") == Some(&self.project) && field("task") == Some(&code);
             let run = event.fields.get("run").and_then(Value::as_u64);
             run.filter(|_| own).and_then(|run| u32::try_from(run).ok())
         });
-        Ok(numbers.max().unwrap_or(0))
+        numbers.max().unwrap_or(0)
     }
 }

@@ -373,6 +373,37 @@ fn takes_the_next_number_from_the_event_log_when_the_claim_file_was_lost() {
 }
 
 #[test]
+fn finds_the_lost_numbers_of_an_earlier_day() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    claimed(&claim);
+    fixture.agent_stop(2, 4, Value::Null);
+    fs::remove_file(fixture.home.claim_file("web", 1)).unwrap();
+    let next_day = 2 * 24 * 60;
+
+    claim.start(at(next_day), &request("b")).unwrap();
+
+    let session = fixture.claim().session;
+    assert_eq!(run(&claim, next_day, &session, "builder"), 5);
+}
+
+#[test]
+fn does_not_look_in_the_event_log_when_a_lapsed_claim_is_taken() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    claimed(&claim);
+    fixture.agent_stop(2, 4, Value::Null);
+    let next_day = 2 * 24 * 60;
+
+    claim.start(at(next_day), &request("b")).unwrap();
+
+    let session = fixture.claim().session;
+    assert_eq!(run(&claim, next_day, &session, "builder"), 1);
+}
+
+#[test]
 fn still_knows_the_lost_numbers_after_the_next_release() {
     let fixture = fixture();
     let lock = task_lock(&fixture.locks);
@@ -457,7 +488,7 @@ fn does_not_look_in_the_event_log_after_a_release() {
 }
 
 #[test]
-fn reports_an_event_log_or_history_that_cannot_be_used() {
+fn goes_on_without_the_event_log_and_reports_an_unusable_history() {
     let fixture = fixture();
     let lock = task_lock(&fixture.locks);
     let claim = fixture.home.task_claim(&fixture.task, &lock);
@@ -470,17 +501,22 @@ fn reports_an_event_log_or_history_that_cannot_be_used() {
     };
     let event_file = fixture.home.root().join("events/2026-12-05.jsonl");
     fs::create_dir(&event_file).unwrap();
-    assert!(claim.report_run(at(2), &session, 1, false).is_err());
+    let report = claim.report_run(at(2), &session, 1, false).unwrap();
+    assert!(
+        matches!(
+            report,
+            Report::Recorded {
+                skipped_lines: 1,
+                ..
+            }
+        ),
+        "{report:?}"
+    );
     fs::remove_file(fixture.home.claim_file("web", 1)).unwrap();
     claim.resume(at(2), &session, Some("a")).unwrap();
-    // The claim file was lost, so a new number needs the event log.
-    assert!(
-        claim
-            .start_run(at(2), &session, step("builder"), None, Vec::new())
-            .is_err()
-    );
-    fs::remove_dir(&event_file).unwrap();
+    // The claim file was lost, so a new number looks in the event log.
     let second = run(&claim, 2, &session, "builder");
+    assert_eq!(second, 2);
 
     mode(&history, 0o400);
     assert!(claim.report_run(at(3), &session, second, false).is_err());

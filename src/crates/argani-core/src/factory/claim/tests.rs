@@ -708,6 +708,23 @@ fn records_the_claim_again_when_a_stop_left_it_after_the_release() {
 }
 
 #[test]
+fn writes_no_release_for_an_earlier_session_when_the_claim_file_is_lost() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let earlier = claim.start(at(0), &request("a")).unwrap().claim.session;
+    claim.release(at(1), &earlier).unwrap();
+    claim.start(at(2), &request("b")).unwrap();
+    fs::remove_file(fixture.home.claim_file("web", 1)).unwrap();
+    let history = fixture.task.folder.join("history.jsonl");
+    let before = fs::read_to_string(&history).unwrap();
+
+    claim.release(at(3), &earlier).unwrap();
+
+    assert_eq!(fs::read_to_string(&history).unwrap(), before);
+}
+
+#[test]
 fn writes_no_release_for_a_session_that_never_had_the_claim() {
     let fixture = fixture();
     let lock = task_lock(&fixture.locks);

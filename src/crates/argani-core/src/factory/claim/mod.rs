@@ -600,12 +600,17 @@ impl TaskClaim<'_> {
                 let had_it = history.entries.iter().any(|entry| {
                     matches!(&entry.event, Event::Claim { session: actor, .. } if actor == session)
                 });
-                if !had_it || last_claim_entry(&history) == Some((ClaimAction::Release, session)) {
+                if !had_it {
                     return Ok(());
                 }
                 if let Some(time) = taken_over(&history, session) {
                     let task = self.code.clone();
                     return Err(Error::TaskTakenOver { task, time });
+                }
+                // Only the session that has the claim now may end it.
+                let holds = |(action, holder)| action != ClaimAction::Release && holder == session;
+                if !last_claim_entry(&history).is_some_and(holds) {
+                    return Ok(());
                 }
                 None
             }

@@ -206,7 +206,7 @@ fn reads_the_days_from_a_time_to_now_even_when_the_clock_went_back() {
             .unwrap();
     }
 
-    let count = |from, to| home.events_between(from, to).unwrap().0.len();
+    let count = |from, to| home.events_between(from, to).0.len();
 
     assert_eq!(count(now() - day * 2, now()), 2);
     assert_eq!(count(now() - day * 3, now() - day * 3), 1);
@@ -246,10 +246,7 @@ fn reports_an_event_folder_that_cannot_be_used() {
         home.read_events(&days_ago(0)),
         Err(Error::Io { .. })
     ));
-    assert!(matches!(
-        home.events_between(now(), now()),
-        Err(Error::Io { .. })
-    ));
+    assert_eq!(home.events_between(now(), now()).1, 1);
     fs::remove_dir_all(&events).unwrap();
     fs::write(&events, "").unwrap();
     assert!(

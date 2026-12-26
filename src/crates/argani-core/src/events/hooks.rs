@@ -145,16 +145,18 @@ fn current(home: &ArganiHome) -> bool {
     matches!(home.check(), Ok(HomeState::Current))
 }
 
-/// Keeps the claims of `session` alive while their agents run (FR-HOK-013).
+/// Keeps the claims of `session` alive while their agents run (FR-HOK-013). A claim that cannot
+/// be read is no failure to record: what is wrong with it is returned.
 pub fn record_session_activity(
     home: &ArganiHome,
     now: SystemTime,
     session: &str,
-) -> io::Result<()> {
+) -> io::Result<Option<io::Error>> {
     if !current(home) {
-        return Ok(());
+        return Ok(None);
     }
-    let (claims, mut outcome) = readable_session_claims(home, session);
+    let (claims, readable) = readable_session_claims(home, session);
+    let mut outcome = Ok(readable.err());
     for found in claims {
         let written = home.record_activity(&found.project, found.number, Some(session), now);
         if written.is_err() {

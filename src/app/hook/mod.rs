@@ -110,10 +110,9 @@ impl Context {
 
     /// One line on standard error, and a `hook-error` event where one can be written.
     fn report(&self, session: Option<&str>, task: Option<&EventTask>, part: Part, message: &str) {
-        if self.reported.borrow().iter().any(|told| told == message) {
+        if !self.is_first(message) {
             return;
         }
-        self.reported.borrow_mut().push(message.to_owned());
         let task = task.or_else(|| self.task.get());
         let unlogged = self.home.as_ref().is_some_and(|home| {
             self.event != SESSION_START
@@ -125,6 +124,16 @@ impl Context {
         } else {
             diagnose(message);
         }
+    }
+
+    /// Whether `message` was not told yet in this call.
+    fn is_first(&self, message: &str) -> bool {
+        let mut reported = self.reported.borrow_mut();
+        let first = !reported.iter().any(|told| told == message);
+        if first {
+            reported.push(message.to_owned());
+        }
+        first
     }
 
     /// Runs what records something. It never changes the decision that was made.
@@ -149,7 +158,14 @@ impl Context {
     pub fn record_activity(&self, session: Option<&str>) {
         if let Some(session) = session {
             self.record(Some(session), |home| {
-                record_session_activity(home, self.now, session)
+                // Only standard error: the board shows a damaged claim, and an event for each
+                // hook call of every session would flood the event log.
+                if let Some(unreadable) = record_session_activity(home, self.now, session)?
+                    && self.is_first(&unreadable.to_string())
+                {
+                    diagnose(&unreadable.to_string());
+                }
+                Ok(())
             });
         }
     }

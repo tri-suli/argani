@@ -956,14 +956,37 @@ fn refuses_inside_the_home_only_when_the_guard_fails() {
     let reason = denial(fixture.decision("before-write", &inside));
     let outside = fixture.write(builder, "src/a", "x");
     let free = fixture.decision("before-write", &outside);
+    let after = fixture.hook("after-tool", &outside);
 
     set_mode(&fixture.claim_file(), 0o600);
-    // The refusal is the guard's answer; only the activity of the claim failed to be recorded.
-    let errors = fixture.named("hook-error");
-    assert!(!errors.is_empty());
-    assert!(errors.iter().all(|error| error["part"] == "recorder"));
+    // The refusal is the guard's answer, and an unreadable claim makes one line, not an event.
+    assert_eq!(fixture.named("hook-error").len(), 0);
+    assert_eq!(after.0, "");
+    assert!(after.1.starts_with("argani hook: "), "{}", after.1);
+    assert_eq!(after.1.lines().count(), 1, "{}", after.1);
     assert!(reason.contains("guard Argani mengalami galat"), "{reason}");
     assert_eq!(free, None);
+}
+
+#[test]
+fn records_an_error_when_the_activity_of_a_claim_cannot_be_written() {
+    let mut fixture = Fixture::new();
+    fixture.set_time("2026-03-01T10:10:00.000Z");
+    fixture.claim("s1", &[("argani:builder", None, &["build.md"])]);
+    let claims = fixture.claim_file().parent().unwrap().to_owned();
+    set_mode(&claims, 0o500);
+    let outside = fixture.write(Some("argani:builder"), "src/a", "x");
+
+    let (stdout, stderr) = fixture.hook("after-tool", &outside);
+
+    set_mode(&claims, 0o700);
+    assert_eq!(
+        (stdout.as_str(), stderr.lines().count()),
+        ("", 1),
+        "{stderr}"
+    );
+    let errors = fixture.named("hook-error");
+    assert_eq!((errors.len(), &errors[0]["part"]), (1, &json!("recorder")));
 }
 
 // req: FR-HOK-015 AC 4

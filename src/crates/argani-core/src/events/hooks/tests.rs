@@ -87,8 +87,12 @@ fn reports_what_it_cannot_read_or_write() {
     let all = record_session_activity(&fixture.home, now, "s1");
     set_mode(&projects, 0o700);
 
-    for outcome in [activity, named, listed, started, stopped, all] {
+    for outcome in [activity.map(drop), named, started, stopped] {
         assert!(outcome.is_err(), "{outcome:?}");
+    }
+    // A claim that cannot be read is no failure to record.
+    for outcome in [listed, all] {
+        assert!(matches!(outcome, Ok(Some(_))), "{outcome:?}");
     }
     let before = logged(&fixture).len();
 
@@ -111,7 +115,8 @@ fn records_the_other_claims_when_one_cannot_be_read() {
     let guarded = crate::guard::session_claims(&fixture.home, "s1");
     set_mode(&unreadable, 0o600);
 
-    assert!(activity.is_err() && started.is_err() && guarded.is_err());
+    assert!(matches!(activity, Ok(Some(_))), "{activity:?}");
+    assert!(started.is_err() && guarded.is_err());
     assert!(fixture.home.activity_file("web", 12).exists());
     let events = logged(&fixture);
     assert_eq!((events.len(), &events[0]["run"]), (1, &json!(1)));

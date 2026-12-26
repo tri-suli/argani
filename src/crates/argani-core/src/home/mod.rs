@@ -2,11 +2,13 @@
 
 mod config;
 mod error;
+mod filesystem;
 mod location;
 mod names;
 mod number;
 mod registry;
 mod slug;
+mod snapshot;
 mod split;
 mod task;
 mod task_data;
@@ -18,9 +20,11 @@ pub use config::{
     MAXIMUM_SIZE, PROJECT_SCHEMA_VERSION, Project, Unreadable, parse as parse_project,
 };
 pub use error::{Error, RegistryProblem, Result};
+pub use filesystem::UnreliableFilesystem;
 pub use location::{ArganiHome, HomeState, SCHEMA_VERSION};
 pub use registry::{ProjectFile, Resolution};
 pub use slug::title;
+pub use snapshot::TaskSnapshot;
 pub use split::{SplitAfter, SplitPart, split_order};
 pub use task::{FoundTask, NewLink, NewTask, PreparedTask, ProjectTasks, TaskCode, TaskFolder};
 pub use task_data::{DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData};

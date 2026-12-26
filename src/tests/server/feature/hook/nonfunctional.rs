@@ -218,3 +218,63 @@ fn keeps_its_files_whole_under_parallel_agents_and_killed_calls() {
     }
     assert_eq!(contents(), kept);
 }
+
+/// The calls that are killed above almost never stop inside a write. Here a call stops right
+/// after its first file operation, then after its second, until it ends by itself.
+#[test]
+fn leaves_each_file_whole_wherever_a_call_stops() {
+    let mut fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, None, &[])]);
+    let claims = fixture.home().join("projects/web/claims");
+    let (activity, old) = (claims.join("12.activity.json"), fixture.root.join("old"));
+    // Also a call that stops must not leave a damaged coverage profile.
+    fixture
+        .environment
+        .push(("LLVM_PROFILE_FILE", "/dev/null".to_owned()));
+    let input = fixture.input("s1", Some(BUILDER), json!({})).to_string();
+
+    // So that every call below replaces an activity file.
+    fixture.set_time("2026-03-01T10:00:00.000Z");
+    fixture.hook(
+        "agent-start",
+        &fixture.input("s1", Some(BUILDER), json!({})),
+    );
+
+    let mut stops = 0;
+    for operation in 1.. {
+        // A minute on, so that the activity is written again.
+        fixture.set_time(&format!("2026-03-01T10:{operation:02}:00.000Z"));
+        let _ = fs::remove_file(&old);
+        let before = fs::read(&activity).unwrap();
+        // A second name of the file that is there: a write into that file would show here.
+        fs::hard_link(&activity, &old).unwrap();
+
+        fixture.environment.push((
+            "ARGANI_TEST_CRASH_AFTER_FILE_OPERATION",
+            operation.to_string(),
+        ));
+        let child = fixture.spawn(&["hook", "agent-start"], &input);
+        let ended = child.wait_with_output().unwrap().status.success();
+        fixture.environment.pop();
+
+        assert_eq!(
+            fs::read(&old).unwrap(),
+            before,
+            "rewritten in place, {operation}"
+        );
+        for entry in fs::read_dir(fixture.home().join("events")).unwrap() {
+            let content = fs::read_to_string(entry.unwrap().path()).unwrap();
+            for line in content.split_inclusive('\n') {
+                assert!(line.ends_with('\n'), "{operation}: {line:?}");
+                serde_json::from_str::<Value>(line).unwrap();
+            }
+        }
+        serde_json::from_slice::<Value>(&fs::read(&activity).unwrap()).unwrap();
+        if ended {
+            break;
+        }
+        stops += 1;
+    }
+    // The line of the event log, and the four operations of the atomic write.
+    assert!(stops >= 5, "{stops}");
+}

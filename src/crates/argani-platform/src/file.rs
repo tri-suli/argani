@@ -271,6 +271,32 @@ mod tests {
         Ok(names)
     }
 
+    /// Two writers of one line could be parted by the line of another, or by a kill. Linux
+    /// counts the write calls of a thread, so no timing is needed to see a second one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appends_a_line_with_one_write_call() -> io::Result<()> {
+        let writes = || -> io::Result<u64> {
+            let counted = fs::read_to_string("/proc/thread-self/io")?;
+            let calls = counted
+                .lines()
+                .find_map(|line| line.strip_prefix("syscw: "));
+            Ok(calls
+                .and_then(|calls| calls.parse().ok())
+                .unwrap_or_default())
+        };
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("events.jsonl");
+        // Also with a line that was cut off, which the same call closes.
+        for before in ["", "{}\n", "{cut"] {
+            fs::write(&file, before)?;
+            let start = writes()?;
+            append_line_unlinked(&file, "{}")?;
+            assert_eq!(writes()? - start, 1, "{before:?}");
+        }
+        Ok(())
+    }
+
     // req: FR-QAS-025 AC 3
     #[test]
     fn keeps_the_mode_of_an_existing_file() -> io::Result<()> {

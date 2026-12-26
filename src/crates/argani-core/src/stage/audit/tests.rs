@@ -1,4 +1,5 @@
 use super::audit;
+use crate::home::TaskSnapshot;
 use crate::stage::tests::{Folder, decision, handover, project_with, review};
 
 fn done() -> Folder {
@@ -106,4 +107,24 @@ fn skips_a_task_that_is_not_done_or_is_cancelled() {
     for folder in [Folder::clean(), done().with("cancel.md", "x\n")] {
         assert_eq!(audit(&folder.0, &project), None);
     }
+}
+
+// req: FR-ART-025 AC 4
+#[test]
+fn reports_hidden_files_and_links_on_disk_but_not_a_temporary_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let done = done();
+    for (name, content) in &done.0.files {
+        let path = folder.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content.as_deref().unwrap()).unwrap();
+    }
+    std::fs::write(folder.path().join(".tmp-1-ab"), "half").unwrap();
+    std::fs::write(folder.path().join(".hidden"), "x").unwrap();
+    std::fs::create_dir(folder.path().join(".cache")).unwrap();
+    std::os::unix::fs::symlink("intent.md", folder.path().join("linked.md")).unwrap();
+    let snapshot = TaskSnapshot::read(folder.path()).unwrap();
+    let found = audit(&snapshot, &project_with("")).unwrap();
+    let files: Vec<&str> = found.iter().map(|found| found.file.as_str()).collect();
+    assert_eq!(files, [".cache", ".hidden", "linked.md"]);
 }

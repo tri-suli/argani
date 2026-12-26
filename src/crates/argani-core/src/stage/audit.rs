@@ -13,8 +13,12 @@ use super::{Stage, derive};
 /// What the task in `snapshot` breaks; `None` for a task that is not Done or is cancelled.
 pub fn audit(snapshot: &TaskSnapshot, project: &Project) -> Option<Vec<Violation>> {
     // Done already says that the decision approves the last round and that its handover is noted.
-    (derive(Some(snapshot), Some(project)) == Stage::Done)
-        .then(|| broken_rules(&Task::new(&snapshot.files, project)))
+    (derive(Some(snapshot), Some(project)) == Stage::Done).then(|| {
+        let mut found = broken_rules(&Task::new(&snapshot.files, project));
+        let others: Vec<&str> = snapshot.others.iter().map(String::as_str).collect();
+        found.extend(unknown_files(&others, Moment::Audit));
+        found
+    })
 }
 
 fn broken_rules(task: &Task<'_>) -> Vec<Violation> {

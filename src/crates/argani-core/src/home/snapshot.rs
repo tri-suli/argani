@@ -19,6 +19,9 @@ pub struct TaskSnapshot {
     /// The content of every file; `None` when it cannot be read.
     pub files: BTreeMap<String, Option<Vec<u8>>>,
     pub folders: BTreeSet<String>,
+    /// The names that start with a dot and the symlinks. They are not read; only the audit
+    /// looks at them.
+    pub others: BTreeSet<String>,
 }
 
 /// The content of a listed file; nothing when it moved away while the folder was read.
@@ -52,12 +55,14 @@ impl TaskSnapshot {
         };
         for (kind, entry) in entries {
             let own = entry.file_name().to_string_lossy().into_owned();
-            if own.starts_with('.') || prefix.is_empty() && BOARD_FILES.contains(&own.as_str()) {
+            if prefix.is_empty() && BOARD_FILES.contains(&own.as_str()) {
                 continue;
             }
             let path = entry.path();
             let name = format!("{prefix}{own}");
-            if kind.is_dir() {
+            if own.starts_with('.') || kind.is_symlink() {
+                self.others.insert(name);
+            } else if kind.is_dir() {
                 let present = self.add(&path, &format!("{name}/"))?;
                 self.folders.extend(present.then_some(name));
             } else if kind.is_file() {

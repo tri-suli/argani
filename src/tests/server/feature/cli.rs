@@ -311,6 +311,11 @@ fn shows_the_actions_of_one_group_and_nothing_internal() {
             assert!(!screen.contains(hidden), "{screen}");
         }
     }
+    // The events of `hook` are the values of one argument.
+    let events = "[possible values: before-write, before-shell, before-read, agent-start, \
+        agent-stop, after-tool, session-start]";
+    let screen = help(&fixture, &["hook", "--help"]);
+    assert!(screen.contains(events), "{screen}");
     for (single, argument) in [("check", "<FILE>"), ("board", "--write")] {
         let screen = help(&fixture, &[single, "--help"]);
         assert!(screen.contains(argument), "{screen}");
@@ -632,7 +637,6 @@ fn keeps_the_input_out_of_everything_a_panic_leaves() {
     }
 }
 
-// req: FR-ARC-009 AC 2
 #[test]
 fn takes_an_empty_text_of_the_human_as_usage() {
     let fixture = Fixture::new();
@@ -758,7 +762,9 @@ fn stops_every_subcommand_on_a_home_that_cannot_be_used() {
         (Some("{\"schemaVersion\":2}"), "home-schema-newer"),
         (None, "argani-home-not-directory"),
     ] {
-        let fixture = Fixture::new();
+        let mut fixture = Fixture::new();
+        let home = fixture.home().display().to_string();
+        fixture.environment.push(("ARGANI_HOME", home));
         match content {
             Some(content) => fs::write(fixture.home().join("home.json"), content).unwrap(),
             None => {

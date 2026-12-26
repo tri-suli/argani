@@ -60,6 +60,7 @@ impl Document {
             .replace("\r\n", "\n");
         let mut code_ranges: Vec<Range<usize>> = Vec::new();
         let mut spans: Vec<Range<usize>> = Vec::new();
+        let mut html: Vec<Range<usize>> = Vec::new();
         let mut headings: Vec<(usize, HeadingLevel)> = Vec::new();
         let mut blocks: Vec<(usize, String)> = Vec::new();
         let mut in_block = false;
@@ -78,6 +79,8 @@ impl Document {
                     .for_each(|(_, content)| content.push_str(&text)),
                 Event::Start(Tag::Heading { level, .. }) => headings.push((range.start, level)),
                 Event::Code(_) => spans.push(range),
+                Event::Start(Tag::HtmlBlock) => html.push(range),
+                Event::InlineHtml(text) if text.starts_with("<!--") => html.push(range),
                 _ => {}
             }
         }
@@ -86,11 +89,12 @@ impl Document {
         for range in code_ranges.iter() {
             code[range.clone()].fill(true);
         }
-        let mut span = vec![false; source.len()];
+        let comment = comments(&source, html);
+        // Hidden from the prose: comments and code spans.
+        let mut span = comment.clone();
         for range in spans {
             span[range].fill(true);
         }
-        let comment = comments(&source, &code, &span);
 
         let mut lines = Vec::new();
         let mut start = 0;
@@ -98,14 +102,17 @@ impl Document {
         let mut code_ranges = code_ranges.into_iter().peekable();
         for raw in source.split_terminator('\n') {
             let end = start + raw.len();
-            let kept = |keep: &dyn Fn(usize) -> bool| -> String {
+            let kept = |hidden: &[bool]| -> String {
+                if !hidden[start..end].contains(&true) {
+                    return raw.to_owned();
+                }
                 raw.char_indices()
-                    .filter(|(offset, _)| keep(start + offset))
+                    .filter(|(offset, _)| !hidden[start + offset])
                     .map(|(_, character)| character)
                     .collect()
             };
-            let text = kept(&|at| !comment[at]);
-            let prose = kept(&|at| !comment[at] && !span[at]);
+            let text = kept(&comment);
+            let prose = kept(&span);
             let mut heading = None;
             while let Some((_, level)) = headings.next_if(|(at, _)| *at <= end) {
                 heading = Some(level);
@@ -218,33 +225,20 @@ pub(super) fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     Some(text.strip_prefix(key)?.strip_prefix(':')?.trim())
 }
 
-/// Marks the bytes of HTML comments that are not inside code. An unterminated comment at the start
-/// of a line runs to the end, as CommonMark reads it; elsewhere it is literal text.
-fn comments(source: &str, code: &[bool], span: &[bool]) -> Vec<bool> {
+/// Marks the bytes of the comments inside the ranges that CommonMark reads as HTML.
+fn comments(source: &str, html: Vec<Range<usize>>) -> Vec<bool> {
     let mut comment = vec![false; source.len()];
-    let mut from = 0;
-    let mut closable = true;
-    while let Some(found) = source[from..].find("<!--") {
-        let start = from + found;
-        from = start + "<!--".len();
-        if code[start] || span[start] {
-            continue;
+    for range in html {
+        let block = &source[range.clone()];
+        let mut from = 0;
+        while let Some(found) = block[from..].find("<!--") {
+            let start = from + found;
+            // `<!-->` is a whole comment, so the end may share the dashes of the opening.
+            from = block[start + 2..]
+                .find("-->")
+                .map_or(block.len(), |length| start + 2 + length + "-->".len());
+            comment[range.start + start..range.start + from].fill(true);
         }
-        // Once one search for the end fails, every later one would fail too.
-        let end = closable.then(|| source[from..].find("-->")).flatten();
-        closable = end.is_some();
-        match end {
-            Some(length) => from += length + "-->".len(),
-            None => {
-                // Only the blanks before it are read, so that a long line stays linear.
-                let before = source[..start].trim_end_matches([' ', '\t']);
-                if !(before.is_empty() || before.ends_with('\n')) {
-                    continue;
-                }
-                from = source.len();
-            }
-        }
-        comment[start..from].fill(true);
     }
     comment
 }

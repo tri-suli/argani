@@ -148,10 +148,14 @@ fn match_intent(entries: &[Entry<'_>], intent: &Document, report: &mut Report) {
         .iter()
         .map(|criterion| (criterion.position, collapsed(criterion.claim)))
         .collect();
-    let mut counts: BTreeMap<u32, usize> = claims.keys().map(|number| (*number, 0)).collect();
+    // How often each number has an entry, and the line of its last one.
+    let mut counts: BTreeMap<u32, (usize, Option<usize>)> =
+        claims.keys().map(|number| (*number, (0, None))).collect();
     let mut previous = 0;
     for entry in entries {
-        *counts.entry(entry.number).or_default() += 1;
+        let (count, line) = counts.entry(entry.number).or_default();
+        *count += 1;
+        *line = Some(entry.line);
         if entry.number < previous {
             report
                 .add(key::VERIFICATION_ORDER_INVALID)
@@ -171,12 +175,11 @@ fn match_intent(entries: &[Entry<'_>], intent: &Document, report: &mut Report) {
                 .ac(entry.number);
         }
     }
-    for (number, count) in counts {
-        let last = entries.iter().rev().find(|entry| entry.number == number);
+    for (number, (count, line)) in counts {
         if count != 1 || !claims.contains_key(&number) {
             report
                 .add(key::VERIFICATION_ENTRY_MISSING)
-                .line(last.map(|entry| entry.line))
+                .line(line)
                 .ac(number)
                 .value("problem", format!("AC-{number}"));
         }

@@ -137,34 +137,37 @@ pub(super) fn check(
             let expected = Expected {
                 claim: entry.claim.clone(),
                 method: entry.method(),
-                kinds: entry.evidence_kinds(),
+                kinds: known_kinds(&entry.evidence_kinds()),
             };
             (entry.number, expected)
         })
         .collect();
     let entries = recorded(document);
 
-    let mut counts: BTreeMap<u32, usize> = expected
+    // How often each criterion has an entry, and the line of its last one.
+    let answered: BTreeSet<u32> = context
+        .answers
+        .iter()
+        .map(|answer| answer.criterion)
+        .collect();
+    let mut counts: BTreeMap<u32, (usize, Option<usize>)> = expected
         .iter()
         .filter(|(number, expected)| {
             // A human action has no entry until the human has answered for this round.
-            expected.method != Some(Method::HumanAction)
-                || context
-                    .answers
-                    .iter()
-                    .any(|answer| answer.criterion == **number)
+            expected.method != Some(Method::HumanAction) || answered.contains(number)
         })
-        .map(|(number, _)| (*number, 0))
+        .map(|(number, _)| (*number, (0, None)))
         .collect();
     for entry in &entries {
-        *counts.entry(entry.criterion).or_default() += 1;
+        let (count, line) = counts.entry(entry.criterion).or_default();
+        *count += 1;
+        *line = Some(entry.line);
     }
-    for (number, count) in counts {
+    for (number, (count, line)) in counts {
         if count != 1 {
-            let last = entries.iter().rev().find(|entry| entry.criterion == number);
             report
                 .add(key::ACCEPTANCE_ENTRY_MISSING)
-                .line(last.map(|entry| entry.line))
+                .line(line)
                 .ac(number);
         }
     }
@@ -255,7 +258,7 @@ pub(super) fn results(document: &Document) -> BTreeMap<u32, bool> {
 
 fn claim_and_result(entry: &Recorded<'_>, expected: Option<&Expected<'_>>, report: &mut Report) {
     let claim = entry.only("Claim").map(collapsed);
-    if claim.is_none() || claim != expected.map(|expected| expected.claim.clone()) {
+    if claim.is_none() || claim.as_ref() != expected.map(|expected| &expected.claim) {
         report
             .add(key::ACCEPTANCE_CLAIM_MISMATCH)
             .line(entry.line)
@@ -278,6 +281,15 @@ fn claim_and_result(entry: &Recorded<'_>, expected: Option<&Expected<'_>>, repor
     }
 }
 
+/// Each lawful kind among `named`, once.
+fn known_kinds(named: &[&str]) -> Vec<&'static str> {
+    let named: BTreeSet<&str> = named.iter().copied().collect();
+    EVIDENCE_KINDS
+        .into_iter()
+        .filter(|kind| named.contains(kind))
+        .collect()
+}
+
 /// The kinds of evidence the method of a criterion asks for.
 fn required<'a>(expected: Option<&Expected<'a>>) -> Vec<&'a str> {
     match expected.and_then(|expected| expected.method) {
@@ -286,7 +298,6 @@ fn required<'a>(expected: Option<&Expected<'a>>) -> Vec<&'a str> {
         Some(Method::AgentCheck) => expected
             .into_iter()
             .flat_map(|expected| expected.kinds.iter().copied())
-            .filter(|kind| EVIDENCE_KINDS.contains(kind))
             .collect(),
         None => Vec::new(),
     }

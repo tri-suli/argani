@@ -1,5 +1,6 @@
 //! An artifact read as CommonMark: code blocks, code spans, and HTML comments are told apart from
-//! the text that the rules judge. Artifact content is untrusted, so reading takes linear time.
+//! the text that the rules judge. Artifact content is untrusted, so neither reading it nor a rule
+//! over it compares every part with every other; a sort or a map is the most that either costs.
 
 use std::ops::Range;
 

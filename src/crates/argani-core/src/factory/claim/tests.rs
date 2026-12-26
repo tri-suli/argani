@@ -863,3 +863,66 @@ fn counts_a_start_that_reuses_the_claim_as_activity() {
     let other = claim.start(at(31), &request("b"));
     assert!(matches!(other, Err(Error::TaskBusy { .. })), "{other:?}");
 }
+
+#[test]
+fn records_the_start_over_a_lapsed_claim_as_acquire_even_with_takeover() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let first = claim.start(at(0), &request("a")).unwrap().claim.session;
+
+    let second = claim.start(at(40), &takeover("b")).unwrap().claim.session;
+
+    assert_eq!(
+        claim_entries(&fixture).last(),
+        Some(&(ClaimAction::Acquire, second, previous(&first, 0)))
+    );
+}
+
+#[test]
+fn records_the_abandoned_runs_before_the_takeover() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let first = claim.start(at(0), &request("a")).unwrap().claim.session;
+    claim
+        .start_run(at(0), &first, step("builder"), None, Vec::new())
+        .unwrap();
+
+    claim.start(at(1), &takeover("b")).unwrap();
+
+    assert!(matches!(
+        &fixture.events()[1..],
+        [
+            Event::Run(record),
+            Event::Claim {
+                action: ClaimAction::Takeover,
+                ..
+            }
+        ] if record.outcome == Outcome::Abandoned
+    ));
+}
+
+// req: FR-BRD-013 AC 7
+#[test]
+fn writes_the_activity_again_after_sixty_seconds_and_not_before() {
+    let fixture = fixture();
+    let lock = task_lock(&fixture.locks);
+    let claim = fixture.home.task_claim(&fixture.task, &lock);
+    let session = claim.start(at(0), &request("a")).unwrap().claim.session;
+    claim
+        .start_run(at(0), &session, step("builder"), None, Vec::new())
+        .unwrap();
+    let written = |after_millis| {
+        let now = at(1) + std::time::Duration::from_millis(after_millis);
+        fixture
+            .home
+            .record_activity("web", 1, Some("a"), now)
+            .unwrap()
+    };
+
+    assert_eq!(
+        [written(0), written(59_999), written(60_000)],
+        [true, false, true]
+    );
+}

@@ -108,7 +108,10 @@ pub fn run_together(filter: &str, variable: &str, home: &ArganiHome, count: usiz
         std::thread::yield_now();
     }
     fs::write(signals.join(START), "").unwrap();
-    for mut child in children {
-        assert!(child.wait().unwrap().success());
-    }
+    // All of them end before the temporary home can be removed.
+    let statuses: Vec<_> = children.iter_mut().map(|c| c.wait().unwrap()).collect();
+    assert!(
+        statuses.iter().all(|status| status.success()),
+        "{statuses:?}"
+    );
 }

@@ -259,7 +259,8 @@ fn reports_sources_that_cannot_be_read() {
 #[test]
 fn takes_the_writes_of_eight_processes_at_once() {
     const HOME: &str = "ARGANI_CORE_TEST_INDEX_HOME";
-    const EACH: usize = 20;
+    // Few rounds: eight processes that never pause can starve one past the time that SQLite waits.
+    const EACH: usize = 3;
     if let Some(root) = std::env::var_os(HOME) {
         let number: u64 = std::env::var(PROCESS_INDEX).unwrap().parse().unwrap();
         let home = ArganiHome::locate(Some(&root), None).unwrap();

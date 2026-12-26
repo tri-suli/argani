@@ -292,7 +292,6 @@ fn writes_the_activity_at_most_once_a_minute() {
     assert_eq!(written, 2);
 }
 
-// req: FR-BRD-013 AC 8
 #[test]
 fn never_overwrites_an_activity_file_of_a_newer_schema() {
     let fixture = fixture();
@@ -312,6 +311,7 @@ fn never_overwrites_an_activity_file_of_a_newer_schema() {
     assert_eq!(fs::read_to_string(&file).unwrap(), newer);
 }
 
+// req: FR-BRD-013 AC 8
 #[test]
 fn keeps_the_claim_of_the_new_session_while_the_old_one_still_has_events() {
     let fixture = fixture();
@@ -443,7 +443,11 @@ fn releases_once_and_never_the_claim_of_another_session() {
         claim.release(at(1), "other"),
         Err(Error::TaskBusy { .. })
     ));
+    // An activity file of a newer schema goes with the claim, unread.
+    let activity = fixture.home.activity_file("web", 1);
+    fs::write(&activity, r#"{"schemaVersion":2}"#).unwrap();
     claim.release(at(2), &session).unwrap();
+    assert!(!activity.exists());
     let before = fixture.entries();
     claim.release(at(3), &session).unwrap();
     assert_eq!(fixture.entries(), before);
@@ -583,6 +587,10 @@ fn claims_a_new_task_before_it_is_visible_and_drops_claims_without_a_task() {
     for name in leftovers {
         fs::write(claims.join(name), "{}").unwrap();
     }
+    // A claim of a newer schema is never removed, its activity file may be.
+    for name in ["8.json", "8.activity.json"] {
+        fs::write(claims.join(name), r#"{"schemaVersion":2}"#).unwrap();
+    }
     let locks = locks(&home);
     let tasks = home.lock_tasks(&locks, &holder(), "web").unwrap();
     let new = NewTask {
@@ -608,7 +616,7 @@ fn claims_a_new_task_before_it_is_visible_and_drops_claims_without_a_task() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     left.sort();
-    assert_eq!(left, ["1.bak", "1.json", "notes.txt", "x.json"]);
+    assert_eq!(left, ["1.bak", "1.json", "8.json", "notes.txt", "x.json"]);
 }
 
 /// The task lock is what keeps two changes of one claim apart: without it, processes read the

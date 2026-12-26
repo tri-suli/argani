@@ -80,6 +80,12 @@ pub enum Error {
         task: TaskCode,
         index: u32,
     },
+    /// Two parts of one report whose descriptions give the same slug.
+    SplitSlugShared {
+        task: TaskCode,
+        slug: String,
+        parts: [u32; 2],
+    },
     LedgerUnwritable {
         file: PathBuf,
         source: io::Error,
@@ -131,7 +137,10 @@ impl Error {
             Error::SplitOrderCycle { .. } => Some(key::SPLIT_ORDER_CYCLE),
             Error::LedgerUnwritable { .. } => Some(key::LEDGER_UNWRITABLE),
             // The lock layer and the caller report these.
-            Error::Lock(_) | Error::Io { .. } | Error::SplitReportInvalid { .. } => None,
+            Error::Lock(_)
+            | Error::Io { .. }
+            | Error::SplitReportInvalid { .. }
+            | Error::SplitSlugShared { .. } => None,
         }
     }
 }

@@ -389,6 +389,14 @@ fn names_the_catalog_entry_of_every_error() {
             None,
         ),
         (
+            Error::SplitSlugShared {
+                task: task.clone(),
+                slug: text(),
+                parts: [2, 3],
+            },
+            None,
+        ),
+        (
             Error::TaskLinkRejected { origin: text() },
             Some(key::TASK_LINK_REJECTED),
         ),

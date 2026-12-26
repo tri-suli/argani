@@ -4,12 +4,12 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 use super::ArganiHome;
 use super::error::{Error, Result};
-use super::slug::title;
+use super::slug::{slug, title};
 use super::task::{FoundTask, NewLink, NewTask, ProjectTasks, TaskCode, TaskFolder, request_title};
 use super::task_data::{SplitReason, TaskData};
 
@@ -31,8 +31,8 @@ pub struct SplitPart {
     pub after: Vec<SplitAfter>,
 }
 
-/// The positions of `parts` so that every part comes after the parts it waits for. A circle is
-/// refused; call this before the `split` entry is written.
+/// The positions of `parts` so that every part comes after the parts it waits for. A circle and two
+/// parts with the same slug are refused; call this before the `split` entry is written.
 pub fn split_order(origin: &TaskCode, parts: &[SplitPart]) -> Result<Vec<usize>> {
     let position: HashMap<u32, usize> = parts.iter().map(|part| part.index).zip(0..).collect();
     for (at, part) in parts.iter().enumerate() {
@@ -45,6 +45,20 @@ pub fn split_order(origin: &TaskCode, parts: &[SplitPart]) -> Result<Vec<usize>>
             return Err(Error::SplitReportInvalid {
                 task: origin.clone(),
                 index,
+            });
+        }
+    }
+    let mut slugs: HashMap<String, u32> = HashMap::new();
+    for part in parts {
+        // A description without a slug is refused when its task is prepared.
+        let Ok(slug) = slug(&part.description) else {
+            continue;
+        };
+        if let Some(first) = slugs.insert(slug.clone(), part.index) {
+            return Err(Error::SplitSlugShared {
+                task: origin.clone(),
+                slug,
+                parts: [first, part.index],
             });
         }
     }
@@ -121,7 +135,6 @@ impl ArganiHome {
             .filter_map(|(_, data, _)| data.split_index)
             .max();
         let mut next = largest.map_or(Some(2), |largest| Some(largest.checked_add(1)?.max(2)));
-        let mut taken = HashSet::new();
         let numbers = parts
             .iter()
             .map(|part| {
@@ -129,8 +142,7 @@ impl ArganiHome {
                 let earlier = existing
                     .iter()
                     .filter(|(.., title)| *title == wanted)
-                    .filter_map(|(_, data, _)| data.split_index)
-                    .find(|index| taken.insert(*index));
+                    .find_map(|(_, data, _)| data.split_index);
                 let number = match earlier {
                     Some(number) => number,
                     None => {

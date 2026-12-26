@@ -121,6 +121,35 @@ fn refuses_a_circular_order_without_creating_a_task() {
     assert!(split_order(&origin(), &parts).is_err());
 }
 
+#[test]
+fn refuses_two_parts_with_one_slug_without_creating_a_task() {
+    let (_folder, home, directory) = web();
+    let long = "a".repeat(60);
+    let pairs = [
+        ("Export data", "Export data"),
+        ("Export data", "export: DATA!"),
+        (&format!("{long} first"), &format!("{long} second")),
+    ];
+    for (first, second) in pairs {
+        let parts = [
+            part(2, "other", &[]),
+            part(3, first, &[]),
+            part(4, second, &[]),
+        ];
+
+        let numbered = home.number_parts("web", &origin(), &parts).err();
+        let created = split(&home, &directory, &parts).err();
+
+        for error in [numbered, created] {
+            assert!(
+                matches!(&error, Some(Error::SplitSlugShared { parts: [3, 4], .. })),
+                "{error:?}"
+            );
+        }
+        assert_eq!(count(&home), 2);
+    }
+}
+
 // req: FR-BRD-011 AC 5
 #[test]
 fn skips_a_part_whose_description_an_earlier_part_has() -> Result<()> {
@@ -226,7 +255,7 @@ fn gives_an_earlier_part_its_number_again_and_maps_the_links() -> Result<()> {
     let report = [
         part(2, "new", &[SplitAfter::Part(3), SplitAfter::Origin]),
         part(3, "a\nb", &[]),
-        part(4, "a b", &[]),
+        part(4, "c", &[]),
     ];
 
     let numbered = home.number_parts("web", &origin(), &report)?;
@@ -234,12 +263,12 @@ fn gives_an_earlier_part_its_number_again_and_maps_the_links() -> Result<()> {
     let expected = [
         part(3, "new", &[SplitAfter::Part(2), SplitAfter::Origin]),
         part(2, "a\nb", &[]),
-        part(4, "a b", &[]),
+        part(4, "c", &[]),
     ];
     assert_eq!(numbered, expected);
     assert_eq!(
         split(&home, &directory, &numbered)?,
-        ["WEB-16 3 [\"WEB-15\", \"WEB-14\"]"]
+        ["WEB-16 3 [\"WEB-15\", \"WEB-14\"]", "WEB-17 4 []"]
     );
     Ok(())
 }

@@ -7,6 +7,7 @@ use super::repository::{DATA_FOLDERS, Report, Repository};
 use super::tokens::{Kind, Language, Token, closing, follows, lex};
 
 const WEB_TESTS: &str = "src/tests/web/";
+const WEB_SUITES: [&str; 3] = ["unit/", "integration/", "e2e/"];
 
 pub fn check(repository: &Repository, report: &mut Report) {
     for (path, reason) in never_run(repository) {
@@ -33,7 +34,10 @@ pub fn never_run(repository: &Repository) -> BTreeMap<String, &'static str> {
         }
     }
     for path in repository.files_in(WEB_TESTS, ".ts") {
-        if is_data(path) || path.ends_with(".test.ts") {
+        let in_suite = WEB_SUITES
+            .iter()
+            .any(|suite| path[WEB_TESTS.len()..].starts_with(suite));
+        if is_data(path) || in_suite && path.ends_with(".test.ts") {
             continue;
         }
         let tokens = lex(
@@ -55,7 +59,7 @@ pub fn never_run(repository: &Repository) -> BTreeMap<String, &'static str> {
         if holds_test {
             found.insert(
                 path.to_owned(),
-                "holds a test that never runs; rename the file to end in '.test.ts'",
+                "holds a test that never runs; put it in a '.test.ts' file in unit/, integration/, or e2e/ of src/tests/web/",
             );
         }
     }

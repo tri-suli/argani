@@ -858,18 +858,28 @@ fn a_marker_above_a_test_in_a_comment_does_not_pass_to_the_next_test() {
 
 // req: FR-QAS-001 AC 1
 #[test]
-fn a_marker_in_a_file_that_never_runs_fails() {
-    for file in [
-        "src/crates/argani-core/src/board/tests.rs",
-        "src/tests/server/feature/board.rs",
+fn a_test_that_never_runs_fails_and_is_named() {
+    let office = "test.each([1])('shows the board', () => {});\n";
+    for (file, source, name) in [
+        ("src/app/cli/lost.rs", "#[test]\nfn lost() {}\n", "lost"),
+        (
+            "src/tests/server/feature/board.rs",
+            "#[test]\nfn board() {}\n",
+            "board",
+        ),
+        ("src/tests/web/unit/board.ts", office, "shows the board"),
+        (
+            "src/tests/web/other/board.test.ts",
+            office,
+            "shows the board",
+        ),
     ] {
         let fixture = Fixture::new(&[item("FR-BRD-013", true)]);
-        fixture
-            .repository
-            .write(file, &test_with("req: FR-BRD-013 AC 1"));
-        fixture.fails(&format!(
-            "'{file}:1' has a marker, but '{file}' is not part of any crate"
-        ));
-        fixture.fails("'FR-BRD-013' is enforced but has no enabled test");
+        let marked = format!("// req: FR-BRD-013 AC 1\n{source}");
+        for source in [source, &marked] {
+            fixture.repository.write(file, source);
+            fixture.fails(&format!("the test '{name}' never runs: '{file}' "));
+            fixture.fails("'FR-BRD-013' is enforced but has no enabled test");
+        }
     }
 }

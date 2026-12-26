@@ -245,6 +245,13 @@ fn read_tests(repository: &Repository, items: &BTreeMap<&str, &Item>, trace: &mu
         let Some(source) = repository.text(path) else {
             continue;
         };
+        if let Some(reason) = never_run.get(path) {
+            for name in markers::test_names(&source, language) {
+                trace.violations.push(format!(
+                    "traceability: the test '{name}' never runs: '{path}' {reason}"
+                ));
+            }
+        }
         for found in markers::scan(&source, language) {
             let place = format!("{path}:{}", found.line);
             let Ok((marker, suite)) = found.parsed else {
@@ -252,10 +259,7 @@ fn read_tests(repository: &Repository, items: &BTreeMap<&str, &Item>, trace: &mu
                 continue;
             };
             check_names(&place, &marker, items, &mut trace.violations);
-            if let Some(reason) = never_run.get(path) {
-                trace.violations.push(format!(
-                    "traceability: '{place}' has a marker, but '{path}' {reason}"
-                ));
+            if never_run.contains_key(path) {
                 continue;
             }
             let Some(test) = found.test else {

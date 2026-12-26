@@ -123,8 +123,24 @@ pub struct Test {
 
 /// First and last line from which comments belong to a test.
 struct Definition {
+    /// The function name in Rust, the title in the office tests.
+    name: String,
     start: usize,
     test: Test,
+}
+
+fn definitions(tokens: &[Token], language: Language) -> Vec<Definition> {
+    match language {
+        Language::Rust => rust_tests(tokens),
+        Language::TypeScript => office_tests(tokens),
+    }
+}
+
+pub fn test_names(source: &str, language: Language) -> Vec<String> {
+    definitions(&lex(source, language), language)
+        .into_iter()
+        .map(|definition| definition.name)
+        .collect()
 }
 
 pub fn scan(source: &str, language: Language) -> Vec<Found> {
@@ -140,10 +156,6 @@ pub fn scan(source: &str, language: Language) -> Vec<Found> {
         let text = lines.get(line.checked_sub(1)?)?.trim().strip_prefix("//")?;
         (!quoted.contains(&line)).then(|| text.trim_start_matches(['/', '!']))
     };
-    let definitions = match language {
-        Language::Rust => rust_tests(&tokens),
-        Language::TypeScript => office_tests(&tokens),
-    };
     let mut found: Vec<Found> = (1..=lines.len())
         .filter_map(|line| {
             let parsed = parse(comment(line)?)?;
@@ -154,7 +166,7 @@ pub fn scan(source: &str, language: Language) -> Vec<Found> {
             })
         })
         .collect();
-    for definition in definitions {
+    for definition in definitions(&tokens, language) {
         let mut first = definition.start;
         while comment(first - 1).is_some_and(|text| !is_disabled_code(text)) {
             first -= 1;
@@ -281,6 +293,7 @@ fn rust_tests(tokens: &[Token]) -> Vec<Definition> {
         if tokens[index].is("fuzz_target") && tokens.get(index + 1).is_some_and(|t| t.is("!")) {
             let line = tokens[index].line;
             found.push(Definition {
+                name: tokens[index].text.clone(),
                 start: line,
                 test: Test {
                     line,
@@ -305,11 +318,10 @@ fn rust_tests(tokens: &[Token]) -> Vec<Definition> {
         if index == start {
             index += 1;
         } else if test {
-            let line = tokens[index..]
-                .iter()
-                .find(|t| t.is("fn"))
-                .map_or(tokens[start].line, |t| t.line);
+            let function = tokens[index..].windows(2).find(|pair| pair[0].is("fn"));
+            let line = function.map_or(tokens[start].line, |pair| pair[0].line);
             found.push(Definition {
+                name: function.map_or_else(String::new, |pair| pair[1].text.clone()),
                 start: tokens[start].line,
                 test: Test {
                     line,
@@ -323,6 +335,7 @@ fn rust_tests(tokens: &[Token]) -> Vec<Definition> {
 
 /// A `test`, `it`, or `describe` call: the tokens it spans, and whether it is skipped.
 struct Block {
+    title: String,
     first: usize,
     last: usize,
     is_test: bool,
@@ -420,6 +433,10 @@ fn office_tests(tokens: &[Token]) -> Vec<Definition> {
                 })
         });
         blocks.push(Block {
+            title: arguments
+                .first()
+                .and_then(|a| a.first())
+                .map_or_else(String::new, |t| t.text.clone()),
             first,
             last,
             is_test: !has("describe") && !root.text.ends_with("describe"),
@@ -447,6 +464,7 @@ fn office_tests(tokens: &[Token]) -> Vec<Definition> {
                     .iter()
                     .any(|b| b.disabled && b.first <= block.first && block.first <= b.last);
             Definition {
+                name: block.title.clone(),
                 start: line,
                 test: Test { line, disabled },
             }

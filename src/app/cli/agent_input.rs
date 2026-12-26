@@ -31,7 +31,18 @@ pub struct LinkReport {
 /// PRD-04 10.12.4: parts from number 2, or why there are none.
 pub fn split(text: &str) -> Option<SplitReport> {
     let split: Split = serde_json::from_str(text).ok()?;
-    let complete = split.parts.is_empty() == split.cannot_split.is_some()
+    // `SplitPart` also reads the history, where an unknown field is kept out of the way.
+    let raw: serde_json::Value = serde_json::from_str(text).ok()?;
+    let known = raw.get("parts")?.as_array()?.iter().all(|part| {
+        let fields = part.as_object().into_iter().flatten();
+        fields
+            .map(|(name, _)| name.as_str())
+            .all(|name| ["index", "description", "reason", "after"].contains(&name))
+    });
+    let complete = known
+        && split.parts.is_empty() == split.cannot_split.is_some()
+        && split.criteria_count != Some(0)
+        && split.cannot_split.as_deref().map(str::trim) != Some("")
         && (split.cannot_split.is_none() || split.criteria_count.is_some())
         && split
             .parts

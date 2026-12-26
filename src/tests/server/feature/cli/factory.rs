@@ -140,3 +140,50 @@ fn refuses_a_time_limit_above_the_maximum_without_writing() {
     assert_eq!((exit, key(&value)), (1, "action-not-allowed"), "{value}");
     assert_eq!(files.map(|name| read(&fixture, name)), before);
 }
+
+#[test]
+fn refuses_a_part_without_a_slug_before_it_writes_the_split() {
+    let fixture = task_fixture();
+    let before = read(&fixture, "history.jsonl");
+
+    let (exit, value) = factory(
+        &fixture,
+        "split",
+        &SPLIT.replace("Perbaiki ekspor CSV", "***"),
+    );
+
+    assert_eq!((exit, key(&value)), (3, "slug-not-derivable"), "{value}");
+    assert_eq!(read(&fixture, "history.jsonl"), before);
+    let (exit, value) = factory(&fixture, "split", SPLIT);
+    assert_eq!((exit, key(&value)), (0, "task-split"), "{value}");
+}
+
+#[test]
+fn refuses_input_that_says_more_or_less_than_its_schema() {
+    let fixture = task_fixture();
+    put(&fixture, "intent.md", &approved(&intent()));
+    let before = data(&fixture);
+
+    for (action, input) in [
+        (
+            "split",
+            SPLIT.replace("\"index\":2,", "\"index\":2,\"more\":1,"),
+        ),
+        (
+            "split",
+            r#"{"parts":[],"cannotSplit":" ","criteriaCount":14}"#.to_owned(),
+        ),
+        (
+            "split",
+            r#"{"parts":[],"cannotSplit":"x","criteriaCount":0}"#.to_owned(),
+        ),
+        (
+            "time-limit",
+            r#"{"limit":"90m","reason":"x","more":1}"#.to_owned(),
+        ),
+    ] {
+        let (exit, value) = factory(&fixture, action, &input);
+        assert_eq!((exit, key(&value)), (2, "usage"), "{input}: {value}");
+    }
+    assert_eq!(data(&fixture), before);
+}

@@ -165,6 +165,10 @@ impl ArganiHome {
         parts: &[SplitPart],
     ) -> Result<Vec<SplitPart>> {
         split_order(origin, parts)?;
+        // Before the history records them: a part without a slug could never be created.
+        for part in parts {
+            slug(&part.description)?;
+        }
         let existing = existing_parts(&self.task_folders(project)?, origin);
         let largest = existing
             .iter()

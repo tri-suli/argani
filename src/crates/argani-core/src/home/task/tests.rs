@@ -645,6 +645,20 @@ fn never_lets_a_new_prefix_race_the_first_task() {
     }
 }
 
+// The order in which FR-BRD-004 AC 3 refuses nothing: no task exists yet, so both succeed.
+#[test]
+fn gives_the_first_task_the_prefix_that_was_changed_before_it() -> Result<()> {
+    let (_folder, home, directory) = web();
+    let changes = json!({"prefix": "WBS"}).as_object().cloned().unwrap();
+
+    home.update_project(&locks(&home), &holder(), "web", changes)?;
+    let task = create(&home, &directory, "a")?;
+
+    assert_eq!(home.project("web")?.prefix, "WBS");
+    assert_eq!(task.code.prefix, "WBS");
+    Ok(())
+}
+
 #[test]
 fn reports_what_stops_a_creation() -> Result<()> {
     let (folder, home, directory) = web();

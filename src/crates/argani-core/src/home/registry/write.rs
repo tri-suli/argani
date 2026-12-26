@@ -13,11 +13,11 @@ use serde_json::{Map, Value, json};
 
 use super::resolve::{comparable, comparable_text, real_path};
 use super::unreadable;
-use crate::home::ArganiHome;
 use crate::home::config::{self, PROJECT_SCHEMA_VERSION, Project, Unreadable};
 use crate::home::error::{Error, RegistryProblem, Result, at, utf8};
 use crate::home::names::{PROJECT_NAME_PATTERN, is_prefix, is_project_name};
 use crate::home::violation::Violation;
+use crate::home::{ArganiHome, HomeState};
 use crate::ledger;
 
 /// Keys that an update never changes (FR-BRD-002).
@@ -42,7 +42,14 @@ impl ArganiHome {
         if let Some(key) = decided {
             return Err(self.not_allowed_here(name, key));
         }
-        if !is_project_name(name) || !self.project_file(name).exists() {
+        // Read before the mode is chosen, so that a damaged file gives its own reason.
+        let registered_name = is_project_name(name)
+            && match self.project(name) {
+                Ok(_) => true,
+                Err(Error::ProjectNotRegistered { .. }) => false,
+                Err(error) => return Err(error),
+            };
+        if !registered_name {
             let prefix = settings.remove("prefix");
             let prefix = prefix.as_ref().and_then(Value::as_str).unwrap_or_default();
             return self.register_project(locks, holder, name, prefix, directory, settings);
@@ -55,9 +62,9 @@ impl ArganiHome {
         if registered {
             return self.update_project(locks, holder, name, settings);
         }
-        // Adding a directory changes no other key.
-        if let Some(key) = settings.keys().next() {
-            return Err(self.not_allowed_here(name, key));
+        // Adding a directory changes no other key: full answers mean a new project (FR-UXF-002).
+        if !settings.is_empty() {
+            return Err(self.name_taken(name));
         }
         self.add_directory(locks, holder, name, directory)
     }
@@ -78,14 +85,27 @@ impl ArganiHome {
             let violation = Violation::new("name", problem).with("pattern", PROJECT_NAME_PATTERN);
             return Err(self.invalid_project(name, vec![violation]));
         }
+        // A refused registration creates nothing (FR-BRD-002): judged before the home is made.
+        if self.check()? != HomeState::Current {
+            self.judge_new(name, prefix, directory, settings.clone())?;
+        }
         self.ensure()?;
         let _registry = locks.acquire(&Lock::Registry, holder)?;
+        // Judged again, now that no other writer can come between.
+        let (project, content) = self.judge_new(name, prefix, directory, settings)?;
+        self.store(name, project, &content)
+    }
+
+    /// The `project.json` of a new project, when the registry takes it. Writes nothing.
+    fn judge_new(
+        &self,
+        name: &str,
+        prefix: &str,
+        directory: &Path,
+        settings: Map<String, Value>,
+    ) -> Result<(Project, String)> {
         if self.project_file(name).exists() {
-            let problem = key::PROJECT_CONFIG_INVALID_PROBLEM_USED_BY_PROJECT;
-            let violation = Violation::new("name", problem)
-                .with("value", name)
-                .with("project", name);
-            return Err(self.invalid_project(name, vec![violation]));
+            return Err(self.name_taken(name));
         }
         if self.project_folder(name).join("tasks").exists() {
             let problem = RegistryProblem::ProjectWithoutFile(name.to_owned());
@@ -101,7 +121,7 @@ impl ArganiHome {
         ] {
             document.insert(key.to_owned(), value);
         }
-        self.save(name, document)
+        self.judge(name, document)
     }
 
     /// Adds `directory` to the paths of a project; no other key changes.
@@ -180,6 +200,23 @@ impl ArganiHome {
             .map(str::to_owned))
     }
 
+    /// While a project cannot be read, nobody knows which directories and prefix it holds.
+    fn all_readable(&self) -> Result<()> {
+        let damaged = self.projects()?.into_iter().find_map(|entry| {
+            let reason = entry.project.err()?;
+            Some(unreadable(entry.folder, entry.file, reason))
+        });
+        damaged.map_or(Ok(()), Err)
+    }
+
+    fn name_taken(&self, name: &str) -> Error {
+        let problem = key::PROJECT_CONFIG_INVALID_PROBLEM_USED_BY_PROJECT;
+        let violation = Violation::new("name", problem)
+            .with("value", name)
+            .with("project", name);
+        self.invalid_project(name, vec![violation])
+    }
+
     fn not_allowed_here(&self, name: &str, key: &str) -> Error {
         let problem = key::PROJECT_CONFIG_INVALID_PROBLEM_NOT_ALLOWED_HERE;
         let violation = Violation::new(key, problem).with("value", key);
@@ -190,7 +227,12 @@ impl ArganiHome {
         Error::ConfigInvalid {
             unreadable: false,
             project: name.to_owned(),
-            file: self.project_file(name),
+            // A name that cannot be used names no file.
+            file: if is_project_name(name) {
+                self.project_file(name)
+            } else {
+                self.projects_folder()
+            },
             violations,
         }
     }
@@ -219,6 +261,12 @@ impl ArganiHome {
     /// The real path of `directory` in NFC, which no other project has registered.
     fn unclaimed_directory(&self, name: &str, directory: &Path) -> Result<String> {
         let real = directory.canonicalize().map_err(at(directory))?;
+        if !real.is_dir() {
+            let problem = key::PROJECT_CONFIG_INVALID_PROBLEM_MISSING_DIRECTORY;
+            let violation = Violation::new("paths", problem).with("directory", real.display());
+            return Err(self.invalid_project(name, vec![violation]));
+        }
+        self.all_readable()?;
         let text = utf8(&real)?;
         let wanted = comparable_text(&text, PATHS_IGNORE_CASE);
         let others: Vec<String> = self
@@ -246,6 +294,7 @@ impl ArganiHome {
         let Some(old) = old.filter(|old| *old != new).and_then(Value::as_str) else {
             return Ok(());
         };
+        self.all_readable()?;
         let tasks = super::folder_names(&self.project_folder(name).join("tasks"))?;
         let numbered = ledger::read(self)?
             .task_numbers()
@@ -260,6 +309,20 @@ impl ArganiHome {
 
     /// Validates the whole document and writes it. The caller holds the registry lock.
     fn save(&self, name: &str, document: Map<String, Value>) -> Result<Project> {
+        let (project, content) = self.judge(name, document)?;
+        self.store(name, project, &content)
+    }
+
+    fn store(&self, name: &str, project: Project, content: &str) -> Result<Project> {
+        let path = self.project_file(name);
+        file::create_directory(&self.project_folder(name))
+            .and_then(|()| file::write_atomic(&path, content.as_bytes(), true))
+            .map_err(at(&path))
+            .map(|()| project)
+    }
+
+    /// The project that `document` describes and its file content. Writes nothing.
+    fn judge(&self, name: &str, document: Map<String, Value>) -> Result<(Project, String)> {
         let path = self.project_file(name);
         let mut content = Value::Object(document).to_string();
         content.push('\n');
@@ -289,11 +352,7 @@ impl ArganiHome {
             if !violations.is_empty() {
                 return Err(self.invalid_project(name, violations));
             }
-            let folder = self.project_folder(name);
-            file::create_directory(&folder)
-                .and_then(|()| file::write_atomic(&path, content.as_bytes(), true))
-                .map_err(at(&path))
-                .map(|()| project)
+            Ok((project, content))
         })
     }
 }

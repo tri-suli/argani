@@ -222,8 +222,10 @@ fn reports_a_home_that_cannot_be_completed() {
 
     assert!(refused(home.ensure()));
     assert!(refused(home.ensure_before_runtime_files()));
-    let directory = folder.path().to_owned();
-    let settings = Map::new();
+    let directory = folder.path().join("web");
+    fs::create_dir(&directory).unwrap();
+    // Settings that are taken: a refused registration never gets as far as the home.
+    let settings = changes(json!({"verifyCommand": "none"}));
     let register = home.register_project(
         &locks_(&home),
         &holder(),

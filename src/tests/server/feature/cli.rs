@@ -1007,7 +1007,8 @@ fn sends_no_control_character_of_a_value_to_the_terminal() {
 
     assert_eq!(code(&output), 3);
     let shown = text(&output.stdout);
-    assert!(!shown.contains('\u{1b}'), "{shown:?}");
+    let control = |c: char| c.is_control() && c != '\n';
+    assert!(!shown.contains(control), "{shown:?}");
     assert_eq!(shown.lines().count(), 2, "{shown:?}");
 }
 

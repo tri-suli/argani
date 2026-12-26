@@ -407,4 +407,12 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::DisplayVersion);
         assert_eq!(error.to_string(), format!("argani {VERSION}\n"));
     }
+
+    #[test]
+    fn takes_a_word_that_names_the_argani_home_as_a_path() {
+        let home = std::path::Path::new("/data/argani");
+
+        assert!(is_path("--dir=/data/argani/x", home));
+        assert!(!is_path("intent.md", home));
+    }
 }

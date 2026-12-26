@@ -422,6 +422,22 @@ fn gives_nothing_while_the_task_folders_are_others_than_it_read() -> Result<()> 
 }
 
 #[test]
+fn takes_a_link_that_leads_to_itself_for_nothing() {
+    let (_folder, home, directory) = web();
+    create(&home, &directory, "First");
+    for folder in [home.projects_folder(), home.tasks_folder("web")] {
+        symlink("02-loop", folder.join("02-loop")).unwrap();
+    }
+
+    refreshed(&home).unwrap();
+
+    let found: Vec<_> = read(&home).unwrap().into_iter().map(|t| t.folder).collect();
+    assert_eq!(found, [Some("01-first".to_owned())]);
+    assert_eq!(home.projects().unwrap().len(), 1);
+    assert_eq!(home.task_folders("web").unwrap().len(), 1);
+}
+
+#[test]
 fn takes_a_busy_database_for_no_damage() {
     let damaged = |code| {
         let error = rusqlite::ffi::Error::new(code);

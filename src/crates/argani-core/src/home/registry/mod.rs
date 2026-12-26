@@ -162,7 +162,7 @@ fn unreadable(project: String, file: PathBuf, reason: Unreadable) -> Error {
 }
 
 /// Names of the folders in `folder` that do not start with a dot, sorted; none when `folder` is
-/// not there.
+/// not there. A link that leads nowhere, to itself included, is not there.
 pub(super) fn folder_names(folder: &Path) -> Result<Vec<String>> {
     let entries: io::Result<Vec<_>> = fs::read_dir(folder).and_then(Iterator::collect);
     let entries = match entries {
@@ -175,7 +175,12 @@ pub(super) fn folder_names(folder: &Path) -> Result<Vec<String>> {
         // One that cannot be examined stays, so that what is in it is reported and not hidden.
         .filter(|entry| {
             fs::metadata(entry.path()).map_or_else(
-                |error| error.kind() != io::ErrorKind::NotFound,
+                |error| match error.kind() {
+                    io::ErrorKind::NotFound => false,
+                    io::ErrorKind::PermissionDenied => true,
+                    // A link that goes in a circle.
+                    _ => !entry.file_type().is_ok_and(|kind| kind.is_symlink()),
+                },
                 |found| found.is_dir(),
             )
         })

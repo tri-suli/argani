@@ -97,6 +97,9 @@ fn takes_the_task_by_slug_in_a_named_directory() {
         assert!(exit <= 1, "{value}");
         assert!(message(&value).contains("WEB-12"), "{value}");
     }
+    // `~web` is not under the home of the user.
+    let (_, value) = command(&fixture, "cancel contact in ~web");
+    assert!(!message(&value).contains("WEB-12"), "{value}");
 }
 
 #[test]

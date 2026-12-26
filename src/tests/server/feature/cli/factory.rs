@@ -181,6 +181,11 @@ fn refuses_input_that_says_more_or_less_than_its_schema() {
             "time-limit",
             r#"{"limit":"90m","reason":"x","more":1}"#.to_owned(),
         ),
+        // Two parts that would share a folder name.
+        (
+            "split",
+            report(&[(2, "Ekspor data!", None), (3, "Ekspor data?", None)]),
+        ),
     ] {
         let (exit, value) = factory(&fixture, action, &input);
         assert_eq!((exit, key(&value)), (2, "usage"), "{input}: {value}");

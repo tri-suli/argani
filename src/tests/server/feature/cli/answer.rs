@@ -116,6 +116,12 @@ fn takes_the_marker_of_the_first_question_for_every_reason() {
 }
 
 #[test]
+fn drops_no_text_before_the_first_marker_of_several_questions() {
+    let fixture = waiting("agent-question", &format!("{QUESTION}\n{QUESTION}"));
+    refused(&fixture, "halo Q1: a Q2: b");
+}
+
+#[test]
 fn names_the_problem_and_never_repeats_the_answer() {
     let fixture = waiting("review-rounds-used-up", "- problem");
     let long = format!("DONE \"{}\"", "secret ".repeat(100_000));
@@ -194,10 +200,14 @@ fn keeps_an_answer_of_another_visit_out_of_the_open_one() {
     let fixture = waiting("agent-failed", "- x");
     let before = data(&fixture);
 
-    let (exit, value) = answer(&fixture, "V2 RETRY");
-
-    assert_eq!((exit, key(&value)), (1, "task-not-waiting"), "{value}");
+    // An answer of another visit is not judged, valid or not.
+    for text in ["V2 RETRY", "V2 MAYBE"] {
+        let (exit, value) = answer(&fixture, text);
+        assert_eq!((exit, key(&value)), (1, "task-not-waiting"), "{value}");
+    }
     assert_eq!(data(&fixture), before);
+    // `+1` is no number, so this names no visit and is no answer.
+    refused(&fixture, "V+1 RETRY");
     assert!(recorded(&fixture, "V1 RETRY").contains("Answer: RETRY"));
 }
 

@@ -114,3 +114,20 @@ fn reports_one_failure_of_a_call_once() {
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
     assert_eq!(fixture.named("hook-error").len(), 1);
 }
+
+#[test]
+fn names_the_task_of_the_input_in_a_hook_error() {
+    let fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, None, &[])]);
+    set_mode(&fixture.claim_file(), 0o000);
+
+    stop_with(&fixture, "a", "Round: 1");
+
+    set_mode(&fixture.claim_file(), 0o600);
+    let errors = fixture.named("hook-error");
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        (&errors[0]["project"], &errors[0]["task"]),
+        (&json!("web"), &json!("WEB-12"))
+    );
+}

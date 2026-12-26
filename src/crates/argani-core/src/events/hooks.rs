@@ -236,7 +236,7 @@ fn input_value<'a>(input: &'a str, key: &str) -> Option<&'a str> {
 
 /// The task whose folder the input of an agent names. The folder must be there, so that no
 /// other text of the input reaches the event log as a project.
-fn input_task(home: &ArganiHome, input: &str) -> Option<EventTask> {
+pub fn input_task(home: &ArganiHome, input: &str) -> Option<EventTask> {
     let folder = Path::new(input_value(input, "Task folder")?);
     // Any file below the folder tells which task it is.
     let file = folder.join("request.md").display().to_string();

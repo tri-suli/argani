@@ -5,14 +5,16 @@ pub mod events;
 mod input;
 mod output;
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::io::{Read, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::SystemTime;
 
-use argani_core::events::{EventTask, Part, record_hook_error, record_session_activity};
+use argani_core::events::{
+    EventTask, Part, input_task, record_hook_error, record_session_activity,
+};
 use argani_core::home::ArganiHome;
 use argani_platform::clock;
 
@@ -32,6 +34,8 @@ pub struct Context {
     /// The launcher of this package, `native/argani` next to `native/<target>/argani`.
     pub launcher: Option<PathBuf>,
     pub now: SystemTime,
+    /// The task that the input of the agent names, once it is read.
+    task: OnceCell<EventTask>,
     /// The failures that this call has told of.
     reported: RefCell<Vec<String>>,
 }
@@ -56,6 +60,7 @@ impl Context {
             user_home,
             launcher,
             now: clock::now(),
+            task: OnceCell::new(),
             reported: RefCell::default(),
         }
     }
@@ -85,12 +90,20 @@ impl Context {
         self.report(session, task, part, message);
     }
 
+    /// Names the task of later `hook-error` events (PRD-06 section 10.6).
+    pub fn name_task(&self, input: &str) {
+        if let Some(task) = self.home.as_ref().and_then(|home| input_task(home, input)) {
+            let _ = self.task.set(task);
+        }
+    }
+
     /// One line on standard error, and a `hook-error` event where one can be written.
     fn report(&self, session: Option<&str>, task: Option<&EventTask>, part: Part, message: &str) {
         if self.reported.borrow().iter().any(|told| told == message) {
             return;
         }
         self.reported.borrow_mut().push(message.to_owned());
+        let task = task.or_else(|| self.task.get());
         let unlogged = self.home.as_ref().is_some_and(|home| {
             self.event != SESSION_START
                 && record_hook_error(home, self.now, session, task, self.event, part, message)

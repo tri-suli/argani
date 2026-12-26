@@ -22,10 +22,14 @@ pub fn handle(context: &Context, raw: &str) -> Option<String> {
         let Some(path) = input.transcript() else {
             return unknown;
         };
-        read_transcript(Path::new(path)).unwrap_or_else(|_| {
+        let found = read_transcript(Path::new(path)).unwrap_or_else(|_| {
             context.failed(event.session, None, "the agent transcript cannot be read");
             unknown
-        })
+        });
+        if let Some(input) = &found.input {
+            context.name_task(input);
+        }
+        found
     };
     context.record(event.session, |home| {
         record_agent_stop(home, context.now, &event, end)

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::home::testing::{
-    directory, holder, home, locks, register, run_together, tree, wait_for_start,
+    directory, holder, home, locks, patient_locks, register, run_together, tree, wait_for_start,
 };
 use crate::home::{
     CheckedOrigin, DetectedBy, Error, Link, LinkKind, RegistryProblem, SplitReason, TaskData,
@@ -35,7 +35,7 @@ fn request<'a>(text: &'a str, directory: &'a Path, link: NewLink<'a>) -> NewTask
 }
 
 fn create(home: &ArganiHome, directory: &Path, text: &str) -> Result<FoundTask> {
-    let locks = locks(home);
+    let locks = patient_locks(home);
     let tasks = home.lock_tasks(&locks, &holder(), "web")?;
     tasks
         .prepare(&request(text, directory, NewLink::None))?

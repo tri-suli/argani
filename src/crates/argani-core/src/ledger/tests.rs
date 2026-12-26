@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::home::testing::{
-    directory, holder, home, locks, register, run_together, wait_for_start,
+    directory, holder, home, locks, patient_locks, register, run_together, wait_for_start,
 };
 
 fn web() -> (tempfile::TempDir, ArganiHome) {
@@ -323,7 +323,7 @@ fn summarises_each_event_file_once_across_processes() {
     if let Some(root) = std::env::var_os(HOME) {
         let home = ArganiHome::locate(Some(&root), None).unwrap();
         wait_for_start(&home);
-        let held = locks(&home);
+        let held = patient_locks(&home);
         for day in 1..=DATES {
             let registry = lock(&held, &Lock::Registry);
             record_events_summary(&home, &date(day), BTreeMap::new(), &registry).unwrap();

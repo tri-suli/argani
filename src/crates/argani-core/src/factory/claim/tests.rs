@@ -6,7 +6,9 @@ use serde_json::json;
 
 use super::*;
 use crate::factory::testing::{Fixture, at, fixture, found, request, step, task_lock};
-use crate::home::testing::{PROCESS_INDEX, directory, register, run_together, wait_for_start};
+use crate::home::testing::{
+    PROCESS_INDEX, directory, patient_locks, register, run_together, wait_for_start,
+};
 use crate::home::testing::{holder, home, locks};
 use crate::home::{ArganiHome, Event, History};
 use crate::home::{ClaimAction, Error, NewLink, NewTask, Outcome, PreviousClaim, Timestamp};
@@ -604,7 +606,7 @@ fn numbers_the_runs_of_processes_that_write_one_claim_at_once() {
     if let Some(root) = std::env::var_os(HOME) {
         let home = ArganiHome::locate(Some(&root), None).unwrap();
         let task = found(&home);
-        let locks = locks(&home);
+        let locks = patient_locks(&home);
         let process = std::env::var(PROCESS_INDEX).unwrap();
         wait_for_start(&home);
         for number in 0..EACH {

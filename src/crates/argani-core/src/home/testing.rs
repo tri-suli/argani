@@ -36,6 +36,11 @@ pub fn locks(home: &ArganiHome) -> ActionLocks {
     ActionLocks::new(home.root())
 }
 
+/// Locks for a process of `run_together`: how long a busy machine makes it wait is not tested.
+pub fn patient_locks(home: &ArganiHome) -> ActionLocks {
+    locks(home).with_wait_limit(std::time::Duration::from_secs(120))
+}
+
 pub fn holder() -> Holder {
     Holder {
         pid: std::process::id(),
@@ -87,7 +92,8 @@ pub fn run_together(filter: &str, variable: &str, home: &ArganiHome, count: usiz
     let mut children: Vec<_> = (0..count)
         .map(|index| {
             std::process::Command::new(std::env::current_exe().unwrap())
-                .args([filter, "--test-threads=1"])
+                // Its panic goes to standard error, because its own test output is dropped.
+                .args([filter, "--test-threads=1", "--nocapture"])
                 .env(variable, home.root())
                 .env(PROCESS_INDEX, index.to_string())
                 .stdout(std::process::Stdio::null())

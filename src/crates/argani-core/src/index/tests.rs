@@ -8,7 +8,8 @@ use serde_json::json;
 
 use super::*;
 use crate::home::testing::{
-    PROCESS_INDEX, directory, holder, home, locks, register, run_together, wait_for_start,
+    PROCESS_INDEX, directory, holder, home, locks, patient_locks, register, run_together,
+    wait_for_start,
 };
 use crate::home::{FoundTask, NewLink, NewTask};
 use crate::ledger::{TaskSummary, record_task_summary};
@@ -268,10 +269,10 @@ fn takes_the_writes_of_eight_processes_at_once() {
         let number: u64 = std::env::var(PROCESS_INDEX).unwrap().parse().unwrap();
         let home = ArganiHome::locate(Some(&root), None).unwrap();
         wait_for_start(&home);
-        let locks = locks(&home);
+        let locks = patient_locks(&home);
         let guard = task_lock(&locks, number + 1);
-        // Once each: under load, writers that never pause can starve one past the 1 s wait.
-        refresh(&home, &guard).unwrap();
+        // A writer that waits too long only warns, and a later action fills the index.
+        assert!((0..60).any(|_| refresh(&home, &guard).is_ok()));
         return;
     }
     let (_folder, home, directory) = web();

@@ -9,6 +9,7 @@ runtime = [
     "httparse",
     "ignore",
     "jiff",
+    "mimalloc",
     "pulldown-cmark",
     "rusqlite",
     "rust-embed",

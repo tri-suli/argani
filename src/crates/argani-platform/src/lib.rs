@@ -46,3 +46,8 @@ fn completed(operation: Operation, path: &Path) {
     #[cfg(debug_assertions)]
     test_interface::completed(operation, path);
 }
+
+/// Used by every binary that links this crate.
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;

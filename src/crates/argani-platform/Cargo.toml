@@ -25,5 +25,9 @@ serde_json = { version = "1.0", default-features = false, features = ["std"] }
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", features = ["fs", "process"] }
 
+# The allocator of musl is slow, most of all with several threads.
+[target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
+mimalloc = { version = "3.7", default-features = false }
+
 [dev-dependencies]
 tempfile = "3.27"

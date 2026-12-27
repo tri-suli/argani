@@ -351,6 +351,12 @@ mod tests {
                 let example = example.split_once(&fence).unwrap().0;
                 let (markdown, html) = example.split_once("\n.\n").unwrap();
                 let document = Document::read(&format!("{markdown}\n"));
+                for line in &document.lines {
+                    assert!(!line.code || line.heading.is_none(), "{name}: {markdown}");
+                }
+                for block in &document.blocks {
+                    assert!(document.lines[block.line - 1].code, "{name}: {markdown}");
+                }
                 let headings = document.lines.iter().filter_map(|line| line.heading);
                 let blocks = document.blocks.iter().map(|block| block.content.clone());
                 assert_eq!(

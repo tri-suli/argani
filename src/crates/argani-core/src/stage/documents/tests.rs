@@ -183,9 +183,14 @@ fn a_task_in_review_keeps_its_stage_when_the_limits_and_reasons_change() {
     assert_eq!(before, Stage::NeedsReview { round: 1 });
     let after = derive(Some(&folder.0), Some(&project_with(r#","acLimit":1"#)));
     assert_eq!(after, before);
-    // A checklist that the round was not opened with.
-    let checklists = format!(r#"{added},"checklists":["ux"]"#);
-    let after = derive(Some(&folder.0), Some(&project_with(&checklists)));
+    // A checklist that the round was not opened with: the complete round stays complete.
+    let folder = Folder::built(&[]).reviewed(1, "PASS", "PASS");
+    let before = folder.stage();
+    assert_eq!(before.name(), "needs-decision");
+    let after = derive(
+        Some(&folder.0),
+        Some(&project_with(r#","checklists":["ux"]"#)),
+    );
     assert_eq!(after, before);
 }
 

@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use argani_core::actions::{
-    Actions, Answer as Reply, AnswerProblem, Error, LinkChange, Refusal, Reply as Said, Target, Via,
+    Actions, Answer as Reply, AnswerProblem, Error, LinkChange, Refusal, Reply as Said, Target,
+    Via, cancel_reason,
 };
 use argani_core::home::{self, FoundTask, TaskCode, TaskData};
 use argani_core::stage::Stage;
@@ -206,9 +207,7 @@ fn invalid(call: &Call, question: u32, problem: AnswerProblem, asked: &Asked) ->
 /// first one.
 fn cancelled(call: &Call, task: &FoundTask) -> Answer {
     let none = label(call.language, key::TASK_CANCELLED_REASON_NONE, &[]);
-    let file = std::fs::read_to_string(task.folder.join("cancel.md")).unwrap_or_default();
-    let reason = file.lines().find_map(|line| line.strip_prefix("Reason: "));
-    let shown = reason.map_or_else(|| none.unwrap_or_default(), str::to_owned);
+    let shown = cancel_reason(task).or(none).unwrap_or_default();
     let about = About::new(task);
     let values = about.values(&[("reason", &shown)]);
     success(call, key::TASK_CANCELLED, &values)

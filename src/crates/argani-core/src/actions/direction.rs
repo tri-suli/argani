@@ -158,6 +158,13 @@ pub(super) fn cancellation(
     }
 }
 
+/// The reason that `cancel.md` of the task gives.
+pub fn cancel_reason(task: &FoundTask) -> Option<String> {
+    let content = std::fs::read_to_string(task.folder.join("cancel.md")).ok()?;
+    let reason = |line: &str| line.strip_prefix("Reason: ").map(str::to_owned);
+    content.lines().find_map(reason)
+}
+
 /// The review of the human of `round`, its note folded into one finding.
 pub(super) fn human_review(round: u32, note: &str) -> Write {
     let note = one_line(note).unwrap_or_default();

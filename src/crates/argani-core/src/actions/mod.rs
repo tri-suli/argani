@@ -19,7 +19,7 @@ mod waiting;
 #[cfg(test)]
 mod walk;
 
-pub use direction::{Target, Via};
+pub use direction::{Target, Via, cancel_reason};
 pub use framework::{Actions, Error, Refusal, Result};
 pub use journal::Pending;
 pub use links::{LinkChange, LinkReport};

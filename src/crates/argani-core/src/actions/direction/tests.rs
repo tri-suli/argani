@@ -7,6 +7,7 @@ use super::*;
 use crate::actions::{Error, Refusal};
 use crate::home::Event;
 use crate::home::testing::holder;
+use crate::ledger::TaskSummary;
 use crate::snapshot::{self, Marker, Status};
 use crate::stage::tests::{ANSWERED, Folder, decision, handover, returned, review, visit as entry};
 use crate::stage::{Column, Finding, TaskProblem, Waiting};
@@ -744,10 +745,25 @@ fn reports_the_target_and_the_number_of_the_revision_that_it_made() {
     }
 }
 
-/// The task in Build, with its snapshot.
+/// The task in Build, with its snapshot and the summary that every created task has.
 fn building() -> Fixture {
     let task = fixture(Folder::spec_approved());
     snapshot_of(&task, "WEB-1");
+    let summary = TaskSummary {
+        code: "WEB-1".to_owned(),
+        project: "web".to_owned(),
+        title: task.task.title.clone(),
+        column: Column::Intake.name().to_owned(),
+        created_at: "2026-12-01T10:00:00.000Z".to_owned(),
+        done_at: None,
+        cancelled: false,
+        continues: None,
+    };
+    let actions = task.actions();
+    let project = "web".to_owned();
+    let lock = actions.acquire(&Lock::Project { project }).unwrap();
+    crate::ledger::record_created(&task.home, &summary, &lock).unwrap();
+    drop(lock);
     task
 }
 

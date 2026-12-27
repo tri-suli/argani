@@ -312,6 +312,8 @@ fn has_no_empty_task_json_when_the_power_fails() {
         let project = home.project_folder("web").join("project.json");
         whole(&project);
         whole(&home.board_file());
+        whole(&home.root().join("home.json"));
+        let ledger = crate::ledger::read(&home).unwrap().entries;
         for task in home.task_folders("web").unwrap_or_default() {
             assert_eq!(
                 fs::read_to_string(task.path.join("request.md")).unwrap(),
@@ -319,6 +321,8 @@ fn has_no_empty_task_json_when_the_power_fails() {
             );
             assert!(task.path.join("task.json").is_file(), "{operation}");
             whole(&task.path.join("task.json"));
+            let numbered = |entry: &_| matches!(entry, crate::ledger::Entry::TaskNumber { .. });
+            assert!(ledger.iter().any(numbered), "{operation}");
         }
         if project.is_file() {
             create(&home, &directory, "next").unwrap();

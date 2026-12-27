@@ -13,6 +13,7 @@ use super::super::testing::{
     Fixture, environment, finishes_in_child, fixture, found, in_child, now,
 };
 use super::super::waiting::Answer;
+use super::super::waiting::tests::{answer, rounds_used_up};
 use super::super::{LinkChange, Reply, SplitReport, Via, long::LongAction};
 
 use super::{Actions, AnswerProblem, Error, Refusal, Write};
@@ -256,6 +257,17 @@ fn run(action: &str, actions: &Actions<'_>, task: &FoundTask) -> super::Result<S
         "time-limit" => actions.change_time_limit(task, None, "45m", "more work"),
         "rework" => actions.rework(task, "Use one column"),
         "approve" => actions.approve(task, Target::Spec, None, &environment()),
+        "revise-spec" => actions
+            .revise(task, Target::Spec, "note", Via::Cli)
+            .map(|revised| revised.stage),
+        "revise-intent" => actions
+            .revise(task, Target::Intent, "note", Via::Cli)
+            .map(|revised| revised.stage),
+        "answer-note" => {
+            let note = answer(Reply::Note("Fix the form.".to_owned()));
+            actions.answer(task, &note, &environment())
+        }
+        "answer-cancel" => actions.answer(task, &answer(Reply::Cancel), &environment()),
         "link" => {
             let retype = LinkChange::Retype(LinkKind::FollowUp);
             actions
@@ -296,17 +308,22 @@ fn acts_in_a_child_process() {
     });
 }
 
+/// A specification that waits for its approval.
+fn spec_draft() -> Folder {
+    let approved = Folder::spec_approved();
+    let spec = String::from_utf8(approved.0.files["spec.md"].clone().unwrap()).unwrap();
+    let draft = spec.replace("Status: approved by argani on 2026-12-04", "Status: draft");
+    approved.with("spec.md", draft)
+}
+
 // req: FR-ARC-004 AC 2
 #[test]
 fn leaves_whole_files_after_a_stop_after_any_file_operation() {
-    let draft = String::from_utf8(Folder::spec_approved().0.files["spec.md"].clone().unwrap())
-        .unwrap()
-        .replace("Status: approved by argani on 2026-12-04", "Status: draft");
     stop_everywhere([
         ("cancel", Folder::built(&[])),
         ("rework", Folder::clean()),
         ("time-limit", Folder::spec_approved()),
-        ("approve", Folder::spec_approved().with("spec.md", draft)),
+        ("approve", spec_draft()),
         ("sync", Folder::second_round("CHANGES", "PASS")),
     ]);
 }
@@ -332,6 +349,10 @@ fn prepared(action: &str, folder: &Folder) -> Fixture {
             "splitReason": null, "after": [], "requestLanguage": null,
         });
         task.put("task.json", &data.to_string());
+    }
+    if action.starts_with("answer") {
+        // Opens the entry that is answered.
+        task.actions().sync(&task.task, None).unwrap();
     }
     task
 }
@@ -396,8 +417,8 @@ fn stop_everywhere<const N: usize>(cases: [(&str, Folder); N]) {
     }
 }
 
-/// The files of the Argani home that a person or a later action reads, by their path. Claims, events,
-/// locks, and the index are not synced: they can be lost without a loss of data.
+/// The files of the Argani home whose content is synced, by their path. Events, locks, and the index
+/// are not: they can be lost without a loss of data.
 fn durable_files(task: &Fixture) -> std::collections::BTreeMap<String, String> {
     let root = task.home.project("web").unwrap().paths[0].clone();
     let root = root.to_string_lossy().into_owned();
@@ -412,7 +433,6 @@ fn durable_files(task: &Fixture) -> std::collections::BTreeMap<String, String> {
         let first = path.split('/').next().unwrap_or_default();
         !["events", "locks", "tmp"].contains(&first)
             && !path.starts_with("index.db")
-            && !path.contains("/claims/")
             // Not visible yet, or set aside to be deleted.
             && !path.contains("/.")
             && !path.starts_with('.')
@@ -443,6 +463,11 @@ fn keeps_every_synced_file_whole_when_the_power_fails() {
         ("cancel", Folder::built(&[])),
         ("rework", Folder::clean()),
         ("time-limit", Folder::spec_approved()),
+        ("approve", spec_draft()),
+        ("revise-spec", Folder::built(&[])),
+        ("revise-intent", Folder::built(&[])),
+        ("answer-note", rounds_used_up()),
+        ("answer-cancel", rounds_used_up()),
         ("sync", Folder::second_round("CHANGES", "PASS")),
         ("link", Folder::spec_approved()),
         ("split", Folder::spec_approved()),
@@ -459,14 +484,22 @@ fn keeps_every_synced_file_whole_when_the_power_fails() {
             let actions = task.actions();
             let ended = lose_power_after(task.home.root(), operation, || {
                 run(action, &actions, &task.task).unwrap();
+                durable_files(&task)
             });
-            for (path, content) in durable_files(&task) {
+            let left = durable_files(&task);
+            for path in old.keys().filter(|path| new.contains_key(*path)) {
+                assert!(
+                    left.contains_key(path),
+                    "{action} after {operation}: {path}"
+                );
+            }
+            for (path, content) in &left {
                 let place = format!("{action} after {operation}: {path}: {content:?}");
-                let (before, after) = (old.get(&path), new.get(&path));
+                let (before, after) = (old.get(path), new.get(path));
                 if path.ends_with(".jsonl") {
                     let before = before.map_or("", String::as_str);
                     assert!(content.starts_with(before), "{place}");
-                    let lines = values(&content);
+                    let lines = values(content);
                     let all = values(after.map_or("", String::as_str));
                     assert!(all.starts_with(&lines), "{place}");
                     assert!(content.is_empty() || content.ends_with('\n'), "{place}");
@@ -475,15 +508,17 @@ fn keeps_every_synced_file_whole_when_the_power_fails() {
                     let marker = Marker::read(&task.home.project_folder("web"));
                     assert!(marker.is_ok_and(|marker| marker.is_some()), "{place}");
                 } else if path.ends_with(".json") {
-                    let found = values(&content);
+                    let found = values(content);
                     let whole = [before, after].into_iter().flatten();
                     let whole = whole.map(|text| values(text)).any(|text| text == found);
                     assert!(whole && !found.is_empty(), "{place}");
                 } else {
-                    assert!([before, after].contains(&Some(&content)), "{place}");
+                    assert!([before, after].contains(&Some(content)), "{place}");
                 }
             }
-            if ended.is_some() {
+            // Everything that a finished action wrote is synced.
+            if let Some(written) = ended {
+                assert_eq!(left, written, "{action}");
                 break;
             }
         }

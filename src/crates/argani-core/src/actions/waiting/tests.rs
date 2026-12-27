@@ -13,7 +13,7 @@ use crate::stage::tests::{
 };
 use crate::stage::{Finding, Stage, TaskProblem, Waiting};
 
-pub(super) fn answer(reply: Reply) -> Answer {
+pub(in crate::actions) fn answer(reply: Reply) -> Answer {
     Answer {
         visit: None,
         reply,
@@ -37,7 +37,7 @@ pub(super) fn waiting(folder: Folder) -> Fixture {
 }
 
 /// Round 2 of a fix, with a finding.
-pub(super) fn rounds_used_up() -> Folder {
+pub(in crate::actions) fn rounds_used_up() -> Folder {
     Folder::second_round("CHANGES", "PASS")
 }
 

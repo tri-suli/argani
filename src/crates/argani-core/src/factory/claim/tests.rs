@@ -989,12 +989,13 @@ fn keeps_an_unreadable_claim_when_the_history_cannot_take_the_note() {
     assert!(fixture.has_claim());
 }
 
-/// A claim, a run, and their end, each stopped after every one of its file operations: the claim
+/// A claim, a run, and their end, each stopped after every one of its file operations, also by a
+/// power failure: the claim
 /// file stays readable, no line of the history is cut or lost, and the same session can go on and
 /// end its claim.
 #[test]
 fn keeps_the_claim_and_the_history_whole_wherever_a_step_stops() {
-    use argani_platform::test_interface::stop_after;
+    use argani_platform::test_interface::{lose_power_after, stop_after};
 
     let act = |fixture: &Fixture, index: usize| {
         let lock = task_lock(&fixture.locks);
@@ -1015,13 +1016,21 @@ fn keeps_the_claim_and_the_history_whole_wherever_a_step_stops() {
             _ => claim.release(at(3), &session).unwrap(),
         }
     };
-    for index in 0..4 {
+    for (index, power_fails) in (0..8).map(|case| (case / 2, case % 2 == 1)) {
         let mut stops = 0;
         for operation in 1.. {
             let fixture = fixture();
             (0..index).for_each(|before| act(&fixture, before));
             let before = fixture.events();
-            let ended = stop_after(operation, || act(&fixture, index)).is_some();
+            let step = || {
+                act(&fixture, index);
+                fixture.events()
+            };
+            let ended = if power_fails {
+                lose_power_after(fixture.home.root(), operation, step)
+            } else {
+                stop_after(operation, step)
+            };
 
             let claim = fixture.home.read_claim("web", 1).unwrap();
             assert!(
@@ -1038,7 +1047,8 @@ fn keeps_the_claim_and_the_history_whole_wherever_a_step_stops() {
             let session = claim.start(at(4), &request("a")).unwrap().claim.session;
             claim.release(at(5), &session).unwrap();
             assert!(!fixture.has_claim(), "{index} after {operation}");
-            if ended {
+            if let Some(written) = ended {
+                assert_eq!(after, written, "{index}");
                 break;
             }
             stops += 1;

@@ -84,7 +84,8 @@ thread_local! {
 
 /// Like `stop_after`, and then the power fails: every file below `root` keeps only the content that
 /// was there before `action` or that was synced. Every rename is taken as done, which is the worst
-/// case for a file that was not synced before it.
+/// case for the content of a file that was not synced before it. That a name is lost because its
+/// folder was not synced is not shown here; tests of the order of operations check those syncs.
 ///
 /// # Panics
 ///
@@ -135,7 +136,7 @@ fn note_durable(operation: Operation, path: &Path) {
         };
         match operation {
             // The file system may give the inode of a deleted file again.
-            Operation::CreateTemporary => drop(durable.remove(&metadata.ino())),
+            Operation::CreateTemporary | Operation::Write => drop(durable.remove(&metadata.ino())),
             Operation::SyncFile => drop(durable.insert(metadata.ino(), metadata.len())),
             _ => {}
         }

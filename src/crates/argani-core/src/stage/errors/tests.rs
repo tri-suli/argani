@@ -314,6 +314,24 @@ fn derives_every_mix_of_broken_and_missing_files_without_a_panic_and_the_same_ea
     }
 }
 
+#[test]
+fn derives_the_same_a_thousand_times() {
+    let project = project_with("");
+    let broken = Folder::built(&[1]).with("spec.md", "Status: draft\n");
+    for folder in [
+        Folder::new(),
+        Folder::spec_approved(),
+        Folder::clean(),
+        Folder::second_round("CHANGES", "FAIL"),
+        broken,
+    ] {
+        let first = derive(Some(&folder.0), Some(&project));
+        for _ in 0..1000 {
+            assert_eq!(derive(Some(&folder.0), Some(&project)), first);
+        }
+    }
+}
+
 // req: FR-ARC-003 AC 3
 #[test]
 fn ignores_the_files_of_the_board() {

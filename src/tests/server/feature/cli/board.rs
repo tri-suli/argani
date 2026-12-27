@@ -388,32 +388,52 @@ fn writes_the_choices_of_single_and_multiple_questions_to_board_json() {
 fn shows_the_same_board_in_every_time_zone_and_language_of_the_system() {
     let mut fixture = with_two_projects();
     let expected = fixture.call(&["board", "--all"], b"").stdout;
-    for (zone, language) in [
+    let shown: Value = serde_json::from_slice(&expected).unwrap();
+    assert_eq!(tasks_shown(&shown).len(), 2);
+    let systems = [
         ("Asia/Jakarta", "id_ID.UTF-8"),
         ("America/St_Johns", "tr_TR.UTF-8"),
         ("UTC-14", "C"),
-    ] {
+    ];
+    for (zone, language) in systems.into_iter().cycle().take(100) {
         let names = ["TZ", "LANG", "LC_ALL"];
         let values = [zone, language, language].map(str::to_owned);
+        let before = fixture.environment.len();
         fixture.environment.extend(names.into_iter().zip(values));
 
         let found = fixture.call(&["board", "--all"], b"").stdout;
 
         assert_eq!(text(&found), text(&expected), "{zone} {language}");
+        fixture.environment.truncate(before);
     }
 }
 
+/// The JSON files of the Argani home by their path, without the folder of the fixture.
+fn json_files(fixture: &Fixture) -> BTreeMap<PathBuf, String> {
+    let root = fixture.root.to_string_lossy().into_owned();
+    let mut found = data(fixture);
+    found.retain(|path, _| {
+        path.extension()
+            .is_some_and(|extension| extension == "json")
+    });
+    found
+        .into_iter()
+        .map(|(path, content)| {
+            let path = path.strip_prefix(&fixture.root).unwrap().to_owned();
+            (path, text(&content).replace(&root, "ROOT"))
+        })
+        .collect()
+}
+
 /// Runs `arguments` in a new fixture for each file operation, stopped right after it. Every JSON
-/// file that is left is whole, and the same call then ends as one that was never stopped.
+/// file is then the old or the new one, and the same call again leaves the files of a call that
+/// was never stopped.
 fn stopped_everywhere(new: fn() -> Fixture, arguments: &[&str], input: &str) {
-    let expected = new();
-    assert_eq!(expected.json(arguments, input).0, 0);
-    let names = |fixture: &Fixture| data(fixture).into_keys().collect::<Vec<_>>();
-    let relative = |fixture: &Fixture| {
-        let names = names(fixture).into_iter();
-        let names = names.map(|name| name.strip_prefix(&fixture.root).unwrap().to_owned());
-        names.collect::<Vec<_>>()
-    };
+    let done = new();
+    let old = json_files(&done);
+    assert_eq!(done.json(arguments, input).0, 0);
+    let expected = json_files(&done);
+    assert_ne!(old, expected);
     let mut stops = 0;
     for operation in 1.. {
         let mut fixture = new();
@@ -427,12 +447,12 @@ fn stopped_everywhere(new: fn() -> Fixture, arguments: &[&str], input: &str) {
         ]);
         let ended = fixture.call(arguments, input.as_bytes()).status.success();
         fixture.environment.pop();
-        for (path, content) in data(&fixture) {
-            let whole = serde_json::from_slice::<Value>(&content).is_ok();
-            let is_json = path
-                .extension()
-                .is_some_and(|extension| extension == "json");
-            assert!(whole || !is_json, "{operation}: {}", path.display());
+        for (path, content) in json_files(&fixture) {
+            assert!(
+                [old.get(&path), expected.get(&path)].contains(&Some(&content)),
+                "{operation}: {}",
+                path.display()
+            );
         }
         if ended {
             break;
@@ -440,9 +460,7 @@ fn stopped_everywhere(new: fn() -> Fixture, arguments: &[&str], input: &str) {
         stops += 1;
         let (exit, value) = fixture.json(arguments, input);
         assert_eq!(exit, 0, "{operation}: {value}");
-        let mut left = relative(&fixture);
-        left.retain(|name| !name.to_string_lossy().contains(".tmp-"));
-        assert_eq!(left, relative(&expected), "{operation}");
+        assert_eq!(json_files(&fixture), expected, "{operation}");
     }
     assert!(stops >= 4, "{stops}");
 }
@@ -452,5 +470,10 @@ fn leaves_whole_files_wherever_a_registration_or_an_export_stops() {
     let answers = json!({"name": "web", "prefix": "WEB", "verifyCommand": "npm test"});
     let register = ["project", "register"];
     stopped_everywhere(Fixture::without_home, &register, &answers.to_string());
-    stopped_everywhere(with_two_projects, &["board", "--write"], "");
+    let exported = || {
+        let fixture = with_two_projects();
+        fs::write(fixture.home().join("board.json"), "{}").unwrap();
+        fixture
+    };
+    stopped_everywhere(exported, &["board", "--write"], "");
 }

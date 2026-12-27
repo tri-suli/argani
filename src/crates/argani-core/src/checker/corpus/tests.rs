@@ -688,7 +688,7 @@ fn every_artifact_fixture_is_named_valid_or_invalid_and_behaves_so() {
     }
 }
 
-/// A thousand rounds over every artifact fixture: the violations are the same each time.
+/// A thousand rounds over the fixtures of the rules: the violations are the same each time.
 #[test]
 fn reports_the_same_a_thousand_times_over_the_fixtures() {
     let mut names: Vec<&str> = CASES
@@ -699,7 +699,9 @@ fn reports_the_same_a_thousand_times_over_the_fixtures() {
     names.dedup();
     let round = || names.iter().map(|name| run(name, 'S')).collect::<Vec<_>>();
     let first = round();
-    for _ in 1..1000 {
-        assert_eq!(round(), first);
-    }
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| (0..250).for_each(|_| assert_eq!(round(), first)));
+        }
+    });
 }

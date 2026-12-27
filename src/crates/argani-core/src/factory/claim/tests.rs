@@ -990,7 +990,8 @@ fn keeps_an_unreadable_claim_when_the_history_cannot_take_the_note() {
 }
 
 /// A claim, a run, and their end, each stopped after every one of its file operations: the claim
-/// file stays readable, no line of the history is cut or lost, and the rest still works.
+/// file stays readable, no line of the history is cut or lost, and the same session can go on and
+/// end its claim.
 #[test]
 fn keeps_the_claim_and_the_history_whole_wherever_a_step_stops() {
     use argani_platform::test_interface::stop_after;
@@ -1028,8 +1029,15 @@ fn keeps_the_claim_and_the_history_whole_wherever_a_step_stops() {
                     || (matches!(claim, ClaimFile::Absent) && [0, 3].contains(&index)),
                 "{index} after {operation}"
             );
+            let history = History::read(&fixture.task.folder).unwrap();
+            assert_eq!(history.skipped_lines, 0, "{index} after {operation}");
             let after = fixture.events();
             assert!(after.starts_with(&before), "{index} after {operation}");
+            let lock = task_lock(&fixture.locks);
+            let claim = fixture.home.task_claim(&fixture.task, &lock);
+            let session = claim.start(at(4), &request("a")).unwrap().claim.session;
+            claim.release(at(5), &session).unwrap();
+            assert!(!fixture.has_claim(), "{index} after {operation}");
             if ended {
                 break;
             }

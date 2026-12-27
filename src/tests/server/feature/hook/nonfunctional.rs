@@ -288,43 +288,35 @@ fn keeps_every_content_out_of_the_event_log() {
     fixture
         .environment
         .push(("SERVICE_TOKEN", MARKER.to_owned()));
-    let task = fixture.home().join("projects/web/tasks/12-contact");
-    fs::write(task.join("spec.md"), format!("# Spec: {MARKER}\n")).unwrap();
-    let code = fixture.root.join("web/main.rs");
+    let (spec, code) = (fixture.file("spec.md"), fixture.root.join("web/main.rs"));
+    let code = code.display().to_string();
+    fs::write(&spec, format!("# Spec: {MARKER}\n")).unwrap();
     fs::write(&code, format!("// {MARKER}\n")).unwrap();
-    let spec = task.join("spec.md");
-    let command = format!("cat {} && echo {MARKER}", spec.display());
-    let calls = [
-        ("agent-start", json!({"prompt": MARKER})),
-        (
-            "before-write",
-            json!({"tool_name": "Write", "tool_input": {"file_path": spec, "content": MARKER}}),
-        ),
-        (
-            "before-write",
-            json!({"tool_name": "Edit", "tool_input": {"file_path": code,
-                "old_string": MARKER, "new_string": MARKER}}),
-        ),
-        (
-            "before-shell",
-            json!({"tool_name": "Bash", "tool_input": {"command": command}}),
-        ),
-        (
-            "after-tool",
-            json!({"tool_name": "Bash", "tool_input": {"command": command},
-                "tool_response": {"stdout": MARKER, "stderr": MARKER}}),
-        ),
-        ("agent-stop", json!({"last_assistant_message": MARKER})),
-    ];
-    for (event, rest) in calls {
-        fixture.hook(event, &fixture.input("s1", Some(BUILDER), rest));
+    let command = format!("cat {spec} && echo {MARKER}");
+    let agent = Some(BUILDER);
+    let edit = json!({"tool_name": "Edit", "tool_input": {"file_path": code,
+        "old_string": MARKER, "new_string": MARKER}});
+    let ran = json!({"tool_name": "Bash", "tool_input": {"command": command},
+        "tool_response": {"stdout": MARKER, "stderr": MARKER}});
+    let start = json!({"prompt": MARKER});
+    let stop = json!({"last_assistant_message": MARKER});
+    for (event, input) in [
+        ("agent-start", fixture.input("s1", agent, start)),
+        ("before-write", fixture.write(agent, &spec, MARKER)),
+        ("before-write", fixture.input("s1", agent, edit)),
+        ("before-shell", fixture.shell(agent, &command)),
+        ("after-tool", fixture.input("s1", agent, ran)),
+        ("agent-stop", fixture.input("s1", agent, stop)),
+    ] {
+        fixture.hook(event, &input);
     }
 
-    let mut lines = 0;
-    for entry in fs::read_dir(fixture.home().join("events")).unwrap() {
-        let content = fs::read_to_string(entry.unwrap().path()).unwrap();
-        assert!(!content.contains(MARKER), "{content}");
-        lines += content.lines().count();
+    let events = fixture.events();
+    let names: Vec<_> = events.iter().map(|event| &event["event"]).collect();
+    // The write of `spec.md`, and the shell command that names it.
+    let expected = ["agent-start", "write-denied", "write-denied", "agent-stop"];
+    assert_eq!(names, expected);
+    for event in &events {
+        assert!(!event.to_string().contains(MARKER), "{event}");
     }
-    assert!(lines >= 3, "{lines}");
 }

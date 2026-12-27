@@ -344,11 +344,11 @@ fn replaces_no_damaged_entry_while_another_task_builds() {
     // Nor has a held claim whose agent has another role.
     fs::write(&damaged, "damaged").unwrap();
     builds_on(&task, other.code.number, "2026-12-05T10:00:00.000Z");
-    let planner = fs::read_to_string(&claim)
+    let reviewer = fs::read_to_string(&claim)
         .unwrap()
-        .replace("builder", "planner");
-    fs::write(&claim, planner).unwrap();
-    assert!(create(&task).is_ok());
+        .replace("builder", "reviewer");
+    fs::write(&claim, reviewer).unwrap();
+    assert_eq!(create(&task).unwrap(), created());
 }
 
 #[test]

@@ -124,10 +124,12 @@ fn takes_the_marker_of_the_first_question_for_every_reason() {
 #[test]
 fn drops_no_text_before_the_first_marker_of_several_questions() {
     let fixture = waiting("agent-question", &format!("{QUESTION}\n{QUESTION}"));
-    let text_first = refused(&fixture, "halo Q1: a Q2: b");
     // The markers are seen: it is not told that an answer is missing.
-    let unmarked = refused(&fixture, "halo");
-    assert_ne!(messages(&text_first), messages(&unmarked));
+    for (text, problem) in [("halo Q1: a Q2: b", "form"), ("halo", "missing")] {
+        let said = messages(&refused(&fixture, text));
+        assert!(said.contains("pertanyaan 1 "), "{text}: {said}");
+        assert!(said.contains(&format!(": {problem}.")), "{text}: {said}");
+    }
 }
 
 #[test]

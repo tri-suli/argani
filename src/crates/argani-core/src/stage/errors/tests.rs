@@ -371,3 +371,15 @@ fn keeps_the_stage_without_the_files_and_the_claim_of_the_board() {
     }
     assert_eq!(stage(), before);
 }
+
+#[test]
+fn an_answered_entry_that_asks_nothing_does_not_break_the_task() {
+    let entry = |answer: &str| {
+        let asked = visit(1, "question", None, "spec.md", answer);
+        let folder = Folder::intent_approved().visits(&[asked.replace("Question: a?\n", "")]);
+        derive(Some(&folder.0), Some(&project_with("")))
+    };
+    let unreadable = TaskProblem::Unreadable(Some("needs-human.md".to_owned()));
+    assert_eq!(entry(""), Stage::Error(unreadable));
+    assert_eq!(entry(ANSWERED).name(), "needs-spec");
+}

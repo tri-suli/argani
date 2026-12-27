@@ -1,30 +1,35 @@
 //! `cargo xtask benchmark`: the performance targets of the release binary, and the closing gate.
 //! One sample is one new process, timed with the monotonic clock; percentiles are nearest-rank.
 
+mod call;
+mod data;
+mod operation;
+mod requirements;
+#[cfg(test)]
+mod testing;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::check::{EXIT_CANNOT_RUN, EXIT_FAILED, EXIT_PASSED};
 use crate::process::Toolbox;
 use crate::product::{self, Kind, Workspace};
 
-/// Calls before the measured ones, and measured calls, where a requirement names no other numbers.
-const WARMUP: usize = 50;
-const SAMPLES: usize = 1000;
+pub use call::time_process;
+use call::{Call, Outcome};
+use operation::{Counts, Expected, Operation, Time, measure, milliseconds};
+use requirements::{Scale, Setup};
+
 /// NFR-DST-003: what the launcher may add to the p95 of a call, in milliseconds.
 const LAUNCHER_LIMIT: u64 = 10;
 /// FR-TEC-015 AC 4: the harness measures a command that sleeps 5 ms, and its p95 has these bounds.
 const CALIBRATION: &str = "sleep 0.005";
 const CALIBRATION_BOUNDS: (u64, u64) = (5, 15);
+/// Targets that are measured on the reference machine and not on macOS (PRD-14 section 10.5).
+const REFERENCE_ONLY: [&str; 3] = ["NFR-ART-002", "NFR-BRD-001", "NFR-HOK-001"];
 /// Targets whose subject does not exist yet, with the release phase that brings it.
-const NOT_MEASURED: [(&str, u8, &str); 14] = [
-    ("NFR-ARC-001", 3, "start cost of the binary"),
-    ("NFR-ART-002", 3, "artifact checker and stage derivation"),
-    ("NFR-BRD-001", 3, "board"),
-    ("NFR-HOK-001", 3, "hooks"),
-    ("NFR-TEC-002", 3, "start cost of the chosen crates"),
+const NOT_MEASURED: [(&str, u8, &str); 9] = [
     ("NFR-AGT-001", 4, "hooks with recorded Claude Code input"),
     ("NFR-FAC-001", 4, "factory step actions"),
     ("NFR-DST-004", 4, "check of the installed copy"),
@@ -38,54 +43,27 @@ const NOT_MEASURED: [(&str, u8, &str); 14] = [
 /// The targets that the workflow measures; the gate expects a result for each of them.
 const GATE_TARGETS: [&str; 2] = ["x86_64-unknown-linux-musl", "aarch64-apple-darwin"];
 
-struct Summary {
-    count: usize,
-    p50: Duration,
-    p95: Duration,
-    p99: Duration,
-    maximum: Duration,
-}
-
-impl Summary {
-    /// `samples` must not be empty.
-    fn of(samples: &[Duration]) -> Self {
-        let mut sorted = samples.to_vec();
-        sorted.sort_unstable();
-        // Nearest rank: the smallest sample with at least `percent` of the samples at or below it.
-        let rank = |percent: usize| sorted[(percent * sorted.len()).div_ceil(100) - 1];
-        Self {
-            count: sorted.len(),
-            p50: rank(50),
-            p95: rank(95),
-            p99: rank(99),
-            maximum: rank(100),
-        }
-    }
-}
-
-/// Starts one new process and waits for it; `None` when it cannot be started or fails.
-pub fn time_process(directory: &Path, command: &[&str]) -> Option<Duration> {
-    let (program, arguments) = command.split_first()?;
-    let mut process = Command::new(program);
-    process
-        .args(arguments)
-        .current_dir(directory)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let started = Instant::now();
-    let status = process.status().ok()?;
-    let elapsed = started.elapsed();
-    status.success().then_some(elapsed)
-}
-
 /// Builds the release binary, measures it, and leaves the report in the target directory.
 pub fn run(
     root: &Path,
     attempt: Option<&str>,
     tools: &mut dyn Toolbox,
-    time: &mut dyn FnMut(&Path, &[&str]) -> Option<Duration>,
+    time: &mut dyn FnMut(&Call) -> Option<Outcome>,
     out: &mut dyn Write,
+) -> u8 {
+    let reference = !cfg!(target_os = "macos");
+    run_with(root, attempt, tools, time, out, reference, &Scale::REQUIRED)
+}
+
+/// `run` on the reference machine, or else on macOS, with homes of the size of `scale`.
+fn run_with(
+    root: &Path,
+    attempt: Option<&str>,
+    tools: &mut dyn Toolbox,
+    time: &mut Time<'_>,
+    out: &mut dyn Write,
+    reference: bool,
+    scale: &Scale,
 ) -> u8 {
     let mut report = String::new();
     let mut say = |line: String| {
@@ -107,6 +85,17 @@ pub fn run(
             say(format!(
                 "benchmark: cannot remove '{}': {error}",
                 file.display()
+            ));
+            return EXIT_CANNOT_RUN;
+        }
+        _ => {}
+    }
+    let data = folder.join("data");
+    match std::fs::remove_dir_all(&data) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            say(format!(
+                "benchmark: cannot remove '{}': {error}",
+                data.display()
             ));
             return EXIT_CANNOT_RUN;
         }
@@ -137,9 +126,16 @@ pub fn run(
         "binary: release distribution build for {target}, version {}",
         workspace.version
     ));
-    // Both are measured and reported, whatever the first one says.
-    let launcher_passed = launcher_cost(&folder, &launcher, &binary, time, &mut say);
-    let calibration_passed = calibration(&folder, time, &mut say);
+    let setup = Setup {
+        folder: data,
+        launcher: &launcher,
+        binary: &binary,
+        scale,
+    };
+    let passed = targets(&setup, reference, time, &mut say).unwrap_or_else(|message| {
+        say(message);
+        false
+    });
     say(format!(
         "load average at end: {}",
         load_average(root, tools)
@@ -153,11 +149,7 @@ pub fn run(
         let _ = writeln!(out, "benchmark: cannot write '{}': {error}", file.display());
         return EXIT_CANNOT_RUN;
     }
-    if launcher_passed && calibration_passed {
-        EXIT_PASSED
-    } else {
-        EXIT_FAILED
-    }
+    if passed { EXIT_PASSED } else { EXIT_FAILED }
 }
 
 /// Lays the binary and the launcher out as the plugin package does.
@@ -175,29 +167,73 @@ fn package(
     Ok((launcher, binary))
 }
 
+/// Measures every target, whatever the earlier ones say; an error stops the run, because what
+/// cannot be trusted must not be judged.
+fn targets(
+    setup: &Setup<'_>,
+    reference: bool,
+    time: &mut Time<'_>,
+    say: &mut dyn FnMut(String),
+) -> Result<bool, String> {
+    let mut passed = launcher_cost(setup, time, say)?;
+    passed &= calibration(setup, time, say)?;
+    let start = requirements::start_cost(setup, time, say)?;
+    passed &= start;
+    say(format!(
+        "NFR-TEC-002: covered by the result of NFR-ARC-001: {}",
+        if start { "passed" } else { "failed" }
+    ));
+    if reference {
+        passed &= requirements::checker_and_stage(setup, time, say)?;
+        passed &= requirements::board(setup, time, say)?;
+        passed &= requirements::hooks(setup, time, say)?;
+    } else {
+        for requirement in REFERENCE_ONLY {
+            say(format!(
+                "{requirement}: measured on the reference machine only"
+            ));
+        }
+    }
+    Ok(passed)
+}
+
+/// An operation that needs no Argani home; its own is empty and inside the data folder.
+fn plain(setup: &Setup<'_>, name: &'static str, command: &[&str]) -> Result<Operation, String> {
+    let user_home = setup.folder.join("empty");
+    std::fs::create_dir_all(&user_home)
+        .map_err(|error| format!("benchmark: cannot write the data: {error}"))?;
+    Ok(Operation {
+        name,
+        call: Call {
+            command: command.iter().map(|&part| part.to_owned()).collect(),
+            directory: user_home.clone(),
+            input: None,
+            argani_home: user_home.join(".argani"),
+            user_home,
+            capture: setup.folder.join("capture"),
+        },
+        expected: Expected::Success,
+        limits: &[],
+    })
+}
+
 /// NFR-DST-003: the p95 of a call through the launcher against the p95 of a direct call.
 fn launcher_cost(
-    folder: &Path,
-    launcher: &Path,
-    binary: &Path,
-    time: &mut dyn FnMut(&Path, &[&str]) -> Option<Duration>,
-    say: &mut impl FnMut(String),
-) -> bool {
-    let launcher = launcher.display().to_string();
-    let binary = binary.display().to_string();
+    setup: &Setup<'_>,
+    time: &mut Time<'_>,
+    say: &mut dyn FnMut(String),
+) -> Result<bool, String> {
+    let launcher = setup.launcher.display().to_string();
+    let binary = setup.binary.display().to_string();
     let operations = [
-        (
-            "argani --version (direct)",
-            vec![binary.as_str(), "--version"],
-        ),
-        (
+        plain(setup, "argani --version (direct)", &[&binary, "--version"])?,
+        plain(
+            setup,
             "argani --version (launcher)",
-            vec!["sh", launcher.as_str(), "--version"],
-        ),
+            &["sh", &launcher, "--version"],
+        )?,
     ];
-    let Some(summaries) = measure(folder, &operations, time, say) else {
-        return false;
-    };
+    let summaries = measure(Counts::DEFAULT, &operations, time, say)?;
     let [direct, through] = [&summaries[0], &summaries[1]];
     let passed = through.p95.saturating_sub(direct.p95) <= Duration::from_millis(LAUNCHER_LIMIT);
     say(format!(
@@ -205,19 +241,18 @@ fn launcher_cost(
         milliseconds(through.p95) - milliseconds(direct.p95),
         if passed { "passed" } else { "failed" }
     ));
-    passed
+    Ok(passed)
 }
 
 /// Whether the harness itself measures what it should, on this machine.
 fn calibration(
-    folder: &Path,
-    time: &mut dyn FnMut(&Path, &[&str]) -> Option<Duration>,
-    say: &mut impl FnMut(String),
-) -> bool {
-    let operations = [(CALIBRATION, CALIBRATION.split(' ').collect())];
-    let Some(summaries) = measure(folder, &operations, time, say) else {
-        return false;
-    };
+    setup: &Setup<'_>,
+    time: &mut Time<'_>,
+    say: &mut dyn FnMut(String),
+) -> Result<bool, String> {
+    let command: Vec<&str> = CALIBRATION.split(' ').collect();
+    let operations = [plain(setup, CALIBRATION, &command)?];
+    let summaries = measure(Counts::DEFAULT, &operations, time, say)?;
     let (lowest, highest) = CALIBRATION_BOUNDS;
     let bounds = Duration::from_millis(lowest)..=Duration::from_millis(highest);
     let passed = bounds.contains(&summaries[0].p95);
@@ -226,55 +261,7 @@ fn calibration(
         milliseconds(summaries[0].p95),
         if passed { "passed" } else { "failed" }
     ));
-    passed
-}
-
-fn milliseconds(time: Duration) -> f64 {
-    time.as_secs_f64() * 1000.0
-}
-
-/// Takes the samples of the operations in turns, so that a change in the load of the machine hits all
-/// of them alike, and reports one table row for each; `None` when a call does not succeed.
-fn measure(
-    folder: &Path,
-    operations: &[(&str, Vec<&str>)],
-    time: &mut dyn FnMut(&Path, &[&str]) -> Option<Duration>,
-    say: &mut impl FnMut(String),
-) -> Option<Vec<Summary>> {
-    let mut samples = vec![Vec::new(); operations.len()];
-    for call in 0..WARMUP + SAMPLES {
-        for ((name, command), taken) in operations.iter().zip(&mut samples) {
-            let Some(elapsed) = time(folder, command) else {
-                say(format!(
-                    "benchmark: '{name}' did not succeed; run '{}' and fix the error it prints",
-                    command.join(" ")
-                ));
-                return None;
-            };
-            if call >= WARMUP {
-                taken.push(elapsed);
-            }
-        }
-    }
-    say(format!(
-        "warmup calls not counted: {WARMUP}; times in milliseconds"
-    ));
-    say(format!(
-        "{:<32}{:>8}{:>10}{:>10}{:>10}{:>10}",
-        "operation", "samples", "p50", "p95", "p99", "maximum"
-    ));
-    let summaries: Vec<Summary> = samples.iter().map(|taken| Summary::of(taken)).collect();
-    for ((name, _), summary) in operations.iter().zip(&summaries) {
-        say(format!(
-            "{name:<32}{:>8}{:>10.3}{:>10.3}{:>10.3}{:>10.3}",
-            summary.count,
-            milliseconds(summary.p50),
-            milliseconds(summary.p95),
-            milliseconds(summary.p99),
-            milliseconds(summary.maximum)
-        ));
-    }
-    Some(summaries)
+    Ok(passed)
 }
 
 fn machine(root: &Path, tools: &mut dyn Toolbox) -> String {

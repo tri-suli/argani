@@ -238,6 +238,11 @@ pub(crate) fn questions(content: &str) -> Vec<String> {
     questions::texts(&Document::read(content))
 }
 
+/// Whether a recorded question block has a text as its question.
+pub(crate) fn asks(block: &str) -> bool {
+    questions::asks(block)
+}
+
 /// The `Choice:` of a question block and the number of its options; code blocks do not count.
 pub(crate) fn choice(block: &str) -> (Option<String>, usize) {
     let document = Document::read(block);

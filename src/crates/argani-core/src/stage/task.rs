@@ -123,11 +123,7 @@ impl<'a> Task<'a> {
 
     /// An open entry that does not say why the task waits, or what the human is asked.
     fn broken_entry(&self) -> Option<TaskProblem> {
-        let asks = |block: &String| {
-            let first = block.lines().next().unwrap_or_default();
-            let text = first.split_once(':').map_or("", |(_, text)| text);
-            !text.trim().is_empty()
-        };
+        let asks = |block: &String| reading::asks(block);
         self.visits
             .iter()
             .any(|visit| {

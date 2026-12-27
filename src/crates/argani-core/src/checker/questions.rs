@@ -89,6 +89,18 @@ pub(super) fn recorded_texts(visit: &[Line]) -> Vec<String> {
         .collect()
 }
 
+/// Whether a recorded block has a text as its question, which may start on the next line.
+pub(super) fn asks(block: &str) -> bool {
+    let after = |line, key| field(line, key).is_some();
+    let mut lines = block.lines();
+    let first = lines.next().and_then(|line| field(line, "Question"));
+    let rest = lines.take_while(|line| !after(line, "Context") && !after(line, "Choice"));
+    first
+        .into_iter()
+        .chain(rest)
+        .any(|text| !text.trim().is_empty())
+}
+
 #[derive(Default)]
 struct Block<'a> {
     question: String,

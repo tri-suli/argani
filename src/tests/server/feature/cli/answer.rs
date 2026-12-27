@@ -430,3 +430,22 @@ fn stores_texts_that_look_like_shell_code_exactly() {
         assert!(!fixture.root.join("web/x-sentinel").exists(), "{text}");
     }
 }
+
+#[test]
+fn takes_the_answer_to_a_question_that_starts_on_the_next_line() {
+    let fixture = task_fixture();
+    let intent = fixture_file("intent/valid-three-questions.md");
+    let start = intent.find("Question: ").unwrap();
+    let mut intent = intent[..start].to_owned();
+    intent += "Question:\nWhich address does the form send to?\nContext: The request names none.\n\n\
+               === END OF INTENT ===\n";
+    put(&fixture, "intent.md", &intent);
+    let (exit, value) = fixture.json(&["check", "WEB-12", "intent.md"], "");
+    assert_eq!(exit, 0, "{value}");
+
+    let (exit, value) = fixture.json(&["task", "sync", "WEB-12"], "");
+    assert_eq!(exit, 0, "{value}");
+    let (exit, value) = answer(&fixture, "a@example.com");
+
+    assert_eq!((exit, key(&value)), (0, "answer-recorded"), "{value}");
+}

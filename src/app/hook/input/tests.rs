@@ -53,6 +53,7 @@ fn neutral(name: &str, input: &Input) -> Value {
 
 /// One input of Claude Code for each event that PRD-07 section 10.4.2 maps, and for the three
 /// write tools.
+// req: FR-HOK-001 AC 1
 #[test]
 fn reads_each_input_of_claude_code_into_its_neutral_event() {
     let expected: Value = serde_json::from_str(&fixture("hook-event/valid-events.json")).unwrap();

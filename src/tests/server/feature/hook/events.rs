@@ -112,6 +112,7 @@ fn decides_on_an_input_as_on_the_same_neutral_event() {
     assert_eq!(decisions.len(), 3, "{decisions:?}");
 }
 
+// req: FR-HOK-001 AC 1
 #[test]
 fn records_the_fields_of_the_neutral_event_of_an_agent() {
     let mut fixture = Fixture::new();

@@ -327,6 +327,16 @@ fn replaces_no_damaged_entry_while_another_task_builds() {
     assert_eq!((active, title.as_str()), (other.code.clone(), "Second"));
     assert_eq!(fs::read_to_string(&damaged).unwrap(), "damaged");
 
+    // A claim of a newer version may have one.
+    let claim = task.home.claim_file("web", other.code.number);
+    fs::write(&claim, r#"{"schemaVersion":2}"#).unwrap();
+    let refused = create(&task);
+    assert!(
+        matches!(&refused, Err(Error::Home(home::Error::HomeSchemaNewer { file, .. })) if *file == claim),
+        "{refused:?}"
+    );
+    assert_eq!(fs::read_to_string(&damaged).unwrap(), "damaged");
+
     // A claim that is no longer held has no Build that runs.
     builds_on(&task, other.code.number, "2026-12-01T10:00:00.000Z");
     assert_eq!(create(&task).unwrap(), created());

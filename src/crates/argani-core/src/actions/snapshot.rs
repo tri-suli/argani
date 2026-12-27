@@ -284,14 +284,20 @@ impl Actions<'_> {
     }
 
     /// The code and title of another task of the project whose held claim has a Build that
-    /// runs.
+    /// runs. Refuses a claim of a newer version, which counts as held: whether a Build runs
+    /// cannot be read from it.
     fn running_build(&self, task: &FoundTask) -> Result<Option<(TaskCode, String)>> {
         for folder in self.home.task_folders(&task.project)? {
             let Some(number) = folder.number.filter(|number| *number != task.code.number) else {
                 continue;
             };
-            let ClaimFile::Present(claim) = self.home.read_claim(&task.project, number)? else {
-                continue;
+            let claim = match self.home.read_claim(&task.project, number)? {
+                ClaimFile::Present(claim) => claim,
+                ClaimFile::Newer(found) => {
+                    let file = self.home.claim_file(&task.project, number);
+                    return Err(crate::home::Error::HomeSchemaNewer { file, found }.into());
+                }
+                ClaimFile::Absent | ClaimFile::Damaged => continue,
             };
             let builds = claim
                 .running_agents

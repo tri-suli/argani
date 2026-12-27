@@ -240,7 +240,8 @@ fn refuses_empty_notes() {
 // req: FR-ART-021 AC 1
 #[test]
 fn archives_the_spec_and_keeps_the_intent() {
-    let fixture = fixture(Folder::built(&[]).reviewed(1, "PASS", "PASS"));
+    // An approval that is not handed over yet: left behind, it would be read as one of the new round 1.
+    let fixture = fixture(Folder::clean().with("decision.md", decision("APPROVE", 1)));
     let spec = fixture.read("spec.md");
     let stage = fixture
         .actions()
@@ -254,7 +255,14 @@ fn archives_the_spec_and_keeps_the_intent() {
          Via: cli\n~~~text\nUse one column\n~~~\n"
     );
     assert!(fixture.has("intent.md"));
-    for moved in ["spec.md", "plan.md", "build.md", "review"] {
+    for moved in [
+        "spec.md",
+        "verification.md",
+        "plan.md",
+        "build.md",
+        "review",
+        "decision.md",
+    ] {
         assert!(!fixture.has(moved), "{moved}");
         assert!(fixture.has(&format!("revisions/1/{moved}")), "{moved}");
     }

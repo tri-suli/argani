@@ -15,7 +15,6 @@ use crate::cli::call::Call;
 use crate::cli::environment::with_environment;
 use crate::cli::grammar::{self, Link, Text};
 use crate::cli::refusal::Refused;
-use crate::cli::report::one_line;
 use crate::cli::result::{ResultKind, Role};
 use crate::cli::write::write;
 
@@ -172,7 +171,7 @@ fn answer(call: &Call, task: &FoundTask, command: &Text<'_>) -> Answer {
             let values = about.values(&[("next", &next)]);
             success(call, key::ANSWER_RECORDED, &values)
         }
-        Answered::Cancelled => cancelled(call, task, None),
+        Answered::Cancelled => cancelled(call, task),
         Answered::Invalid(question, problem, asked) => invalid(call, question, problem, &asked),
     })
 }
@@ -195,10 +194,13 @@ fn invalid(call: &Call, question: u32, problem: AnswerProblem, asked: &Asked) ->
     Answer::report(call.language, key::ANSWER_INVALID, Role::Cause, &values)
 }
 
-/// `task-cancelled`.
-fn cancelled(call: &Call, task: &FoundTask, reason: Option<&str>) -> Answer {
+/// `task-cancelled`, with the reason that `cancel.md` holds: a cancellation that stopped keeps its
+/// first one.
+fn cancelled(call: &Call, task: &FoundTask) -> Answer {
     let none = label(call.language, key::TASK_CANCELLED_REASON_NONE, &[]);
-    let shown = reason.map_or_else(|| none.unwrap_or_default(), one_line);
+    let file = std::fs::read_to_string(task.folder.join("cancel.md")).unwrap_or_default();
+    let reason = file.lines().find_map(|line| line.strip_prefix("Reason: "));
+    let shown = reason.map_or_else(|| none.unwrap_or_default(), str::to_owned);
     let about = About::new(task);
     let values = about.values(&[("reason", &shown)]);
     success(call, key::TASK_CANCELLED, &values)
@@ -211,7 +213,7 @@ fn cancel(call: &Call, task: &FoundTask, rest: &str) -> Answer {
         task,
         "cancel",
         |actions| actions.cancel(task, reason, Via::Cli),
-        |_| cancelled(call, task, reason),
+        |_| cancelled(call, task),
     )
 }
 

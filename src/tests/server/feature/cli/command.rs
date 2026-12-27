@@ -78,6 +78,24 @@ fn cancels_a_task_once() {
 }
 
 #[test]
+fn names_the_recorded_reason_when_it_finishes_a_cancellation() {
+    let fixture = task_fixture();
+    // Stopped after its first write.
+    let file = "# Cancelled: Add a contact page\n\nCancelled: 2026-03-01T10:00:00Z\nVia: cli\n";
+    let file = format!("{file}Reason: alasan pertama\n");
+    put(&fixture, "cancel.md", &file);
+
+    let (exit, value) = command(&fixture, "cancel WEB-12 alasan kedua");
+
+    assert_eq!((exit, key(&value)), (0, "task-cancelled"), "{value}");
+    assert!(message(&value).contains("alasan pertama"), "{value}");
+    assert!(!message(&value).contains("alasan kedua"), "{value}");
+    assert_eq!(read(&fixture, "cancel.md"), file);
+    let (exit, value) = command(&fixture, "cancel WEB-12");
+    assert_eq!((exit, key(&value)), (1, "task-closed"), "{value}");
+}
+
+#[test]
 fn takes_the_task_by_slug_in_a_named_directory() {
     let fixture = task_fixture();
     let web = fixture.root.join("web").display().to_string();

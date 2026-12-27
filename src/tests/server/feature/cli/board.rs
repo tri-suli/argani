@@ -382,3 +382,75 @@ fn writes_the_choices_of_single_and_multiple_questions_to_board_json() {
     let multiple = json!(["surel", "formulir"]);
     assert_eq!(asked(1), (json!("multiple"), multiple), "{questions}");
 }
+
+/// The time zone and the language of the system change nothing, as neither is in the output.
+#[test]
+fn shows_the_same_board_in_every_time_zone_and_language_of_the_system() {
+    let mut fixture = with_two_projects();
+    let expected = fixture.call(&["board", "--all"], b"").stdout;
+    for (zone, language) in [
+        ("Asia/Jakarta", "id_ID.UTF-8"),
+        ("America/St_Johns", "tr_TR.UTF-8"),
+        ("UTC-14", "C"),
+    ] {
+        let names = ["TZ", "LANG", "LC_ALL"];
+        let values = [zone, language, language].map(str::to_owned);
+        fixture.environment.extend(names.into_iter().zip(values));
+
+        let found = fixture.call(&["board", "--all"], b"").stdout;
+
+        assert_eq!(text(&found), text(&expected), "{zone} {language}");
+    }
+}
+
+/// Runs `arguments` in a new fixture for each file operation, stopped right after it. Every JSON
+/// file that is left is whole, and the same call then ends as one that was never stopped.
+fn stopped_everywhere(new: fn() -> Fixture, arguments: &[&str], input: &str) {
+    let expected = new();
+    assert_eq!(expected.json(arguments, input).0, 0);
+    let names = |fixture: &Fixture| data(fixture).into_keys().collect::<Vec<_>>();
+    let relative = |fixture: &Fixture| {
+        let names = names(fixture).into_iter();
+        let names = names.map(|name| name.strip_prefix(&fixture.root).unwrap().to_owned());
+        names.collect::<Vec<_>>()
+    };
+    let mut stops = 0;
+    for operation in 1.. {
+        let mut fixture = new();
+        // A call that stops must not leave a damaged coverage profile.
+        fixture.environment.extend([
+            ("LLVM_PROFILE_FILE", "/dev/null".to_owned()),
+            (
+                "ARGANI_TEST_CRASH_AFTER_FILE_OPERATION",
+                operation.to_string(),
+            ),
+        ]);
+        let ended = fixture.call(arguments, input.as_bytes()).status.success();
+        fixture.environment.pop();
+        for (path, content) in data(&fixture) {
+            let whole = serde_json::from_slice::<Value>(&content).is_ok();
+            let is_json = path
+                .extension()
+                .is_some_and(|extension| extension == "json");
+            assert!(whole || !is_json, "{operation}: {}", path.display());
+        }
+        if ended {
+            break;
+        }
+        stops += 1;
+        let (exit, value) = fixture.json(arguments, input);
+        assert_eq!(exit, 0, "{operation}: {value}");
+        let mut left = relative(&fixture);
+        left.retain(|name| !name.to_string_lossy().contains(".tmp-"));
+        assert_eq!(left, relative(&expected), "{operation}");
+    }
+    assert!(stops >= 4, "{stops}");
+}
+
+#[test]
+fn leaves_whole_files_wherever_a_registration_or_an_export_stops() {
+    let answers = json!({"name": "web", "prefix": "WEB", "verifyCommand": "npm test"});
+    let register = ["project", "register"];
+    stopped_everywhere(Fixture::without_home, &register, &answers.to_string());
+    stopped_everywhere(with_two_projects, &["board", "--write"], "");
+}

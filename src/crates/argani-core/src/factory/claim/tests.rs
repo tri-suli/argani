@@ -988,3 +988,53 @@ fn keeps_an_unreadable_claim_when_the_history_cannot_take_the_note() {
 
     assert!(fixture.has_claim());
 }
+
+/// A claim, a run, and their end, each stopped after every one of its file operations: the claim
+/// file stays readable, no line of the history is cut or lost, and the rest still works.
+#[test]
+fn keeps_the_claim_and_the_history_whole_wherever_a_step_stops() {
+    use argani_platform::test_interface::stop_after;
+
+    let act = |fixture: &Fixture, index: usize| {
+        let lock = task_lock(&fixture.locks);
+        let claim = fixture.home.task_claim(&fixture.task, &lock);
+        if index == 0 {
+            claim.start(at(0), &request("a")).unwrap();
+            return;
+        }
+        let session = fixture.claim().session;
+        match index {
+            1 => {
+                let run = claim.start_run(at(1), &session, step("builder"), None, Vec::new());
+                run.unwrap();
+            }
+            2 => {
+                claim.report_run(at(2), &session, 1, true).unwrap();
+            }
+            _ => claim.release(at(3), &session).unwrap(),
+        }
+    };
+    for index in 0..4 {
+        let mut stops = 0;
+        for operation in 1.. {
+            let fixture = fixture();
+            (0..index).for_each(|before| act(&fixture, before));
+            let before = fixture.events();
+            let ended = stop_after(operation, || act(&fixture, index)).is_some();
+
+            let claim = fixture.home.read_claim("web", 1).unwrap();
+            assert!(
+                matches!(claim, ClaimFile::Present(_))
+                    || (matches!(claim, ClaimFile::Absent) && [0, 3].contains(&index)),
+                "{index} after {operation}"
+            );
+            let after = fixture.events();
+            assert!(after.starts_with(&before), "{index} after {operation}");
+            if ended {
+                break;
+            }
+            stops += 1;
+        }
+        assert!(stops > 0, "{index}");
+    }
+}

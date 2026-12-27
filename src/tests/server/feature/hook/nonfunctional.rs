@@ -278,3 +278,53 @@ fn leaves_each_file_whole_wherever_a_call_stops() {
     // The line of the event log, and the four operations of the atomic write.
     assert!(stops >= 5, "{stops}");
 }
+
+/// What the project, the artifacts, the input, and the environment say stays out of the event log.
+#[test]
+fn keeps_every_content_out_of_the_event_log() {
+    const MARKER: &str = "secretmarker";
+    let mut fixture = Fixture::new();
+    fixture.claim("s1", &[(BUILDER, None, &[])]);
+    fixture
+        .environment
+        .push(("SERVICE_TOKEN", MARKER.to_owned()));
+    let task = fixture.home().join("projects/web/tasks/12-contact");
+    fs::write(task.join("spec.md"), format!("# Spec: {MARKER}\n")).unwrap();
+    let code = fixture.root.join("web/main.rs");
+    fs::write(&code, format!("// {MARKER}\n")).unwrap();
+    let spec = task.join("spec.md");
+    let command = format!("cat {} && echo {MARKER}", spec.display());
+    let calls = [
+        ("agent-start", json!({"prompt": MARKER})),
+        (
+            "before-write",
+            json!({"tool_name": "Write", "tool_input": {"file_path": spec, "content": MARKER}}),
+        ),
+        (
+            "before-write",
+            json!({"tool_name": "Edit", "tool_input": {"file_path": code,
+                "old_string": MARKER, "new_string": MARKER}}),
+        ),
+        (
+            "before-shell",
+            json!({"tool_name": "Bash", "tool_input": {"command": command}}),
+        ),
+        (
+            "after-tool",
+            json!({"tool_name": "Bash", "tool_input": {"command": command},
+                "tool_response": {"stdout": MARKER, "stderr": MARKER}}),
+        ),
+        ("agent-stop", json!({"last_assistant_message": MARKER})),
+    ];
+    for (event, rest) in calls {
+        fixture.hook(event, &fixture.input("s1", Some(BUILDER), rest));
+    }
+
+    let mut lines = 0;
+    for entry in fs::read_dir(fixture.home().join("events")).unwrap() {
+        let content = fs::read_to_string(entry.unwrap().path()).unwrap();
+        assert!(!content.contains(MARKER), "{content}");
+        lines += content.lines().count();
+    }
+    assert!(lines >= 3, "{lines}");
+}

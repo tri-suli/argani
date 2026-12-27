@@ -193,6 +193,11 @@ fn approves_and_checks_nothing_of_a_task_without_its_data() {
              Stage: needs-spec-approval\nRound: 1\nAsked: 2026-03-01T09:00:00Z\n\
              Source: spec.md\nQuestion: a?\n\n",
         );
+        put(
+            &fixture,
+            "review/round-1/acceptance.md",
+            "# Acceptance: a\n",
+        );
         let file = fixture.task().join("task.json");
         match damage {
             Some(content) => fs::write(&file, content).unwrap(),
@@ -204,6 +209,7 @@ fn approves_and_checks_nothing_of_a_task_without_its_data() {
         for (arguments, input) in [
             (&["task", "approve", "WEB-12", "spec"][..], ""),
             (&["check", "WEB-12", "verification.md"][..], ""),
+            (&["check", "WEB-12", "review/round-1/acceptance.md"][..], ""),
             (&command[..], "answer WEB-12 APPROVE\n"),
         ] {
             let (exit, value) = fixture.json(arguments, input);

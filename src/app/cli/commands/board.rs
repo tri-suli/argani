@@ -17,10 +17,11 @@ use crate::cli::result::{ResultKind, Role};
 /// `all` shows every project, else only the one of `directory`; `write` exports every project.
 pub fn run(call: &Call, all: bool, write: bool, directory: Option<&Path>) -> Answer {
     let language = language_of(&call.home, directory);
-    let mut board = match board::compute(&call.home, clock::now(), language) {
-        Ok(board) => board,
-        Err(error) => return call.failed(&error),
-    };
+    // What is wrong with the home comes before what is wrong with the directory.
+    if let Err(error) = call.home.check() {
+        return call.failed(&error);
+    }
+    let mut only = None;
     if !all && !write {
         let directory = directory
             .map(Path::to_owned)
@@ -33,8 +34,13 @@ pub fn run(call: &Call, all: bool, write: bool, directory: Option<&Path>) -> Ans
             }
             Err(error) => return call.failed(&error),
         };
-        board.projects.retain(|project| project.name == name);
+        only = Some(name);
     }
+    let shown = |name: &str| only.as_ref().is_none_or(|only| only == name);
+    let board = match board::compute_shown(&call.home, clock::now(), language, shown) {
+        Ok(board) => board,
+        Err(error) => return call.failed(&error),
+    };
     let data = json!(board);
     if write && let Err(error) = board::export(&call.home, &data) {
         return export_failed(call, language, &error);

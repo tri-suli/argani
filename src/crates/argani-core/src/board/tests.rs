@@ -1011,6 +1011,31 @@ fn reports_an_inconsistent_registry() {
 }
 
 #[test]
+fn shows_one_project_as_the_board_of_all_does() {
+    let fixture = Fixture::new();
+    fixture.task("web", "01-a", &done());
+    fixture.task("api", "01-b", &Folder::new());
+    // What the other projects say about a project stays: a shared prefix, an unknown name.
+    for (name, old, new) in [
+        ("api", "\"API\"", "\"WEB\""),
+        ("web", "[\"api\"]", "[\"api\",\"lama\"]"),
+    ] {
+        let file = fixture.home.project_file(name);
+        let project = fs::read_to_string(&file).unwrap();
+        assert!(project.contains(old));
+        fs::write(&file, project.replace(old, new)).unwrap();
+    }
+
+    let mut all = fixture.board();
+    let web = |name: &str| name == "web";
+    let one = compute_shown(&fixture.home, at(NOW), Language::En, web).unwrap();
+
+    all.projects.remove(0);
+    assert!(all.projects[0].error.is_some() && !all.projects[0].warnings.is_empty());
+    assert_eq!(one, all);
+}
+
+#[test]
 fn goes_on_without_a_task_folder_list() {
     let fixture = Fixture::new();
     fs::write(fixture.home.tasks_folder("web"), "x").unwrap();

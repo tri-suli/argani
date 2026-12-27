@@ -280,6 +280,17 @@ pub fn export(home: &ArganiHome, board: &Value) -> Result<()> {
 /// The board of every project, sorted by name, at `now`. The same files and time give the same
 /// board (NFR-BRD-005).
 pub fn compute(home: &ArganiHome, now: SystemTime, language: Language) -> Result<Board> {
+    compute_shown(home, now, language, |_| true)
+}
+
+/// As `compute`, with only the projects that `shown` accepts by name. The tasks of the others
+/// are not read, so the board of one project does not cost that of all (NFR-BRD-001).
+pub fn compute_shown(
+    home: &ArganiHome,
+    now: SystemTime,
+    language: Language,
+    shown: impl Fn(&str) -> bool,
+) -> Result<Board> {
     home.check()?;
     // The board holds paths of the home as text.
     utf8(home.root())?;
@@ -294,6 +305,7 @@ pub fn compute(home: &ArganiHome, now: SystemTime, language: Language) -> Result
     }
     let projects = files
         .iter()
+        .filter(|file| shown(&file.folder))
         .map(|file| {
             let mut board = project_board(home, file, now, language);
             let shared = board

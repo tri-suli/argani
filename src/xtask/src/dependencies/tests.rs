@@ -79,7 +79,7 @@ fn deny_check(directory: &Path, check: &str) -> (bool, String) {
     real(directory, &command)
 }
 
-// The table of PRD-10 section 10.2.
+// The table of PRD-10 section 10.2, and `mimalloc` for the Linux musl binaries.
 // req: FR-TEC-007 AC 1
 #[test]
 fn allows_the_product_no_other_crate_than_the_specified_ones() {
@@ -94,6 +94,7 @@ fn allows_the_product_no_other_crate_than_the_specified_ones() {
         "httparse",
         "ignore",
         "jiff",
+        "mimalloc",
         "pulldown-cmark",
         "rusqlite",
         "rust-embed",

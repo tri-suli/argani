@@ -35,8 +35,9 @@ const HOME_FIXTURES: [(&str, &str); 6] = [
 const COMMAND_INPUTS: [&str; 3] = ["agent-input", "answer", "command-text"];
 
 /// Fixtures that no subcommand reads.
-const NOT_INPUTS: [&str; 4] = [
+const NOT_INPUTS: [&str; 5] = [
     "agent-script",
+    "commonmark-examples",
     "hook-event",
     "legacy-behavior",
     "message-catalog",

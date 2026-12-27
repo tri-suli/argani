@@ -251,7 +251,10 @@ fn comments(source: &str, html: Vec<Range<usize>>) -> Vec<bool> {
 
 #[cfg(test)]
 mod tests {
+    use pulldown_cmark::HeadingLevel;
+
     use super::{Document, field};
+    use crate::checker::corpus::tests::read;
 
     #[test]
     fn reads_a_value_only_after_its_colon() {
@@ -301,6 +304,64 @@ mod tests {
         assert!(document.has_section("w") && !document.has_section("y"));
         assert!(document.block_after(99).is_none() && document.block_after(9).is_none());
         assert!(document.block_after(0).is_none());
+    }
+
+    /// The heading levels and the contents of the code blocks, in their order in `html`.
+    fn structure_of(html: &str) -> (Vec<HeadingLevel>, Vec<String>) {
+        let levels = html
+            .match_indices("<h")
+            .filter_map(|(at, _)| html[at + 2..].split_once('>')?.0.parse::<usize>().ok())
+            .map(|level| HeadingLevel::try_from(level).unwrap())
+            .collect();
+        let blocks = html
+            .split("<pre><code")
+            .skip(1)
+            .map(|block| {
+                let content = block.split_once('>').unwrap().1;
+                let content = content.split_once("</code></pre>").unwrap().0;
+                [
+                    ("&lt;", "<"),
+                    ("&gt;", ">"),
+                    ("&quot;", "\""),
+                    ("&amp;", "&"),
+                ]
+                .iter()
+                .fold(content.to_owned(), |text, (from, to)| {
+                    text.replace(from, to)
+                })
+            })
+            .collect();
+        (levels, blocks)
+    }
+
+    // req: FR-TEC-007 AC 2
+    #[test]
+    fn finds_the_headings_and_code_blocks_that_the_specification_names() {
+        let fence = "`".repeat(32);
+        for (name, examples) in [
+            ("atx-headings", 18),
+            ("setext-headings", 27),
+            ("fenced-code-blocks", 29),
+        ] {
+            let bytes = read(&format!("commonmark-examples/{name}.txt"));
+            // The specification writes a tab as an arrow.
+            let content = String::from_utf8(bytes).unwrap().replace('→', "\t");
+            let mut found = 0;
+            for example in content.split(&format!("{fence} example\n")).skip(1) {
+                let example = example.split_once(&fence).unwrap().0;
+                let (markdown, html) = example.split_once("\n.\n").unwrap();
+                let document = Document::read(&format!("{markdown}\n"));
+                let headings = document.lines.iter().filter_map(|line| line.heading);
+                let blocks = document.blocks.iter().map(|block| block.content.clone());
+                assert_eq!(
+                    (headings.collect(), blocks.collect()),
+                    structure_of(html),
+                    "{name}: {markdown}"
+                );
+                found += 1;
+            }
+            assert_eq!(found, examples, "{name}");
+        }
     }
 
     // req: FR-ART-003

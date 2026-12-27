@@ -392,6 +392,11 @@ fn links_a_fix_to_a_done_task_of_the_same_project() -> Result<()> {
     );
     assert!(!data.continues_edited);
     assert_eq!(tree(&origin.folder), before);
+    let summary = ledger(&home).pop().unwrap();
+    assert_eq!(
+        (&summary["code"], &summary["continues"]),
+        (&json!("WEB-2"), &json!({"code": "WEB-1", "kind": "fix"}))
+    );
 
     for (wanted, stage_done) in [("WEB-1", false), ("WEB-9", true), ("API-1", true)] {
         let is_done: &dyn Fn(&Path) -> bool = if stage_done { &done } else { &open };

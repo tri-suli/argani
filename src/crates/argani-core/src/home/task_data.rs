@@ -89,7 +89,11 @@ impl TaskData {
         if let Some(found) = version.filter(|found| *found > TASK_SCHEMA_VERSION) {
             return Err(Error::HomeSchemaNewer { file: path, found });
         }
-        serde_json::from_value(value).map_err(|_| invalid())
+        // Any other path would be read from where the process runs.
+        serde_json::from_value(value)
+            .ok()
+            .filter(|data: &Self| Path::new(&data.working_directory).is_absolute())
+            .ok_or_else(invalid)
     }
 
     /// Replaces the file as a whole and makes it durable. The guard is the task lock.

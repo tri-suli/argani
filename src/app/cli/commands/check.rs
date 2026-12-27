@@ -13,9 +13,13 @@ use crate::cli::result::ResultKind;
 
 pub fn run(call: &Call, task: &FoundTask, file: &str) -> Answer {
     // Before the task folder is read, so that a foreign name opens no file.
-    if Artifact::from_path(file).is_none() {
+    let Some(artifact) = Artifact::from_path(file) else {
         return call.usage();
-    }
+    };
+    let needs_directory = matches!(
+        artifact,
+        Artifact::Verification | Artifact::Acceptance { .. }
+    );
     let read = call
         .home
         .project(&task.project)
@@ -24,7 +28,7 @@ pub fn run(call: &Call, task: &FoundTask, file: &str) -> Answer {
         Ok(read) => read,
         Err(error) => return call.failed(&error),
     };
-    let found = with_environment(task, true, |environment| {
+    let found = with_environment(task, needs_directory, |environment| {
         check_artifact(&snapshot, &project, file, environment)
     });
     let violations = match found {

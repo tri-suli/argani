@@ -180,7 +180,10 @@ fn stops_an_action_that_needs_the_directory_of_a_task_without_its_data() {
 
 #[test]
 fn approves_and_checks_nothing_of_a_task_without_its_data() {
-    for damage in [None, Some("{")] {
+    let relative = r#"{"schemaVersion":1,"createdAt":"","workingDirectory":"","projectRoot":"/",
+        "continues":null,"continuesEdited":false,"splitFrom":null,"splitIndex":null,
+        "splitReason":null,"after":[]}"#;
+    for damage in [None, Some("{"), Some(relative)] {
         let fixture = with_project_files();
         specified(&fixture, false);
         put(
@@ -188,7 +191,7 @@ fn approves_and_checks_nothing_of_a_task_without_its_data() {
             "needs-human.md",
             "# Needs human: a\n\n## Visit 1\nReason: protocol-approval\n\
              Stage: needs-spec-approval\nRound: 1\nAsked: 2026-03-01T09:00:00Z\n\
-             Source: spec.md\n- x\n\n",
+             Source: spec.md\nQuestion: a?\n\n",
         );
         let file = fixture.task().join("task.json");
         match damage {
@@ -200,7 +203,7 @@ fn approves_and_checks_nothing_of_a_task_without_its_data() {
 
         for (arguments, input) in [
             (&["task", "approve", "WEB-12", "spec"][..], ""),
-            (&["check", "WEB-12", "spec.md"][..], ""),
+            (&["check", "WEB-12", "verification.md"][..], ""),
             (&command[..], "answer WEB-12 APPROVE\n"),
         ] {
             let (exit, value) = fixture.json(arguments, input);
@@ -210,9 +213,13 @@ fn approves_and_checks_nothing_of_a_task_without_its_data() {
         assert_eq!(after, before);
 
         // What needs no working directory goes on.
+        let (exit, value) = fixture.json(&["check", "WEB-12", "spec.md"], "");
+        assert_eq!(exit, 0, "{value}");
         let (exit, value) = fixture.json(&["task", "sync", "WEB-12"], "");
         assert_eq!(exit, 0, "{value}");
         let (exit, value) = fixture.json(&command, "cancel WEB-12\n");
         assert_eq!(exit, 0, "{value}");
+        let (exit, value) = fixture.json(&command, "answer WEB-12 APPROVE\n");
+        assert_eq!((exit, key(&value)), (1, "task-closed"), "{value}");
     }
 }

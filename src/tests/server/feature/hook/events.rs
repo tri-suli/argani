@@ -111,3 +111,50 @@ fn decides_on_an_input_as_on_the_same_neutral_event() {
     // Every kind of decision is among the fixtures.
     assert_eq!(decisions.len(), 3, "{decisions:?}");
 }
+
+#[test]
+fn records_the_fields_of_the_neutral_event_of_an_agent() {
+    let mut fixture = Fixture::new();
+    fixture.set_time("2026-12-12T09:30:00.000Z");
+    let transcript = fixture.root.join("transcript.jsonl");
+    fs::write(
+        &transcript,
+        include_str!("../../fixtures/hook-input/valid-transcript.jsonl"),
+    )
+    .unwrap();
+    let expected: Value = serde_json::from_str(EXPECTED).unwrap();
+    let inputs = [
+        (
+            "valid-agent-start",
+            include_str!("../../fixtures/hook-input/valid-agent-start.json"),
+        ),
+        (
+            "valid-agent-stop",
+            include_str!("../../fixtures/hook-input/valid-agent-stop.json"),
+        ),
+    ];
+    for (name, input) in inputs {
+        let input = input.replace(
+            "/work/web/transcript.jsonl",
+            &transcript.display().to_string(),
+        );
+        let event = expected[name].as_object().unwrap();
+        let event_name = event["event"].as_str().unwrap();
+
+        fixture.hook(event_name, &serde_json::from_str(&input).unwrap());
+
+        let recorded = fixture.named(event_name);
+        assert_eq!(recorded.len(), 1, "{name}");
+        // The event log leaves out who called and from where, and the text of the agent input.
+        let kept = event.iter().filter(|(field, _)| {
+            !matches!(
+                field.as_str(),
+                "caller" | "callerAgent" | "callerInstance" | "cwd" | "input"
+            )
+        });
+        for (field, value) in kept {
+            let key = if field == "time" { "ts" } else { field };
+            assert_eq!(recorded[0].get(key), Some(value), "{name}: {field}");
+        }
+    }
+}

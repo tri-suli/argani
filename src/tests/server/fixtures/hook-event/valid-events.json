@@ -80,6 +80,8 @@
     "callerAgent": "argani:builder",
     "callerInstance": "agent-1",
     "cwd": "/work/web",
+    "time": "2026-12-12T09:30:00.000Z",
+    "model": null,
     "agent": "argani:builder",
     "agentInstance": "agent-1"
   },
@@ -90,6 +92,7 @@
     "callerAgent": "argani:builder",
     "callerInstance": "agent-1",
     "cwd": "/work/web",
+    "time": "2026-12-12T09:30:00.000Z",
     "agent": "argani:builder",
     "agentInstance": "agent-1",
     "input": "Build the contact page",

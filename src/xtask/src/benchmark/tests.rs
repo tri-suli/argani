@@ -1,13 +1,21 @@
-use std::path::Path;
-use std::time::{Duration, Instant};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use super::operation::Summary;
 use super::*;
 use crate::check::tests::{METADATA, Recorder, metadata};
 
-const FAST: Duration = Duration::from_millis(5);
+mod fake;
+mod requirements;
+
+use fake::{FAST, answer, arguments, outcome, run_fake, run_small, says};
+
+const WARMUP: usize = Counts::DEFAULT.warmup;
+const SAMPLES: usize = Counts::DEFAULT.samples;
 
 /// A repository with the launcher, and tools that "build" into its target directory.
 fn repository() -> (TempDir, Recorder) {
@@ -32,26 +40,20 @@ fn row<'a>(output: &'a str, operation: &str) -> Vec<&'a str> {
     line.split_whitespace().collect()
 }
 
-/// Runs the benchmark with a timer that is told the number of the call, per way of calling.
+/// Runs the benchmark with a timer for `--version` calls that is told the number of the call,
+/// per way of calling; every other call answers like the product.
 fn measured(timer: impl Fn(bool, usize) -> Option<Duration>) -> (u8, String, TempDir) {
-    let (root, mut tools) = repository();
     let mut calls = [0, 0];
-    let mut out = Vec::new();
-    let code = run(
-        root.path(),
-        None,
-        &mut tools,
-        &mut |_, command| {
-            if command[0] == "sleep" {
-                return Some(FAST);
-            }
-            let launcher = command[0] == "sh";
-            calls[usize::from(launcher)] += 1;
-            timer(launcher, calls[usize::from(launcher)])
-        },
-        &mut out,
-    );
-    (code, String::from_utf8(out).unwrap(), root)
+    run_fake(true, |call| {
+        let launched = call.command[0] == "sh";
+        let version = call.command.last().is_some_and(|last| last == "--version");
+        // Those of NFR-ARC-001 are answered as every other call.
+        if !version || call.user_home.ends_with("start") {
+            return answer(call);
+        }
+        calls[usize::from(launched)] += 1;
+        timer(launched, calls[usize::from(launched)]).map(outcome)
+    })
 }
 
 #[test]
@@ -133,13 +135,7 @@ fn names_the_run_that_the_workflow_started() {
     let attempt = |attempt| {
         let (root, mut tools) = repository();
         let mut out = Vec::new();
-        run(
-            root.path(),
-            attempt,
-            &mut tools,
-            &mut |_, _| Some(FAST),
-            &mut out,
-        );
+        run_small(&root, attempt, &mut tools, &mut answer, &mut out);
         String::from_utf8(out).unwrap()
     };
     let output = attempt(Some("second, after a failed first run"));
@@ -157,13 +153,7 @@ fn leaves_no_report_of_an_earlier_run() {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, "old").unwrap();
     tools.failing = Some("cargo build".into());
-    let code = run(
-        root.path(),
-        None,
-        &mut tools,
-        &mut |_, _| Some(FAST),
-        &mut Vec::new(),
-    );
+    let code = run_small(&root, None, &mut tools, &mut answer, &mut Vec::new());
     assert_eq!(code, 1);
     assert!(!file.exists());
 }
@@ -177,22 +167,22 @@ fn measures_a_sleeping_command_a_thousand_times() {
     let (root, mut tools) = repository();
     let mut slept = 0;
     let mut out = Vec::new();
-    run(
-        root.path(),
+    run_small(
+        &root,
         None,
         &mut tools,
-        &mut |folder, command| {
-            if command[0] != "sleep" {
-                return Some(FAST);
+        &mut |call| {
+            if call.command[0] != "sleep" {
+                return answer(call);
             }
             slept += 1;
             let around = Instant::now();
-            let elapsed = time_process(folder, command).unwrap();
+            let timed = time_process(call).unwrap();
             assert!(
-                elapsed >= FAST && elapsed <= around.elapsed(),
-                "{elapsed:?}"
+                timed.elapsed >= FAST && timed.elapsed <= around.elapsed(),
+                "{timed:?}"
             );
-            Some(elapsed)
+            Some(timed)
         },
         &mut out,
     );
@@ -208,23 +198,14 @@ fn measures_a_sleeping_command_a_thousand_times() {
 #[test]
 fn fails_when_the_calibration_is_outside_its_bounds() {
     let calibrated = |microseconds| {
-        let (root, mut tools) = repository();
-        let mut out = Vec::new();
-        let code = run(
-            root.path(),
-            None,
-            &mut tools,
-            &mut |_, command| {
-                Some(if command[0] == "sleep" {
-                    assert_eq!(command, ["sleep", "0.005"]);
-                    Duration::from_micros(microseconds)
-                } else {
-                    FAST
-                })
-            },
-            &mut out,
-        );
-        (code, String::from_utf8(out).unwrap())
+        let (code, output, _root) = run_fake(true, |call| {
+            if call.command[0] == "sleep" {
+                assert_eq!(call.command, ["sleep", "0.005"]);
+                return Some(outcome(Duration::from_micros(microseconds)));
+            }
+            answer(call)
+        });
+        (code, output)
     };
     for (microseconds, code, verdict) in [
         (4_999, 1, "failed"),
@@ -246,13 +227,13 @@ fn measures_the_release_binary_through_the_packaged_launcher() {
     let (root, mut tools) = repository();
     let mut commands = Vec::new();
     let mut out = Vec::new();
-    run(
-        root.path(),
+    run_small(
+        &root,
         None,
         &mut tools,
-        &mut |_, command| {
-            commands.push(command.join(" "));
-            Some(FAST)
+        &mut |call| {
+            commands.push(call.command.join(" "));
+            answer(call)
         },
         &mut out,
     );
@@ -270,7 +251,6 @@ fn measures_the_release_binary_through_the_packaged_launcher() {
         .join(crate::product::local_target().unwrap())
         .join("argani");
     assert_eq!(std::fs::read_to_string(&binary).unwrap(), "binary");
-    assert_eq!(commands.len(), 3 * (WARMUP + SAMPLES));
     assert_eq!(commands[0], format!("{} --version", binary.display()));
     assert_eq!(
         commands[1],
@@ -311,14 +291,9 @@ fn fails_when_a_call_does_not_succeed() {
 }
 
 #[test]
-fn lists_every_other_target_as_not_measured() {
+fn lists_every_later_target_as_not_measured() {
     let (_, output, _root) = measured(|_, _| Some(FAST));
     for requirement in [
-        "NFR-ARC-001",
-        "NFR-ART-002",
-        "NFR-BRD-001",
-        "NFR-HOK-001",
-        "NFR-TEC-002",
         "NFR-AGT-001",
         "NFR-FAC-001",
         "NFR-DST-004",
@@ -343,16 +318,33 @@ fn lists_every_other_target_as_not_measured() {
 fn times_one_new_process_per_sample() {
     let directory = TempDir::new().unwrap();
     let script = "echo $$ >> processes; sleep 0.005";
+    let shell = |script: &str| Call {
+        command: ["sh", "-c", script].map(str::to_owned).to_vec(),
+        directory: directory.path().to_owned(),
+        input: None,
+        user_home: directory.path().to_owned(),
+        argani_home: directory.path().join(".argani"),
+        capture: directory.path().join("capture"),
+    };
     for _ in 0..3 {
         // Only the lower bound holds on every machine: the process sleeps that long.
-        let elapsed = time_process(directory.path(), &["sh", "-c", script]).unwrap();
+        let elapsed = time_process(&shell(script)).unwrap().elapsed;
         assert!(elapsed >= FAST, "{elapsed:?}");
     }
     let processes = std::fs::read_to_string(directory.path().join("processes")).unwrap();
     let processes: std::collections::BTreeSet<&str> = processes.lines().collect();
     assert_eq!(processes.len(), 3);
-    assert!(time_process(directory.path(), &["sh", "-c", "exit 1"]).is_none());
-    assert!(time_process(Path::new("/"), &["argani-no-such-program"]).is_none());
+    assert!(time_process(&shell("exit 1")).is_none());
+    let missing = Call {
+        command: vec!["argani-no-such-program".into()],
+        ..shell("")
+    };
+    assert!(time_process(&missing).is_none());
+    // The process sees the homes of the benchmark, never those of who runs it.
+    let found = time_process(&shell("echo \"$HOME $ARGANI_HOME\"; echo problem >&2")).unwrap();
+    let home = directory.path().display();
+    assert_eq!(found.output, format!("{home} {home}/.argani\n"));
+    assert_eq!(found.errors, "problem\n");
 }
 
 #[test]

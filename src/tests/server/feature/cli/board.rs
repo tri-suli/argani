@@ -408,19 +408,25 @@ fn shows_the_same_board_in_every_time_zone_and_language_of_the_system() {
     }
 }
 
-/// The JSON files of the Argani home by their path, without the folder of the fixture.
-fn json_files(fixture: &Fixture) -> BTreeMap<PathBuf, String> {
+/// The files of the Argani home by their path, without the folder of the fixture and without the
+/// temporary files that a stop leaves. Only the JSON files have their content.
+fn files_left(fixture: &Fixture) -> BTreeMap<PathBuf, String> {
     let root = fixture.root.to_string_lossy().into_owned();
     let mut found = data(fixture);
-    found.retain(|path, _| {
-        path.extension()
-            .is_some_and(|extension| extension == "json")
-    });
+    found.retain(|path, _| !path.to_string_lossy().contains(".tmp-"));
     found
         .into_iter()
         .map(|(path, content)| {
+            let is_json = path
+                .extension()
+                .is_some_and(|extension| extension == "json");
+            let content = if is_json {
+                text(&content)
+            } else {
+                String::new()
+            };
             let path = path.strip_prefix(&fixture.root).unwrap().to_owned();
-            (path, text(&content).replace(&root, "ROOT"))
+            (path, content.replace(&root, "ROOT"))
         })
         .collect()
 }
@@ -430,9 +436,9 @@ fn json_files(fixture: &Fixture) -> BTreeMap<PathBuf, String> {
 /// was never stopped.
 fn stopped_everywhere(new: fn() -> Fixture, arguments: &[&str], input: &str) {
     let done = new();
-    let old = json_files(&done);
+    let old = files_left(&done);
     assert_eq!(done.json(arguments, input).0, 0);
-    let expected = json_files(&done);
+    let expected = files_left(&done);
     assert_ne!(old, expected);
     let mut stops = 0;
     for operation in 1.. {
@@ -447,7 +453,12 @@ fn stopped_everywhere(new: fn() -> Fixture, arguments: &[&str], input: &str) {
         ]);
         let ended = fixture.call(arguments, input.as_bytes()).status.success();
         fixture.environment.pop();
-        for (path, content) in json_files(&fixture) {
+        let left = files_left(&fixture);
+        assert!(
+            old.keys().all(|path| left.contains_key(path)),
+            "{operation}"
+        );
+        for (path, content) in left {
             assert!(
                 [old.get(&path), expected.get(&path)].contains(&Some(&content)),
                 "{operation}: {}",
@@ -460,7 +471,7 @@ fn stopped_everywhere(new: fn() -> Fixture, arguments: &[&str], input: &str) {
         stops += 1;
         let (exit, value) = fixture.json(arguments, input);
         assert_eq!(exit, 0, "{operation}: {value}");
-        assert_eq!(json_files(&fixture), expected, "{operation}");
+        assert_eq!(files_left(&fixture), expected, "{operation}");
     }
     assert!(stops >= 4, "{stops}");
 }

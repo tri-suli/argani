@@ -342,6 +342,29 @@ fn replaces_no_damaged_entry_while_another_task_builds() {
     assert_eq!(create(&task).unwrap(), created());
 }
 
+#[test]
+fn asks_for_the_build_of_another_task_only_beside_a_damaged_entry() {
+    let task = task();
+    let other = task.another("Second");
+    builds_on(&task, other.code.number, "2026-12-05T10:00:00.000Z");
+    assert_eq!(create(&task).unwrap(), created());
+}
+
+#[test]
+fn does_not_take_its_own_build_for_that_of_another_task() {
+    let task = task();
+    fs::write(project_folder(&task).join("snapshot.json"), "damaged").unwrap();
+    builder_runs(&task, 0);
+    let result = create(&task);
+    assert!(
+        matches!(
+            result,
+            Err(Error::Snapshot(snapshot::Error::Invalid { .. }))
+        ),
+        "{result:?}"
+    );
+}
+
 fn builder_history(task: &Fixture, revision: u32) {
     let run = json!({
         "ts": "2026-12-05T10:00:00.000Z", "schemaVersion": 1, "kind": "run", "run": 1,

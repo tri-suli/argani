@@ -3,9 +3,15 @@ name: nightly
 on:
   schedule:
     - cron: "0 18 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
+  issues: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  NIGHTLY_LOG: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
 jobs:
   nightly:
@@ -15,4 +21,55 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: develop
-      - run: cargo xtask nightly
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.14"
+      - run: rustup toolchain install
+      # These versions must match src/xtask/data/tool-versions.toml.
+      - run: rustup toolchain install nightly-2026-12-25 --profile minimal --component llvm-tools
+      - run: cargo install --locked cargo-deny --version 0.22.3
+      - run: cargo install --locked cargo-llvm-cov --version 0.9.4
+      - run: cargo xtask nightly --part dependency-audit --report-failures
+      # Each part reports its own result, whatever the one before it says.
+      - if: ${{ !cancelled() }}
+        run: cargo xtask nightly --part branch-coverage --report-failures
+      - if: ${{ !cancelled() }}
+        run: cargo xtask nightly --part models --report-failures
+      - if: ${{ !cancelled() }}
+        run: cargo xtask nightly --part concurrency --report-failures
+
+  # 15 minutes for each target do not fit in the 6 hours of one runner, so the groups of this matrix
+  # share the targets. `cargo xtask` takes their number from the matrix.
+  fuzzing:
+    runs-on: ubuntu-24.04
+    # Below the limit of the runner, so that the run is cancelled and the upload still happens.
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: develop
+      - run: rustup toolchain install
+      # These versions must match src/xtask/data/tool-versions.toml.
+      - run: rustup toolchain install nightly-2026-12-25 --profile minimal
+      - run: cargo install --locked cargo-fuzz --version 0.13.2
+      - run: cargo xtask nightly --part fuzzing --group ${{ matrix.group }}/${{ strategy.job-total }} --report-failures
+      # The inputs that broke a target, to be kept as regression cases.
+      - if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-failures-${{ matrix.group }}
+          path: src/tests/server/fuzz/artifacts/
+
+  windows-build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: develop
+      - run: rustup toolchain install
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: cargo xtask nightly --part windows-build --report-failures

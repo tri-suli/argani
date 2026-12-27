@@ -76,10 +76,21 @@ pub fn stop_after<T>(operation: u64, action: impl FnOnce() -> T) -> Option<T> {
     }
 }
 
+/// The inode of a file and when it was made, as the inode of a deleted file may be given again.
+#[cfg(unix)]
+type Identity = (u64, Option<SystemTime>);
+
+#[cfg(unix)]
+fn identity(metadata: &std::fs::Metadata) -> Identity {
+    use std::os::unix::fs::MetadataExt as _;
+
+    (metadata.ino(), metadata.created().ok())
+}
+
 #[cfg(unix)]
 thread_local! {
-    /// How many bytes of each file, by its inode, are on the disk for certain.
-    static DURABLE: RefCell<Option<HashMap<u64, u64>>> = const { RefCell::new(None) };
+    /// How many bytes of each file are on the disk for certain.
+    static DURABLE: RefCell<Option<HashMap<Identity, u64>>> = const { RefCell::new(None) };
 }
 
 /// Like `stop_after`, and then the power fails: every file below `root` keeps only the content that
@@ -92,15 +103,13 @@ thread_local! {
 /// When a file below `root` cannot be read or cut.
 #[cfg(unix)]
 pub fn lose_power_after<T>(root: &Path, operation: u64, action: impl FnOnce() -> T) -> Option<T> {
-    use std::os::unix::fs::MetadataExt as _;
-
     let before = files_below(root).into_iter();
-    let before = before.map(|(_, metadata)| (metadata.ino(), metadata.len()));
+    let before = before.map(|(_, metadata)| (identity(&metadata), metadata.len()));
     DURABLE.set(Some(before.collect()));
     let result = stop_after(operation, action);
     let durable = DURABLE.take().unwrap_or_default();
     for (path, metadata) in files_below(root) {
-        let kept = durable.get(&metadata.ino()).copied().unwrap_or(0);
+        let kept = durable.get(&identity(&metadata)).copied().unwrap_or(0);
         if kept < metadata.len() {
             let file = OpenOptions::new().write(true).open(&path);
             let cut = file.and_then(|file| file.set_len(kept));
@@ -127,17 +136,18 @@ fn files_below(folder: &Path) -> Vec<(PathBuf, std::fs::Metadata)> {
 
 #[cfg(unix)]
 fn note_durable(operation: Operation, path: &Path) {
-    use std::os::unix::fs::MetadataExt as _;
-
     DURABLE.with_borrow_mut(|durable| {
         let Some(durable) = durable else { return };
         let Ok(metadata) = std::fs::metadata(path) else {
             return;
         };
         match operation {
-            // The file system may give the inode of a deleted file again.
-            Operation::CreateTemporary | Operation::Write => drop(durable.remove(&metadata.ino())),
-            Operation::SyncFile => drop(durable.insert(metadata.ino(), metadata.len())),
+            Operation::CreateTemporary | Operation::Write => {
+                durable.remove(&identity(&metadata));
+            }
+            Operation::SyncFile => {
+                durable.insert(identity(&metadata), metadata.len());
+            }
             _ => {}
         }
     });

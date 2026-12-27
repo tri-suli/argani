@@ -424,7 +424,7 @@ fn applies_the_limits_of_an_approved_document_only_while_it_is_written_or_accept
     assert_eq!(keys(&found), ["ac-human-reason-invalid"]);
 }
 
-// req: NFR-ART-006
+// req: NFR-ART-006, FR-QAS-005 AC 4
 #[test]
 fn every_lawful_fixture_reads_as_commonmark_with_its_headings() {
     let mut headings = 0;

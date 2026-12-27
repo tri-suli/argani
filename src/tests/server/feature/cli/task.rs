@@ -281,3 +281,115 @@ fn tells_the_human_of_their_actions_when_the_spec_is_approved() {
     let task = &board["data"]["projects"][0]["tasks"][0];
     assert_eq!(task["stage"], "needs-build", "{board}");
 }
+
+/// The Argani home on another machine: another folder of the user, and no folder of the project.
+// req: FR-ARC-015 AC 1
+#[test]
+fn syncs_a_copied_home_as_the_original() {
+    let questions = fixture_file("intent/valid-three-questions.md");
+    let cases = [
+        vec![],
+        vec![("intent.md", intent())],
+        vec![("intent.md", questions)],
+        vec![("intent.md", "not an intent".to_owned())],
+        vec![("cancel.md", "# Cancelled: x\n".to_owned())],
+    ];
+    for files in cases {
+        let (original, other) = (task_fixture(), Fixture::without_home());
+        for (name, content) in &files {
+            put(&original, name, content);
+        }
+        for (path, content) in original.files() {
+            let copy = other.root.join(path.strip_prefix(&original.root).unwrap());
+            fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            fs::write(copy, content).unwrap();
+        }
+        let left = |fixture: &Fixture| -> BTreeMap<PathBuf, String> {
+            let home = fixture.home().display().to_string();
+            let found = data(fixture).into_iter();
+            let found = found.filter(|(path, _)| !path.ends_with("index.db"));
+            found
+                .map(|(path, content)| {
+                    let path = path.strip_prefix(&fixture.root).unwrap().to_owned();
+                    (path, text(&content).replace(&home, "HOME"))
+                })
+                .collect()
+        };
+        assert_eq!(left(&original), left(&other));
+
+        let expected = sync(&original);
+        let written = left(&original);
+        fs::remove_dir_all(original.root.join("web")).unwrap();
+        let found = sync(&other);
+
+        let answer = |value: &Value, fixture: &Fixture| {
+            let home = fixture.home().display().to_string();
+            value.to_string().replace(&home, "HOME")
+        };
+        assert_eq!(found.0, expected.0, "{}", found.1);
+        assert_eq!(answer(&found.1, &other), answer(&expected.1, &original));
+        assert_eq!(left(&other), written);
+    }
+}
+
+/// Before the first write the action stops. After it, the action is done and only warns.
+// req: FR-TEC-008 AC 10
+#[test]
+fn reports_the_same_ledger_problem_as_an_error_and_as_a_warning() {
+    let new = || {
+        let fixture = task_fixture();
+        put(&fixture, "intent.md", &intent());
+        fixture
+    };
+    let ledger = |fixture: &Fixture| fixture.home().join("ledger.jsonl");
+    let approve = ["task", "approve", "WEB-12", "intent"];
+    let line = {
+        let fixture = new();
+        assert_eq!(fixture.json(&approve, "").0, 0);
+        fs::read_to_string(ledger(&fixture)).unwrap()
+    };
+
+    let refused = new();
+    fs::write(ledger(&refused), "").unwrap();
+    fs::set_permissions(ledger(&refused), fs::Permissions::from_mode(0o400)).unwrap();
+    let (exit, error) = refused.json(&approve, "");
+    assert_eq!((exit, key(&error)), (3, "ledger-unwritable"), "{error}");
+    assert_eq!(read(&refused, "intent.md"), intent());
+
+    // The ledger can be opened, but it is longer than a file of this process may become.
+    let mut warned = new();
+    warned
+        .environment
+        .push(("LLVM_PROFILE_FILE", "/dev/null".to_owned()));
+    let old = line.replace("\"column\":\"Spec\"", "\"column\":\"Intent\"");
+    assert_ne!(old, line);
+    fs::write(ledger(&warned), old.repeat(400_000 / old.len())).unwrap();
+    let call = warned.command(&approve);
+    let mut limited = Command::new("/bin/sh");
+    limited
+        .args(["-c", "trap '' XFSZ; ulimit -f 256; exec \"$0\" \"$@\""])
+        .arg(call.get_program())
+        .args(call.get_args())
+        .env_clear()
+        .envs(
+            call.get_envs()
+                .filter_map(|(name, value)| Some((name, value?))),
+        )
+        .current_dir(call.get_current_dir().unwrap());
+    let output = limited.output().unwrap();
+    let (exit, warning) = super::line(&output);
+    assert_eq!((exit, key(&warning)), (0, "ledger-unwritable"), "{warning}");
+    assert_eq!(warning["result"], "ok");
+    assert!(read(&warned, "intent.md").contains("Status: approved"));
+
+    // The same entry of the catalog: only the file and the reason of the system differ.
+    let words = |value: &Value, fixture: &Fixture| {
+        let file = ledger(fixture).display().to_string();
+        let shown = message(value).to_owned();
+        let (before, rest) = shown.split_once(&file).unwrap();
+        let (between, _) = rest.split_once(": ").unwrap();
+        let (_, action) = rest.split_once('\n').unwrap();
+        [before, between, action].map(str::to_owned)
+    };
+    assert_eq!(words(&error, &refused), words(&warning, &warned));
+}

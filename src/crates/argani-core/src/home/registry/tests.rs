@@ -607,3 +607,68 @@ fn claims_nothing_by_a_relative_path_written_by_hand() {
 
     assert!(home.resolve(&web).is_err());
 }
+
+/// The four kinds of problems that only the registry finds, in both languages. The other 21 are in
+/// the tests of the configuration.
+// req: FR-QAS-005 AC 7
+#[test]
+fn names_the_problems_of_the_registry_in_both_languages() -> Result<()> {
+    let (folder, home) = home();
+    let web = directory(folder.path(), "web");
+    let other = directory(folder.path(), "other");
+    register(&home, "web", "WEB", &web, json!({}))?;
+    fs::create_dir_all(home.project_folder("web").join("tasks/01-a")).unwrap();
+    let both = |found: &[Violation]| {
+        assert_eq!(found.len(), 1, "{found:?}");
+        [Language::En, Language::Id].map(|language| found[0].text(language))
+    };
+    let refused = |error: Option<Error>| match error {
+        Some(Error::ConfigInvalid { violations, .. }) => both(&violations),
+        other => panic!("{other:?}"),
+    };
+
+    assert_eq!(
+        refused(register(&home, "other", "WEB", &other, json!({})).err()),
+        [
+            "key prefix: WEB is already used by project web",
+            "kunci prefix: WEB sudah dipakai proyek web"
+        ]
+    );
+    let renamed = changes(json!({"prefix": "WBS"}));
+    assert_eq!(
+        refused(
+            home.update_project(&locks(&home), &holder(), "web", renamed)
+                .err()
+        ),
+        [
+            "key prefix: cannot be changed once the project has tasks; the prefix stays WEB",
+            "kunci prefix: tidak bisa diubah sesudah proyek punya task; awalan tetap WEB"
+        ]
+    );
+    let file = other.join("file");
+    fs::write(&file, "").unwrap();
+    let shown = file.display();
+    assert_eq!(
+        refused(register(&home, "other", "OTH", &file, json!({})).err()),
+        [
+            format!("key paths: directory {shown} does not exist; run again with in <dir>"),
+            format!("kunci paths: direktori {shown} tidak ada; ulangi dengan in <dir>")
+        ]
+    );
+    let file = home.project_file("web");
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    let shown = file.display();
+    let found = home.projects()?.remove(0).project;
+    let Err(Unreadable::Invalid(found)) = found else {
+        panic!("{found:?}");
+    };
+    assert_eq!(
+        both(&found),
+        [
+            format!("key (file): {shown} cannot be read"),
+            format!("kunci (file): {shown} tidak bisa dibaca")
+        ]
+    );
+    Ok(())
+}

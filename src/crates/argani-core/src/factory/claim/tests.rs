@@ -989,10 +989,9 @@ fn keeps_an_unreadable_claim_when_the_history_cannot_take_the_note() {
     assert!(fixture.has_claim());
 }
 
-/// A claim, a run, and their end, each stopped after every one of its file operations, also by a
-/// power failure: the claim
-/// file stays readable, no line of the history is cut or lost, and the same session can go on and
-/// end its claim.
+/// A claim, a run, its activity, and their end, each stopped after every file operation, also by a
+/// power failure: the claim files stay readable, no line of the history is cut or lost, and the same
+/// session can go on and end its claim.
 #[test]
 fn keeps_the_claim_and_the_history_whole_wherever_a_step_stops() {
     use argani_platform::test_interface::{lose_power_after, stop_after};
@@ -1011,12 +1010,16 @@ fn keeps_the_claim_and_the_history_whole_wherever_a_step_stops() {
                 run.unwrap();
             }
             2 => {
+                let written = fixture.home.record_activity("web", 1, Some("a"), at(2));
+                assert!(written.unwrap());
+            }
+            3 => {
                 claim.report_run(at(2), &session, 1, true).unwrap();
             }
             _ => claim.release(at(3), &session).unwrap(),
         }
     };
-    for (index, power_fails) in (0..8).map(|case| (case / 2, case % 2 == 1)) {
+    for (index, power_fails) in (0..10).map(|case| (case / 2, case % 2 == 1)) {
         let mut stops = 0;
         for operation in 1.. {
             let fixture = fixture();
@@ -1035,9 +1038,13 @@ fn keeps_the_claim_and_the_history_whole_wherever_a_step_stops() {
             let claim = fixture.home.read_claim("web", 1).unwrap();
             assert!(
                 matches!(claim, ClaimFile::Present(_))
-                    || (matches!(claim, ClaimFile::Absent) && [0, 3].contains(&index)),
+                    || (matches!(claim, ClaimFile::Absent) && [0, 4].contains(&index)),
                 "{index} after {operation}"
             );
+            if let Ok(activity) = fs::read(fixture.home.activity_file("web", 1)) {
+                let activity = serde_json::from_slice::<serde_json::Value>(&activity);
+                assert!(activity.is_ok(), "{index} after {operation}");
+            }
             let history = History::read(&fixture.task.folder).unwrap();
             assert_eq!(history.skipped_lines, 0, "{index} after {operation}");
             let after = fixture.events();

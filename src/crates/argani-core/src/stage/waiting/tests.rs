@@ -51,6 +51,11 @@ fn rule_5_asks_the_questions_that_no_entry_holds() {
         .with("spec.md", spec_with("draft", "", QUESTION))
         .with("verification.md", verification());
     assert_eq!(spec.stage(), questions("spec.md", None, &[QUESTION]));
+    // An approved document asks nothing any more.
+    let approved = spec.with("spec.md", spec_with(APPROVED, "", QUESTION));
+    assert_eq!(approved.stage(), Stage::NeedsBuild);
+    let approved = Folder::new().with("intent.md", intent_with(APPROVED, "", QUESTION));
+    assert_eq!(approved.stage(), Stage::NeedsSpec);
 
     let build = Folder::spec_approved()
         .with("plan.md", fixture("plan/valid-contact-page.md"))

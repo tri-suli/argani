@@ -541,3 +541,146 @@ fn reads_the_criteria_settings_of_a_project() {
     assert_eq!(own.criteria_limit(), Some(3));
     assert_eq!(own.human_reasons(), ["payment"]);
 }
+
+/// One violation of every kind that a file can have by itself, with its values filled in.
+// req: FR-QAS-005 AC 7
+#[test]
+fn names_every_kind_of_problem_in_both_languages() {
+    let step = |step: &str, by: &str| json!({"step": step, "by": by, "skill": "s"});
+    let cases: Vec<(String, &str, &str)> = [
+        (
+            json!({"shipCommand": "a"}),
+            "key shipCommand: is not a known key",
+            "kunci shipCommand: tidak dikenal",
+        ),
+        (
+            json!({"verifyCommand": null}),
+            "key verifyCommand: is required",
+            "kunci verifyCommand: wajib ada",
+        ),
+        (
+            json!({"diffCommand": 1}),
+            "key diffCommand: has the wrong type, expected text",
+            "kunci diffCommand: tipenya salah, seharusnya ",
+        ),
+        (
+            json!({"prefix": "web"}),
+            "key prefix: does not match the pattern ^[A-Z]{2,6}$",
+            "kunci prefix: tidak sesuai pola ^[A-Z]{2,6}$",
+        ),
+        (
+            json!({"paths": ["web"]}),
+            "key paths: web must be an absolute path without `..`",
+            "kunci paths: web harus path absolut tanpa `..`",
+        ),
+        (
+            json!({"agentModels": {"builder": "claude-opus-5-5"}}),
+            "key agentModels.builder: value claude-opus-5-5 is not one of the allowed values: haiku, sonnet, opus, inherit",
+            "kunci agentModels.builder: nilai claude-opus-5-5 tidak ada di daftar yang sah: haiku, sonnet, opus, inherit",
+        ),
+        (
+            json!({"acLimit": 0}),
+            "key acLimit: must be a positive integer",
+            "kunci acLimit: harus bilangan bulat positif",
+        ),
+        (
+            json!({"timeLimits": {"low": "99h"}}),
+            "key timeLimits.low: 99h is above the limit ",
+            "kunci timeLimits.low: 99h di atas batas ",
+        ),
+        (
+            json!({"paths": []}),
+            "key paths: must not be empty",
+            "kunci paths: tidak boleh kosong",
+        ),
+        (
+            json!({"paths": ["/a", "/a"]}),
+            "key paths: lists /a more than once",
+            "kunci paths: memuat /a lebih dari sekali",
+        ),
+        (
+            json!({"name": "com1"}),
+            "key name: com1 is a reserved name",
+            "kunci name: com1 adalah nama yang dicadangkan",
+        ),
+        (
+            json!({"scopes": [{"name": "api", "description": "d"}]}),
+            "key scopes.0: must have exactly one of checklist, checklistFile",
+            "kunci scopes.0: harus memuat tepat satu dari checklist, checklistFile",
+        ),
+        (
+            json!({"checklistPaths": {"compliance": []}}),
+            "key checklistPaths.compliance: compliance is not allowed here",
+            "kunci checklistPaths.compliance: compliance tidak boleh dipakai di sini",
+        ),
+        (
+            json!({"checklistPaths": {"ux": ["a"]}}),
+            "key checklistPaths.ux: refers to ux, which is not in checklists",
+            "kunci checklistPaths.ux: merujuk ux yang tidak ada di checklists",
+        ),
+        (
+            json!({"paths": ["/home/ana"]}),
+            "key paths: /home/ana is, is inside, or contains the argani home",
+            "kunci paths: /home/ana sama dengan, di dalam, atau memuat argani home",
+        ),
+        (
+            json!({"handover": [step("push", "human"), step("merge", "argani")]}),
+            "key handover: step 1 `push` by human is followed by `merge` by argani, but human steps may only come after the last argani step; make the later steps human too, or give step 1 to argani",
+            "kunci handover: langkah ke-1 `push` oleh human diikuti `merge` oleh argani, padahal langkah human hanya boleh sesudah langkah argani terakhir; jadikan langkah sesudahnya human juga, atau serahkan langkah ke-1 kepada argani",
+        ),
+        (
+            json!({"name": "api"}),
+            "key name: must match the folder name web",
+            "kunci name: harus sama dengan nama folder web",
+        ),
+        (
+            json!({"protectedPaths": ["/etc"]}),
+            "key protectedPaths.0: /etc must be relative to the project root without `..`",
+            "kunci protectedPaths.0: /etc harus path relatif terhadap akar proyek tanpa `..`",
+        ),
+        (
+            json!({"diffCommand": "a\nb"}),
+            "key diffCommand: must be a single line",
+            "kunci diffCommand: harus satu baris",
+        ),
+    ]
+    .map(|(changes, english, indonesian)| (document(changes).to_string(), english, indonesian))
+    .into_iter()
+    .chain([
+        (
+            "{\n x".to_owned(),
+            "key (file): is not valid JSON at line 2, column 2",
+            "kunci (file): bukan JSON yang sah di baris 2, kolom 2",
+        ),
+        (
+            "{\"name\":\"web\"}".to_owned(),
+            "key schemaVersion: comes from an older Argani (no schemaVersion); move /home/ana/.argani/projects/web out of the argani home and register again",
+            "kunci schemaVersion: berasal dari Argani lama (tanpa schemaVersion); pindahkan /home/ana/.argani/projects/web keluar dari argani home lalu daftarkan ulang",
+        ),
+    ])
+    .collect();
+    let mut kinds = std::collections::BTreeSet::new();
+    for (content, english, indonesian) in &cases {
+        let violations = match parse(content.as_bytes(), "web", Path::new(HOME), true) {
+            Ok(project) => project.violations,
+            Err(Unreadable::Invalid(violations)) => violations,
+            Err(Unreadable::Newer { found }) => panic!("schema {found}"),
+        };
+        let found = violations.iter().find(|violation| {
+            let texts = [Language::En, Language::Id].map(|language| violation.text(language));
+            assert!(!texts.concat().contains(['{', '}']) || texts[0].contains("pattern"));
+            texts[0].starts_with(english) && texts[1].starts_with(indonesian)
+        });
+        let texts = violations
+            .iter()
+            .map(|violation| violation.text(Language::Id));
+        assert!(
+            found.is_some(),
+            "{english}: {:?}",
+            texts.collect::<Vec<_>>()
+        );
+        kinds.extend(found.map(|violation| violation.problem.name()));
+    }
+    // The other four of the 25 kinds need the registry; its tests have them.
+    assert_eq!((kinds.len(), cases.len()), (21, 21));
+}

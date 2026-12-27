@@ -1,6 +1,8 @@
 //! Test interface of debug builds. A release build does not contain this module.
 
 use std::cell::{Cell, RefCell};
+#[cfg(unix)]
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -72,6 +74,72 @@ pub fn stop_after<T>(operation: u64, action: impl FnOnce() -> T) -> Option<T> {
         Err(payload) if payload.is::<Stopped>() => None,
         Err(payload) => panic::resume_unwind(payload),
     }
+}
+
+#[cfg(unix)]
+thread_local! {
+    /// How many bytes of each file, by its inode, are on the disk for certain.
+    static DURABLE: RefCell<Option<HashMap<u64, u64>>> = const { RefCell::new(None) };
+}
+
+/// Like `stop_after`, and then the power fails: every file below `root` keeps only the content that
+/// was there before `action` or that was synced. Every rename is taken as done, which is the worst
+/// case for a file that was not synced before it.
+///
+/// # Panics
+///
+/// When a file below `root` cannot be read or cut.
+#[cfg(unix)]
+pub fn lose_power_after<T>(root: &Path, operation: u64, action: impl FnOnce() -> T) -> Option<T> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let before = files_below(root).into_iter();
+    let before = before.map(|(_, metadata)| (metadata.ino(), metadata.len()));
+    DURABLE.set(Some(before.collect()));
+    let result = stop_after(operation, action);
+    let durable = DURABLE.take().unwrap_or_default();
+    for (path, metadata) in files_below(root) {
+        let kept = durable.get(&metadata.ino()).copied().unwrap_or(0);
+        if kept < metadata.len() {
+            let file = OpenOptions::new().write(true).open(&path);
+            let cut = file.and_then(|file| file.set_len(kept));
+            assert!(cut.is_ok(), "{}: {cut:?}", path.display());
+        }
+    }
+    result
+}
+
+#[cfg(unix)]
+fn files_below(folder: &Path) -> Vec<(PathBuf, std::fs::Metadata)> {
+    let entries = std::fs::read_dir(folder);
+    assert!(entries.is_ok(), "{}: {entries:?}", folder.display());
+    let mut found = Vec::new();
+    for path in entries.into_iter().flatten().flatten().map(|e| e.path()) {
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() => found.extend(files_below(&path)),
+            Ok(metadata) if metadata.is_file() => found.push((path, metadata)),
+            _ => {}
+        }
+    }
+    found
+}
+
+#[cfg(unix)]
+fn note_durable(operation: Operation, path: &Path) {
+    use std::os::unix::fs::MetadataExt as _;
+
+    DURABLE.with_borrow_mut(|durable| {
+        let Some(durable) = durable else { return };
+        let Ok(metadata) = std::fs::metadata(path) else {
+            return;
+        };
+        match operation {
+            // The file system may give the inode of a deleted file again.
+            Operation::CreateTemporary => drop(durable.remove(&metadata.ino())),
+            Operation::SyncFile => drop(durable.insert(metadata.ino(), metadata.len())),
+            _ => {}
+        }
+    });
 }
 
 /// Runs `action` as if the file system refused names that are not UTF-8 on this thread.
@@ -151,6 +219,8 @@ pub(crate) fn completed(operation: Operation, path: &Path) {
             });
         }
     });
+    #[cfg(unix)]
+    note_durable(operation, path);
     let left = STOP_AFTER.get();
     if left > 0 {
         STOP_AFTER.set(left - 1);
@@ -266,6 +336,24 @@ mod tests {
         assert!(!file.exists());
         assert!(stop_after(99, write).is_some_and(|result| result.is_ok()));
         assert!(file.exists());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_only_synced_content_when_the_power_fails() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let (log, old) = (folder.path().join("log"), folder.path().join("old"));
+        std::fs::write(&old, "old")?;
+        let append = |sync| crate::file::append_line(&log, "{}", sync);
+
+        assert!(lose_power_after(folder.path(), 9, || append(true)).is_some());
+        assert_eq!(std::fs::read_to_string(&log)?, "{}\n");
+        assert!(lose_power_after(folder.path(), 9, || append(false)).is_some());
+        assert_eq!(std::fs::read_to_string(&log)?, "{}\n");
+        assert!(lose_power_after(folder.path(), 1, || append(true)).is_none());
+        assert_eq!(std::fs::read_to_string(&log)?, "{}\n");
+        assert_eq!(std::fs::read_to_string(&old)?, "old");
         Ok(())
     }
 

@@ -286,6 +286,54 @@ fn gives_eight_processes_eight_numbers_without_a_gap() {
     assert_eq!(numbers, (1..=8 * EACH as u64).collect::<Vec<_>>());
 }
 
+/// The power fails after every file operation of a registration, a creation, and an export: what is
+/// visible then is whole, and the next task gets a number of its own.
+// req: FR-QAS-008 AC 3
+#[test]
+fn has_no_empty_task_json_when_the_power_fails() {
+    use argani_platform::test_interface::lose_power_after;
+
+    for operation in 1.. {
+        let (folder, home) = home();
+        let directory = directory(folder.path(), "web");
+        let ended = lose_power_after(folder.path(), operation, || {
+            register(&home, "web", "WEB", &directory, json!({})).unwrap();
+            create(&home, &directory, "first").unwrap();
+            crate::board::export(&home, &json!({"projects": []})).unwrap();
+        });
+
+        let whole = |file: &Path| match fs::read(file) {
+            Ok(content) => {
+                let value = serde_json::from_slice::<Value>(&content);
+                assert!(value.is_ok(), "{operation}: {} {value:?}", file.display());
+            }
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::NotFound),
+        };
+        let project = home.project_folder("web").join("project.json");
+        whole(&project);
+        whole(&home.board_file());
+        for task in home.task_folders("web").unwrap_or_default() {
+            assert_eq!(
+                fs::read_to_string(task.path.join("request.md")).unwrap(),
+                "first"
+            );
+            assert!(task.path.join("task.json").is_file(), "{operation}");
+            whole(&task.path.join("task.json"));
+        }
+        if project.is_file() {
+            create(&home, &directory, "next").unwrap();
+            let folders = home.task_folders("web").unwrap();
+            let mut numbers: Vec<_> = folders.iter().map(|folder| folder.number).collect();
+            numbers.dedup();
+            assert_eq!(numbers.len(), folders.len(), "{operation}");
+        }
+        if ended.is_some() {
+            assert!(operation > 20, "{operation}");
+            break;
+        }
+    }
+}
+
 // req: FR-BRD-007 AC 4, FR-BRD-027 AC 5
 #[test]
 fn survives_a_stop_after_every_file_operation_of_a_creation() {

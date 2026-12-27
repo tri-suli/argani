@@ -396,6 +396,100 @@ fn stop_everywhere<const N: usize>(cases: [(&str, Folder); N]) {
     }
 }
 
+/// The files of the Argani home that a person or a later action reads, by their path. Claims, events,
+/// locks, and the index are not synced: they can be lost without a loss of data.
+fn durable_files(task: &Fixture) -> std::collections::BTreeMap<String, String> {
+    let root = task.home.project("web").unwrap().paths[0].clone();
+    let root = root.to_string_lossy().into_owned();
+    let mut found = tree(task.home.root());
+    found.retain(|path, _| path.is_file());
+    let named = found.into_iter().map(|(path, content)| {
+        let path = path.strip_prefix(task.home.root()).unwrap();
+        let content = String::from_utf8_lossy(&content).replace(&root, "ROOT");
+        (path.to_string_lossy().into_owned(), content)
+    });
+    let kept = named.filter(|(path, _)| {
+        let first = path.split('/').next().unwrap_or_default();
+        !["events", "locks", "tmp"].contains(&first)
+            && !path.starts_with("index.db")
+            && !path.contains("/claims/")
+            // Not visible yet, or set aside to be deleted.
+            && !path.contains("/.")
+            && !path.starts_with('.')
+    });
+    kept.collect()
+}
+
+/// The JSON values of `content` without the times that the real clock gives.
+fn values(content: &str) -> Vec<serde_json::Value> {
+    let found = serde_json::Deserializer::from_str(content).into_iter();
+    let found = found.map(|value| {
+        let mut value: serde_json::Value = value.unwrap();
+        for time in ["ts", "createdAt"] {
+            value.as_object_mut().unwrap().remove(time);
+        }
+        value
+    });
+    found.collect()
+}
+
+/// The power fails after every file operation of every action: no file that is synced is empty or
+/// cut off, and no line of a history or of the ledger is lost but the one that is being written.
+#[test]
+fn keeps_every_synced_file_whole_when_the_power_fails() {
+    use argani_platform::test_interface::lose_power_after;
+
+    for (action, folder) in [
+        ("cancel", Folder::built(&[])),
+        ("rework", Folder::clean()),
+        ("time-limit", Folder::spec_approved()),
+        ("sync", Folder::second_round("CHANGES", "PASS")),
+        ("link", Folder::spec_approved()),
+        ("split", Folder::spec_approved()),
+        ("snapshot", Folder::spec_approved()),
+    ] {
+        let reference = prepared(action, &folder);
+        let unchanged = durable_files(&reference);
+        run(action, &reference.actions(), &reference.task).unwrap();
+        let new = durable_files(&reference);
+        assert_ne!(unchanged, new, "{action}");
+        for operation in 1.. {
+            let task = prepared(action, &folder);
+            let old = durable_files(&task);
+            let actions = task.actions();
+            let ended = lose_power_after(task.home.root(), operation, || {
+                run(action, &actions, &task.task).unwrap();
+            });
+            for (path, content) in durable_files(&task) {
+                let place = format!("{action} after {operation}: {path}: {content:?}");
+                let (before, after) = (old.get(&path), new.get(&path));
+                if path.ends_with(".jsonl") {
+                    let before = before.map_or("", String::as_str);
+                    assert!(content.starts_with(before), "{place}");
+                    let lines = values(&content);
+                    let all = values(after.map_or("", String::as_str));
+                    assert!(all.starts_with(&lines), "{place}");
+                    assert!(content.is_empty() || content.ends_with('\n'), "{place}");
+                } else if path.ends_with("web/snapshot.json") {
+                    // Also written while the copy is being made, with a random name.
+                    let marker = Marker::read(&task.home.project_folder("web"));
+                    assert!(marker.is_ok_and(|marker| marker.is_some()), "{place}");
+                } else if path.ends_with(".json") {
+                    let found = values(&content);
+                    let whole = [before, after].into_iter().flatten();
+                    let whole = whole.map(|text| values(text)).any(|text| text == found);
+                    assert!(whole && !found.is_empty(), "{place}");
+                } else {
+                    assert!([before, after].contains(&Some(&content)), "{place}");
+                }
+            }
+            if ended.is_some() {
+                break;
+            }
+        }
+    }
+}
+
 /// The artifacts of the task, by their path inside its folder.
 fn relative(task: &Fixture) -> std::collections::BTreeMap<std::path::PathBuf, String> {
     let root = task.home.project("web").unwrap().paths[0].clone();

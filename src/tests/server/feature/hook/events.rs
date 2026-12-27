@@ -59,6 +59,30 @@ fn judged(fixture: &Fixture, event: &Value) -> Decision {
     }
 }
 
+/// `text` of a fixture, with the paths of the user folder of `fixture`.
+fn here(fixture: &Fixture, text: &str) -> String {
+    text.replace("/work/web", &fixture.root.join("web").display().to_string())
+        .replace("../home/", "../.argani/")
+}
+
+/// The neutral events of the fixtures by name.
+fn expected(fixture: &Fixture) -> Value {
+    serde_json::from_str(&here(fixture, EXPECTED)).unwrap()
+}
+
+/// The input of Claude Code for the neutral event `name`.
+fn input(fixture: &Fixture, name: &str) -> Value {
+    let file = format!("tests/server/fixtures/hook-input/{name}.json");
+    let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap();
+    serde_json::from_str(&here(fixture, &text)).unwrap()
+}
+
+/// Where the input of `agent-stop` says that the transcript is.
+fn write_transcript(fixture: &Fixture) {
+    let content = include_str!("../../fixtures/hook-input/valid-transcript.jsonl");
+    fs::write(fixture.root.join("web/transcript.jsonl"), content).unwrap();
+}
+
 // req: FR-HOK-001 AC 2
 #[test]
 fn decides_on_an_input_as_on_the_same_neutral_event() {
@@ -67,29 +91,17 @@ fn decides_on_an_input_as_on_the_same_neutral_event() {
     fixture
         .environment
         .push(("ARGANI_HOME", fixture.home().display().to_string()));
-    // The paths of the fixtures, in this user folder.
-    let web = fixture.root.join("web").display().to_string();
-    let here = |text: &str| {
-        text.replace("/work/web", &web)
-            .replace("../home/", "../.argani/")
-    };
-    let expected: Value = serde_json::from_str(&here(EXPECTED)).unwrap();
 
     let mut decisions = std::collections::BTreeSet::new();
-    for (name, event) in expected.as_object().unwrap() {
+    for (name, event) in expected(&fixture).as_object().unwrap() {
         let event_name = event["event"].as_str().unwrap();
         if !event_name.starts_with("before-") {
             continue;
         }
-        let input = fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join(format!("tests/server/fixtures/hook-input/{name}.json")),
-        )
-        .unwrap();
         let expected = judged(&fixture, event);
         let denied_before = fixture.named("write-denied").len();
 
-        let found = fixture.decision(event_name, &serde_json::from_str(&here(&input)).unwrap());
+        let found = fixture.decision(event_name, &input(&fixture, name));
 
         let kind = found.as_ref().map(|(kind, _)| kind.as_str());
         let wanted = match &expected {
@@ -117,32 +129,13 @@ fn decides_on_an_input_as_on_the_same_neutral_event() {
 fn records_the_fields_of_the_neutral_event_of_an_agent() {
     let mut fixture = Fixture::new();
     fixture.set_time("2026-12-12T09:30:00.000Z");
-    let transcript = fixture.root.join("transcript.jsonl");
-    fs::write(
-        &transcript,
-        include_str!("../../fixtures/hook-input/valid-transcript.jsonl"),
-    )
-    .unwrap();
-    let expected: Value = serde_json::from_str(EXPECTED).unwrap();
-    let inputs = [
-        (
-            "valid-agent-start",
-            include_str!("../../fixtures/hook-input/valid-agent-start.json"),
-        ),
-        (
-            "valid-agent-stop",
-            include_str!("../../fixtures/hook-input/valid-agent-stop.json"),
-        ),
-    ];
-    for (name, input) in inputs {
-        let input = input.replace(
-            "/work/web/transcript.jsonl",
-            &transcript.display().to_string(),
-        );
+    write_transcript(&fixture);
+    let expected = expected(&fixture);
+    for name in ["valid-agent-start", "valid-agent-stop"] {
         let event = expected[name].as_object().unwrap();
         let event_name = event["event"].as_str().unwrap();
 
-        fixture.hook(event_name, &serde_json::from_str(&input).unwrap());
+        fixture.hook(event_name, &input(&fixture, name));
 
         let recorded = fixture.named(event_name);
         assert_eq!(recorded.len(), 1, "{name}");
@@ -158,4 +151,39 @@ fn records_the_fields_of_the_neutral_event_of_an_agent() {
             assert_eq!(recorded[0].get(key), Some(value), "{name}: {field}");
         }
     }
+}
+
+// req: FR-HOK-001 AC 1
+#[test]
+fn records_the_time_of_every_neutral_event_that_leaves_a_record() {
+    let mut fixture = Fixture::new();
+    fixture.claim("session-1", &[("argani:builder", None, &["build.md"])]);
+    let claim = fs::read_to_string(fixture.claim_file()).unwrap();
+    // Active two minutes before the events, so that each of them is recorded.
+    let claim = claim.replace(START, "2026-12-12T09:28:00.000Z");
+    fs::write(fixture.claim_file(), claim).unwrap();
+    write_transcript(&fixture);
+    let mut denied = 0;
+
+    for (name, event) in expected(&fixture).as_object().unwrap() {
+        let event_name = event["event"].as_str().unwrap();
+        fixture.set_time(event["time"].as_str().unwrap_or("2026-12-12T09:30:00.000Z"));
+
+        fixture.hook(event_name, &input(&fixture, name));
+
+        // These two record nothing, so no time of them can be seen.
+        if matches!(event_name, "before-read" | "session-start") {
+            assert!(!fixture.activity_file().exists(), "{name}");
+            continue;
+        }
+        let activity = fs::read(fixture.activity_file()).unwrap();
+        let activity: Value = serde_json::from_slice(&activity).unwrap();
+        assert_eq!(activity["at"], event["time"], "{name}");
+        for recorded in &fixture.named("write-denied")[denied..] {
+            assert_eq!(recorded["ts"], event["time"], "{name}");
+            denied += 1;
+        }
+        fs::remove_file(fixture.activity_file()).unwrap();
+    }
+    assert!(denied > 0);
 }

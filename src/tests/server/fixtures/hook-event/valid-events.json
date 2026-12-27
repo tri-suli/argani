@@ -6,6 +6,7 @@
     "callerAgent": "argani:builder",
     "callerInstance": "agent-1",
     "cwd": "/work/web",
+    "time": "2026-12-12T09:30:00.000Z",
     "path": "../home/projects/web/tasks/12-contact/build.md",
     "tool": "write",
     "content": "# Build\n",
@@ -20,6 +21,7 @@
     "callerAgent": null,
     "callerInstance": null,
     "cwd": "/work/web",
+    "time": "2026-12-12T09:30:00.000Z",
     "path": "../home/projects/web/project.json",
     "tool": "edit",
     "content": null,
@@ -34,6 +36,7 @@
     "callerAgent": "argani:builder",
     "callerInstance": "agent-1",
     "cwd": "/work/web",
+    "time": "2026-12-12T09:30:00.000Z",
     "path": "../home/projects/web/tasks/12-contact/review/round-1/review-code.md",
     "tool": "edit",
     "content": null,
@@ -48,6 +51,7 @@
     "callerAgent": null,
     "callerInstance": null,
     "cwd": "/work/web",
+    "time": "2026-12-12T09:30:00.000Z",
     "path": "../home/projects/web/tasks/12-contact/notes.ipynb",
     "tool": "edit",
     "content": null,
@@ -62,6 +66,7 @@
     "callerAgent": null,
     "callerInstance": null,
     "cwd": "/work/web",
+    "time": "2026-12-12T09:30:00.000Z",
     "command": "cat \"$ARGANI_HOME/projects/web/project.json\" | head; argani task answer --from-skill <<'ARGANI_TEXT'\nQ1: yes\nARGANI_TEXT"
   },
   "valid-read": {
@@ -111,7 +116,8 @@
     "caller": "main",
     "callerAgent": null,
     "callerInstance": null,
-    "cwd": "/work/web"
+    "cwd": "/work/web",
+    "time": "2026-12-12T09:30:00.000Z"
   },
   "valid-session-start": {
     "event": "session-start",
@@ -128,6 +134,7 @@
     "callerAgent": null,
     "callerInstance": null,
     "cwd": "/work/web",
+    "time": "2026-12-12T09:30:00.000Z",
     "path": "src/main.rs",
     "tool": "write",
     "content": "fn main() {}\n",

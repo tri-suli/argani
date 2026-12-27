@@ -58,7 +58,7 @@ fn neutral(name: &str, input: &Input) -> Value {
 fn reads_each_input_of_claude_code_into_its_neutral_event() {
     let expected: Value = serde_json::from_str(&fixture("hook-event/valid-events.json")).unwrap();
     for (name, event) in expected.as_object().unwrap() {
-        // The input holds neither; the test on the event log compares them.
+        // The input holds neither; the tests on what the hooks record compare them.
         let mut event = event.clone();
         for field in ["time", "model"] {
             event.as_object_mut().unwrap().remove(field);

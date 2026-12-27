@@ -2,6 +2,7 @@
 
 mod benchmark;
 mod check;
+mod clock;
 mod dependencies;
 mod end_to_end;
 mod fuzzing;

@@ -1,7 +1,14 @@
 //! A stand-in for the release binary: it answers each call as the product would and leaves the
 //! same effects in the Argani home, so that no test takes a real measurement.
 
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
 use super::*;
+use crate::check::tests::{METADATA, Recorder, metadata};
 
 pub const FAST: Duration = Duration::from_millis(5);
 
@@ -15,6 +22,29 @@ const SMALL: Scale = Scale {
     messages: 10,
     transcript_bytes: 1000,
 };
+
+/// A repository with the launcher, and tools that "build" into its target directory.
+pub fn repository() -> (TempDir, Recorder) {
+    let root = TempDir::new().unwrap();
+    std::fs::create_dir_all(root.path().join("src/launcher")).unwrap();
+    std::fs::write(root.path().join("src/launcher/argani.sh"), "#!/bin/sh\n").unwrap();
+    let mut tools = Recorder {
+        binary: "binary".into(),
+        ..Recorder::default()
+    };
+    let target = root.path().join("src/target");
+    tools
+        .outputs
+        .insert(METADATA.into(), metadata(&target, "1.0.0-dev"));
+    (root, tools)
+}
+
+/// The fields of the table row of `operation`: samples, p50, p95, p99, maximum.
+pub fn row<'a>(output: &'a str, operation: &str) -> Vec<&'a str> {
+    let line = output.lines().find_map(|line| line.strip_prefix(operation));
+    let line = line.unwrap_or_else(|| panic!("no line for {operation}: {output}"));
+    line.split_whitespace().collect()
+}
 
 pub fn outcome(elapsed: Duration) -> Outcome {
     Outcome {

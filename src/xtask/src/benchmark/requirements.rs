@@ -206,14 +206,16 @@ pub fn checker_and_stage(
     written(home.add_large_task(1, 2, data::CHECKED_SPEC))?;
     let code = |number| format!("{}-{number}", data::prefix(1));
     let operations = [
+        // Not `verification.md`, whose check looks for programs on `PATH`: the requirement leaves
+        // that out.
         Operation {
             name: "check of a 200 KB artifact",
             call: setup.direct(&home, &["check", &code(2), "spec.md"]),
             expected: Expected::Checked,
             limits: &[Limit::P95(50)],
         },
-        // The one subcommand that derives the stage of one task and does nothing else when the
-        // records are up to date.
+        // The subcommand that does the least beside deriving the stage of one task: it also takes
+        // the lock and compares the records, so its time is an upper bound.
         Operation {
             name: "task sync (stage of one task)",
             call: setup.direct(&home, &["task", "sync", &code(1)]),
@@ -222,9 +224,12 @@ pub fn checker_and_stage(
         },
     ];
     let stages = vec![(data::STAGE, 1), ("needs-spec-approval", 1)];
-    verify(setup, &home, 1, stages, time)?;
+    verify(setup, &home, 1, stages.clone(), time)?;
     prove(&operations, time)?;
-    judge("NFR-ART-002", Counts::DEFAULT, &operations, time, say)
+    let passed = judge("NFR-ART-002", Counts::DEFAULT, &operations, time, say)?;
+    // An answer of `task sync` does not name the stage, so the board says that it stayed.
+    verify(setup, &home, 1, stages, time)?;
+    Ok(passed)
 }
 
 /// The processor time of the processes that have ended and were waited for, in clock ticks of
@@ -525,3 +530,6 @@ pub fn hooks(
     }
     Ok(passed)
 }
+
+#[cfg(test)]
+mod tests;

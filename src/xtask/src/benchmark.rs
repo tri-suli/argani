@@ -5,6 +5,8 @@ mod call;
 mod data;
 mod operation;
 mod requirements;
+#[cfg(test)]
+mod testing;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

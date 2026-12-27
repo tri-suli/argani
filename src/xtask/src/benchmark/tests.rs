@@ -1,44 +1,15 @@
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tempfile::TempDir;
 
 use super::operation::Summary;
 use super::*;
-use crate::check::tests::{METADATA, Recorder, metadata};
 
-mod fake;
-mod requirements;
-
-use fake::{FAST, answer, arguments, outcome, run_fake, run_small, says};
+use super::testing::{FAST, answer, outcome, repository, row, run_fake, run_small};
 
 const WARMUP: usize = Counts::DEFAULT.warmup;
 const SAMPLES: usize = Counts::DEFAULT.samples;
-
-/// A repository with the launcher, and tools that "build" into its target directory.
-fn repository() -> (TempDir, Recorder) {
-    let root = TempDir::new().unwrap();
-    std::fs::create_dir_all(root.path().join("src/launcher")).unwrap();
-    std::fs::write(root.path().join("src/launcher/argani.sh"), "#!/bin/sh\n").unwrap();
-    let mut tools = Recorder {
-        binary: "binary".into(),
-        ..Recorder::default()
-    };
-    let target = root.path().join("src/target");
-    tools
-        .outputs
-        .insert(METADATA.into(), metadata(&target, "1.0.0-dev"));
-    (root, tools)
-}
-
-/// The fields of the table row of `operation`: samples, p50, p95, p99, maximum.
-fn row<'a>(output: &'a str, operation: &str) -> Vec<&'a str> {
-    let line = output.lines().find_map(|line| line.strip_prefix(operation));
-    let line = line.unwrap_or_else(|| panic!("no line for {operation}: {output}"));
-    line.split_whitespace().collect()
-}
 
 /// Runs the benchmark with a timer for `--version` calls that is told the number of the call,
 /// per way of calling; every other call answers like the product.
@@ -334,7 +305,9 @@ fn times_one_new_process_per_sample() {
     let processes = std::fs::read_to_string(directory.path().join("processes")).unwrap();
     let processes: std::collections::BTreeSet<&str> = processes.lines().collect();
     assert_eq!(processes.len(), 3);
-    assert!(time_process(&shell("exit 1")).is_none());
+    let failing = shell("echo output; echo problem >&2; exit 1");
+    assert!(time_process(&failing).is_none());
+    assert_eq!(failing.printed(), "problem\noutput\n");
     let missing = Call {
         command: vec!["argani-no-such-program".into()],
         ..shell("")

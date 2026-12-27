@@ -145,6 +145,11 @@ fn board_problem(
     }
 }
 
+/// The start of what a process printed, for a message.
+fn shown(printed: &str) -> String {
+    printed.chars().take(600).collect()
+}
+
 /// One call of `operation`, or why it does not count.
 pub fn sample(operation: &Operation, time: &mut Time<'_>) -> Result<Duration, String> {
     let name = operation.name;
@@ -160,18 +165,17 @@ pub fn sample(operation: &Operation, time: &mut Time<'_>) -> Result<Duration, St
             _ => {}
         }
     }
+    // Without the advice to run it: outside the benchmark it would use the home of the person.
     let outcome = time(&operation.call).ok_or_else(|| {
-        format!("benchmark: '{name}' did not succeed; run '{command}' and fix the error it prints")
+        let printed = shown(&operation.call.printed());
+        format!("benchmark: '{name}' did not succeed; '{command}' printed: {printed}")
     })?;
     match problem(&operation.expected, &outcome) {
         None => Ok(outcome.elapsed),
         Some(problem) => {
-            let shown: String = format!("{}{}", outcome.errors, outcome.output)
-                .chars()
-                .take(600)
-                .collect();
+            let answer = shown(&format!("{}{}", outcome.errors, outcome.output));
             Err(format!(
-                "benchmark: '{name}' did not do its work: {problem}; '{command}' answered: {shown}"
+                "benchmark: '{name}' did not do its work: {problem}; '{command}' answered: {answer}"
             ))
         }
     }

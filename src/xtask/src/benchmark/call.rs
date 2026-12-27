@@ -20,6 +20,18 @@ pub struct Call {
     pub capture: PathBuf,
 }
 
+impl Call {
+    fn captured(&self) -> [PathBuf; 2] {
+        ["errors", "output"].map(|name| self.capture.join(name))
+    }
+
+    /// What the last process of this call printed, standard error first.
+    pub fn printed(&self) -> String {
+        let read = |file| std::fs::read(file).unwrap_or_default();
+        String::from_utf8_lossy(&self.captured().map(read).concat()).into_owned()
+    }
+}
+
 #[derive(Debug)]
 pub struct Outcome {
     pub elapsed: Duration,
@@ -37,7 +49,7 @@ fn run(call: &Call) -> io::Result<Option<Outcome>> {
         return Ok(None);
     };
     std::fs::create_dir_all(&call.capture)?;
-    let (output, errors) = (call.capture.join("output"), call.capture.join("errors"));
+    let [errors, output] = call.captured();
     let mut process = Command::new(program);
     process
         .args(arguments)

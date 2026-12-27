@@ -745,7 +745,7 @@ fn reports_the_target_and_the_number_of_the_revision_that_it_made() {
     }
 }
 
-/// The task in Build, with its snapshot and the summary that every created task has.
+/// The task in Build, with its snapshot and the summary that its creation records.
 fn building() -> Fixture {
     let task = fixture(Folder::spec_approved());
     snapshot_of(&task, "WEB-1");
@@ -867,6 +867,21 @@ fn leaves_a_whole_cancellation_closed_beside_what_it_cannot_read() {
     fs::remove_file(&ledger).unwrap();
     fs::create_dir(&ledger).unwrap();
     is_closed();
+}
+
+/// The creation of a task only warns when it cannot record the summary.
+#[test]
+fn finishes_a_stopped_cancellation_of_a_task_without_a_summary() {
+    let task = fixture(Folder::spec_approved().with("cancel.md", "# Cancelled: a\n"));
+    assert!(crate::ledger::read(&task.home).unwrap().entries.is_empty());
+
+    task.actions().cancel(&task.task, None, Via::Cli).unwrap();
+
+    let ledger = crate::ledger::read(&task.home).unwrap();
+    let state = ledger.tasks()[&("web", "WEB-1")];
+    assert!(state.summary.unwrap().cancelled);
+    let again = task.actions().cancel(&task.task, None, Via::Cli);
+    assert_eq!(refusal(again), closed(true));
 }
 
 /// A `link` of a stopped cancellation records the summary and leaves the snapshot.

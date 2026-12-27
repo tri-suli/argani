@@ -496,6 +496,9 @@ fn never_passes_over_a_newer_project_for_one_further_up() -> Result<()> {
     }
     assert_eq!(home.resolve(&outer)?.project, "web");
 
+    // Its own prefix can still be read, so it is not the project of another one.
+    assert_eq!(home.project_with_prefix("OPS")?, None);
+
     // Without a prefix that can be read, it may be the project of any unknown prefix.
     newer["prefix"] = json!(7);
     fs::write(home.project_file("api"), newer.to_string()).unwrap();

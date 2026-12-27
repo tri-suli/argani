@@ -550,8 +550,8 @@ fn names_every_kind_of_problem_in_both_languages() {
     let cases: Vec<(String, &str, &str)> = [
         (
             json!({"shipCommand": "a"}),
-            "key shipCommand: is not a known key",
-            "kunci shipCommand: tidak dikenal",
+            "key shipCommand: is not a known key (did you mean diffCommand?)",
+            "kunci shipCommand: tidak dikenal (mungkin maksudnya diffCommand)",
         ),
         (
             json!({"verifyCommand": null}),
@@ -561,7 +561,7 @@ fn names_every_kind_of_problem_in_both_languages() {
         (
             json!({"diffCommand": 1}),
             "key diffCommand: has the wrong type, expected text",
-            "kunci diffCommand: tipenya salah, seharusnya ",
+            "kunci diffCommand: tipenya salah, seharusnya text",
         ),
         (
             json!({"prefix": "web"}),
@@ -585,8 +585,8 @@ fn names_every_kind_of_problem_in_both_languages() {
         ),
         (
             json!({"timeLimits": {"low": "99h"}}),
-            "key timeLimits.low: 99h is above the limit ",
-            "kunci timeLimits.low: 99h di atas batas ",
+            "key timeLimits.low: 99h is above the limit 240m",
+            "kunci timeLimits.low: 99h di atas batas 240m",
         ),
         (
             json!({"paths": []}),
@@ -668,12 +668,11 @@ fn names_every_kind_of_problem_in_both_languages() {
         };
         let found = violations.iter().find(|violation| {
             let texts = [Language::En, Language::Id].map(|language| violation.text(language));
-            assert!(!texts.concat().contains(['{', '}']) || texts[0].contains("pattern"));
-            texts[0].starts_with(english) && texts[1].starts_with(indonesian)
+            texts == [*english, *indonesian]
         });
         let texts = violations
             .iter()
-            .map(|violation| violation.text(Language::Id));
+            .map(|violation| [Language::En, Language::Id].map(|language| violation.text(language)));
         assert!(
             found.is_some(),
             "{english}: {:?}",

@@ -438,12 +438,10 @@ fn every_lawful_fixture_reads_as_commonmark_with_its_headings() {
             .flatten()
             .flatten()
         {
-            if !file.file_name().to_string_lossy().starts_with("valid-")
-                || folder.file_name() == "time-limit"
-            {
+            if !file.file_name().to_string_lossy().starts_with("valid-") {
                 continue;
             }
-            let content = std::fs::read_to_string(file.path()).unwrap_or_default();
+            let content = std::fs::read_to_string(file.path()).unwrap();
             for line in Document::read(&content).lines {
                 if !line.code && line.text.starts_with("## ") {
                     assert!(

@@ -288,13 +288,13 @@ fn tells_the_human_of_their_actions_when_the_spec_is_approved() {
 fn syncs_a_copied_home_as_the_original() {
     let questions = fixture_file("intent/valid-three-questions.md");
     let cases = [
-        vec![],
-        vec![("intent.md", intent())],
-        vec![("intent.md", questions)],
-        vec![("intent.md", "not an intent".to_owned())],
-        vec![("cancel.md", "# Cancelled: x\n".to_owned())],
+        (0, vec![]),
+        (0, vec![("intent.md", intent())]),
+        (0, vec![("intent.md", questions)]),
+        (0, vec![("intent.md", "not an intent".to_owned())]),
+        (0, vec![("cancel.md", "# Cancelled: x\n".to_owned())]),
     ];
-    for files in cases {
+    for (exit, files) in cases {
         let (original, other) = (task_fixture(), Fixture::without_home());
         for (name, content) in &files {
             put(&original, name, content);
@@ -318,6 +318,11 @@ fn syncs_a_copied_home_as_the_original() {
         assert_eq!(left(&original), left(&other));
 
         let expected = sync(&original);
+        assert_eq!(expected.0, exit, "{files:?}: {}", expected.1);
+        let asks = files
+            .iter()
+            .any(|(_, content)| content.contains("Question:"));
+        assert_eq!(!read(&original, "needs-human.md").is_empty(), asks);
         let written = left(&original);
         fs::remove_dir_all(original.root.join("web")).unwrap();
         let found = sync(&other);
@@ -361,6 +366,7 @@ fn reports_the_same_ledger_problem_as_an_error_and_as_a_warning() {
     warned
         .environment
         .push(("LLVM_PROFILE_FILE", "/dev/null".to_owned()));
+    // Only a summary that differs from the last one is added.
     let old = line.replace("\"column\":\"Spec\"", "\"column\":\"Intent\"");
     assert_ne!(old, line);
     fs::write(ledger(&warned), old.repeat(400_000 / old.len())).unwrap();

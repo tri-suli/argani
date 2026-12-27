@@ -340,6 +340,15 @@ fn replaces_no_damaged_entry_while_another_task_builds() {
     // A claim that is no longer held has no Build that runs.
     builds_on(&task, other.code.number, "2026-12-01T10:00:00.000Z");
     assert_eq!(create(&task).unwrap(), created());
+
+    // Nor has a held claim whose agent has another role.
+    fs::write(&damaged, "damaged").unwrap();
+    builds_on(&task, other.code.number, "2026-12-05T10:00:00.000Z");
+    let planner = fs::read_to_string(&claim)
+        .unwrap()
+        .replace("builder", "planner");
+    fs::write(&claim, planner).unwrap();
+    assert!(create(&task).is_ok());
 }
 
 #[test]

@@ -226,6 +226,13 @@ fn record(task: &Fixture, event: Event) {
 }
 
 #[test]
+fn gives_no_notice_without_a_criterion_of_the_human() {
+    let task = fixture(draft_spec());
+    approve(&task).unwrap();
+    assert_eq!(notices(&task), []);
+}
+
+#[test]
 fn gives_a_new_notice_to_the_approval_that_follows_a_revision() {
     let folder = draft_spec().with("verification.md", human_verification());
     let task = fixture(folder.clone());

@@ -170,27 +170,30 @@ pub(super) fn human_review(round: u32, note: &str) -> Write {
 
 impl Actions<'_> {
     /// Whether a cancellation stopped after `cancel.md`: the ledger, which is written last, does
-    /// not say that the task is cancelled, or the snapshot of the task is still there.
-    pub(super) fn cancel_stopped(&self, task: &FoundTask, current: &Current) -> Result<bool> {
+    /// not say that the task is cancelled, or the snapshot of the task is still there. What
+    /// cannot be read, or is of a newer version, does not say that something is left.
+    pub(super) fn cancel_stopped(&self, task: &FoundTask, current: &Current) -> bool {
         if current.stage != Stage::Cancelled {
-            return Ok(false);
+            return false;
         }
         let code = task.code.to_string();
-        let ledger = ledger::read(self.home)?;
+        let Ok(ledger) = ledger::read(self.home) else {
+            return false;
+        };
         let summarized = ledger
             .tasks()
             .get(&(task.project.as_str(), code.as_str()))
             .and_then(|state| state.summary)
             .is_some_and(|summary| summary.cancelled);
         let project_folder = self.home.project_folder(&task.project);
-        Ok(!summarized || snapshot::owned_by(&project_folder, &code)?.is_some())
+        !summarized || matches!(snapshot::owned_by(&project_folder, &code), Ok(Some(_)))
     }
 
     /// Writes `cancel.md` and takes the snapshot of the task away. Run again after a stop, it
     /// does only what is left, and leaves `cancel.md` as it is.
     pub fn cancel(&self, task: &FoundTask, reason: Option<&str>, via: Via) -> Result<Stage> {
         self.write_task(task, |current| {
-            if self.cancel_stopped(task, current)? {
+            if self.cancel_stopped(task, current) {
                 return Ok(Plan {
                     closes_task: true,
                     ..Plan::default()

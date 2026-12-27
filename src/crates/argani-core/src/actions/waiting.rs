@@ -328,6 +328,8 @@ fn missing_entry(actions: &Actions<'_>, task: &FoundTask, current: &Current) -> 
 pub struct OpenEntry {
     pub number: u32,
     pub reason: String,
+    /// The name of the stage that it was asked in.
+    pub stage: String,
     /// For each question that offers choices, whether it takes more than one.
     pub choices: Vec<Option<bool>>,
 }
@@ -357,6 +359,7 @@ impl Actions<'_> {
                     .map(|block| reading::choice(block).0.map(|word| word != "single"))
                     .collect(),
                 reason: visit.reason,
+                stage: visit.stage,
             }))
     }
 
@@ -364,7 +367,7 @@ impl Actions<'_> {
     /// Running it twice writes nothing the second time.
     pub fn sync(&self, task: &FoundTask, session: Option<&SessionId>) -> Result<Stage> {
         self.write_task_of(session, task, |current| {
-            if self.cancel_stopped(task, current)? {
+            if self.cancel_stopped(task, current) {
                 return Ok(Plan {
                     closes_task: true,
                     ..Plan::default()

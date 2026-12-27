@@ -829,6 +829,30 @@ fn timeless(text: &str) -> String {
     words.join("\"")
 }
 
+#[test]
+fn leaves_a_whole_cancellation_closed_beside_what_it_cannot_read() {
+    let task = building();
+    task.actions().cancel(&task.task, None, Via::Cli).unwrap();
+    let newer = task.home.project_folder("web").join("snapshot.json");
+    fs::write(&newer, r#"{"schemaVersion":2}"#).unwrap();
+    let is_closed = || {
+        let cancelled = task.actions().cancel(&task.task, None, Via::Cli);
+        assert_eq!(refusal(cancelled), closed(true));
+        let synced = task.actions().sync(&task.task, None);
+        assert_eq!(refusal(synced), closed(true));
+    };
+
+    is_closed();
+    assert_eq!(
+        fs::read_to_string(&newer).unwrap(),
+        r#"{"schemaVersion":2}"#
+    );
+    let ledger = task.home.ledger_file();
+    fs::remove_file(&ledger).unwrap();
+    fs::create_dir(&ledger).unwrap();
+    is_closed();
+}
+
 /// A `link` of a stopped cancellation records the summary and leaves the snapshot.
 #[test]
 fn takes_away_the_snapshot_that_a_cancelled_task_still_has() {

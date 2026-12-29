@@ -12,18 +12,21 @@ const MINIMUM_LINES: usize = 90;
 /// The core modules, whose every line and region must run (NFR-QAS-002). The step action of the
 /// factory and the fixed copy of the binary join them when they are built.
 const CORE_FOLDER: &str = "/crates/argani-core/src/";
-const CORE_MODULES: [&str; 9] = [
+const CORE_MODULES: [&str; 11] = [
     // The checker of the artifacts, the stage, the board, and the guard of the hooks.
     "checker/",
     "stage/",
     "board/",
     "guard/",
-    // The redaction, and the sync action with the way it reads and writes a task.
-    "actions/redaction.rs",
-    "actions/waiting.rs",
-    "actions/entry.rs",
-    "actions/framework.rs",
-    "actions/journal.rs",
+    // The redaction, and the sync action with the way it reads and writes a task. Without the
+    // extension, a file that gets a folder of parts stays in the list with them.
+    "actions/redaction",
+    "actions/waiting",
+    "actions/spec_check",
+    "actions/direction",
+    "actions/entry",
+    "actions/framework",
+    "actions/journal",
 ];
 /// Marks a line that does not count; a reason follows.
 const EXCLUDED: &str = "// coverage: excluded - ";

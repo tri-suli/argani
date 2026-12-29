@@ -115,3 +115,14 @@ fn needs_every_region_of_a_core_module_on_linux_x86_64() {
     let marked = count(&report("stage/mod.rs"), |_| Some(source.into())).unwrap();
     assert!(marked.core_gaps.is_empty(), "{:?}", marked.core_gaps);
 }
+
+// req: NFR-QAS-002
+#[test]
+fn every_core_module_is_in_the_source() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for module in CORE_MODULES {
+        let path = format!("{}{CORE_FOLDER}{module}", source.display());
+        let found = Path::new(&path).is_dir() || Path::new(&format!("{path}.rs")).is_file();
+        assert!(found, "{module} is not in {CORE_FOLDER}");
+    }
+}

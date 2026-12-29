@@ -51,7 +51,14 @@ jobs:
         working-directory: src
       - run: npx playwright install --with-deps --only-shell chromium
         working-directory: src
+      # The alias `cargo xtask` updates a lockfile that does not fit the manifests, so it is checked before.
+      - run: cargo metadata --locked --format-version 1 --manifest-path src/Cargo.toml > /dev/null
       - run: cargo xtask check
+      # The check has built the office, and nothing that it wrote is new to git.
+      - run: test -f src/public/build/index.html
+      - run: git status --porcelain
+      - run: git add --all
+      - run: git diff --cached --exit-code --name-status
 
   # Performance targets, on the reference machine and on macOS. A failed run is measured once more from
   # the start on a new job, because shared machines vary; the job 'benchmark' judges the two runs.

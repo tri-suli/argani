@@ -54,7 +54,8 @@ jobs:
       # The alias `cargo xtask` updates a lockfile that does not fit the manifests, so it is checked before.
       - run: cargo metadata --locked --format-version 1 --manifest-path src/Cargo.toml > /dev/null
       - run: cargo xtask check
-      # The check has built the office, and nothing that it wrote is new to git.
+      # Both leave the office built and nothing new to git.
+      - run: cargo xtask build
       - run: test -f src/public/build/index.html
       - run: git status --porcelain
       - run: git add --all

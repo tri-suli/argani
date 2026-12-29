@@ -6,6 +6,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::process::{Captured, System};
+use crate::structure::test_repository::TestRepository;
 
 /// Records the commands and answers them from a script. Nothing is started, except the programs in
 /// `real`; a recorded `cargo build` leaves a file where Cargo would put the binary.
@@ -421,6 +422,87 @@ fn clippy_rejects_unwrap_outside_tests() {
     assert_eq!(stage_result("clippy", &[(CORE, product)]), EXIT_FAILED);
 }
 
+// req: FR-QAS-022 AC 2
+#[test]
+fn clippy_accepts_an_exception_only_with_its_invariant() {
+    for path in [CORE, PLATFORM] {
+        for (attribute, result) in [
+            ("", EXIT_FAILED),
+            ("#[expect(clippy::unwrap_used)]\n", EXIT_FAILED),
+            ("#[allow(clippy::unwrap_used)]\n", EXIT_FAILED),
+            (
+                "#[expect(clippy::unwrap_used, reason = \"the caller checked it\")]\n",
+                EXIT_PASSED,
+            ),
+        ] {
+            let code = format!("{attribute}pub fn a(v: Option<u8>) -> u8 {{\n    v.unwrap()\n}}\n");
+            assert_eq!(
+                stage_result("clippy", &[(path, &code)]),
+                result,
+                "{path}: {code}"
+            );
+        }
+    }
+}
+
+// req: FR-STR-003 AC 8
+#[test]
+fn a_plain_cargo_test_runs_the_unit_tests_of_every_product_crate() {
+    let test = |name: &str| format!("#[cfg(test)]\n#[test]\nfn {name}() {{}}\n");
+    let app = format!("//! Test crate.\nfn main() {{}}\n{}", test("of_the_app"));
+    let [core, messages, platform] =
+        ["of_the_core", "of_the_messages", "of_the_platform"].map(test);
+    let root = workspace(&[
+        ("src/app/main.rs", &app),
+        (CORE, &core),
+        ("src/crates/argani-messages/src/lib.rs", &messages),
+        (PLATFORM, &platform),
+    ]);
+    let mut tools = Isolated(root.path().join("target"));
+
+    let text = tools
+        .capture(&root.path().join("src"), &["cargo", "test"])
+        .unwrap();
+
+    for name in ["app", "core", "messages", "platform"] {
+        assert!(
+            text.contains(&format!("test of_the_{name} ... ok")),
+            "{name}: {text}"
+        );
+    }
+}
+
+/// A run is decided by the root and the arguments that `xtask` gets, so these are compared.
+// req: FR-STR-009 AC 16
+#[test]
+fn a_check_from_any_folder_is_the_same_check() {
+    let shows = "//! Test crate.\nfn main() {\n    let arguments: Vec<_> = std::env::args().skip(1).collect();\n    println!(\"{} {arguments:?}\", std::env::var(\"CARGO_MANIFEST_DIR\").unwrap());\n}\n";
+    let root = workspace(&[
+        ("src/xtask/src/main.rs", shows),
+        (
+            ".cargo/config.toml",
+            include_str!("../../../../.cargo/config.toml"),
+        ),
+        (
+            "src/.cargo/config.toml",
+            include_str!("../../../.cargo/config.toml"),
+        ),
+    ]);
+    let top = root.path().canonicalize().unwrap();
+    let mut tools = Isolated(top.join("target"));
+
+    for folder in ["", "src", "src/crates/argani-core"] {
+        let text = tools
+            .capture(&top.join(folder), &["cargo", "xtask", "check"])
+            .unwrap();
+
+        let (manifest_directory, arguments) = text.trim_end().split_once(' ').unwrap();
+        let found = repository_root(Some(OsStr::new(manifest_directory))).unwrap();
+        assert_eq!(found.canonicalize().unwrap(), top, "{folder}");
+        assert_eq!(arguments, "[\"check\"]", "{folder}");
+    }
+}
+
 // req: FR-TEC-019 AC 1, FR-TEC-019 AC 2, FR-TEC-019 AC 4
 #[test]
 fn clippy_restricts_unsafe_code_per_crate() {
@@ -573,7 +655,12 @@ fn office_tests_run_vitest_after_the_packages_are_installed() {
 fn everything() -> (TempDir, Recorder) {
     let root = frontend();
     // The real path, as the repository root of a run is.
-    let top = root.path().canonicalize().unwrap();
+    let tools = working_tools(&root.path().canonicalize().unwrap());
+    (root, tools)
+}
+
+/// Adds to the repository in `top` the files that those stages need and it does not have.
+fn working_tools(top: &Path) -> Recorder {
     let source = top.join("src");
     let target = source.join("target");
     for (path, content) in [
@@ -585,10 +672,12 @@ fn everything() -> (TempDir, Recorder) {
         ("src/target/release-distribution/release/argani", ""),
     ] {
         let file = top.join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, content).unwrap();
+        if !file.exists() {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, content).unwrap();
+        }
     }
-    let mut tools = Recorder::complete(&top);
+    let mut tools = Recorder::complete(top);
     let mut outputs = vec![
         (METADATA.to_owned(), metadata(&target, "1.0.0-dev")),
         (
@@ -631,7 +720,60 @@ fn everything() -> (TempDir, Recorder) {
         );
     }
     tools.binary = "binary".into();
-    (root, tools)
+    tools
+}
+
+// req: FR-STR-009 AC 1
+#[test]
+fn a_complete_run_shows_every_stage_in_order_and_then_that_it_passed() {
+    let repository = TestRepository::new();
+    let top = repository.path().canonicalize().unwrap();
+    repository.write("src/package-lock.json", "{\"packages\": {}}\n");
+    repository.write(
+        "src/xtask/data/requirements.json",
+        r#"{"schemaVersion": 1, "packageVersion": "2.0.0", "items": [], "checklist": []}"#,
+    );
+    let mut tools = working_tools(&top);
+    tools.outputs.insert(
+        "cargo metadata --no-deps --format-version 1".into(),
+        metadata(&top.join("src/target"), "1.0.0-dev"),
+    );
+    repository.git(&["add", "."]);
+    repository.git(&["commit", "--quiet", "-m", "chore: initialize repository"]);
+    // The base of a pull request, when this test runs in the check of one.
+    if let Some(base) = std::env::var("GITHUB_BASE_REF")
+        .ok()
+        .filter(|base| !base.is_empty())
+    {
+        repository.git(&["update-ref", &format!("refs/remotes/origin/{base}"), "HEAD"]);
+    }
+
+    let (code, text) = output(&top, None, &mut tools);
+
+    assert_eq!(code, EXIT_PASSED, "{text}");
+    let shown: Vec<&str> = text
+        .lines()
+        .filter_map(|line| {
+            let (stage, seconds) = line.split_once(": passed in ")?;
+            seconds.strip_suffix(" s")?.parse::<f64>().ok()?;
+            Some(stage)
+        })
+        .collect();
+    let expected = [
+        "structure",
+        "format",
+        "clippy",
+        "typescript",
+        "dependencies",
+        "rust-tests",
+        "office-tests",
+        "build",
+        "plugin-validation",
+        "end-to-end-tests",
+        "traceability",
+    ];
+    assert_eq!(shown, expected, "{text}");
+    assert_eq!(text.lines().last(), Some("check passed"));
 }
 
 /// The outcome of one stage in the repository of `everything`, after `change`.

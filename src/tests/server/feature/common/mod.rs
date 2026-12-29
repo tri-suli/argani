@@ -1,5 +1,5 @@
-//! Test helpers shared by the flow tests. Not a test target; every target uses only a part.
-#![allow(dead_code)]
+//! Test helpers shared by the flow tests. Not a test target.
+#![allow(dead_code, reason = "every test target uses only a part")]
 
 pub mod directory;
 pub mod fake_agent;

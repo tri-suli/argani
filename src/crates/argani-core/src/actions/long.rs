@@ -32,7 +32,7 @@ const PART_LOCK_LIMIT: Duration = Duration::from_secs(60);
 pub(super) enum Effects {
     #[default]
     None,
-    #[cfg_attr(not(test), expect(dead_code))] // no action of this layer runs a command yet
+    #[cfg_attr(not(test), expect(dead_code, reason = "no action runs a command yet"))]
     /// A command of the project; `criteria` are those that it proves.
     Outside { criteria: Option<Vec<String>> },
 }
@@ -92,8 +92,13 @@ impl<'a> Running<'a> {
         self.stopped
     }
 
-    // Its caller is `task run-acceptance`, which needs the steps of the factory.
-    #[cfg_attr(not(test), expect(dead_code))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "`task run-acceptance`, its caller, is not built yet"
+        )
+    )]
     /// Records one finished part of the work while the rest goes on. What the task looks like
     /// after it is what the next part is compared with.
     pub(super) fn apply_part(

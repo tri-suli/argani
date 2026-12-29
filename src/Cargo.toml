@@ -17,6 +17,7 @@ unsafe_code = "forbid"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+allow_attributes_without_reason = "deny"
 
 # Snapshot tests hash hundreds of megabytes.
 [profile.dev.package.sha2]

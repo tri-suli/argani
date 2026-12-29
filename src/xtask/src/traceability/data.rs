@@ -55,8 +55,8 @@ pub struct Verification {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Platforms {
-    Named(#[expect(dead_code)] NamedPlatforms),
-    Targets(#[expect(dead_code)] Vec<String>),
+    Named(#[expect(dead_code, reason = "only its form is checked")] NamedPlatforms),
+    Targets(#[expect(dead_code, reason = "only its form is checked")] Vec<String>),
 }
 
 #[derive(Deserialize)]

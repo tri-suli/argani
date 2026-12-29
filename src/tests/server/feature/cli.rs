@@ -13,7 +13,7 @@ use clap::CommandFactory;
 use serde_json::{Value, json};
 
 // The binary has no library: the tests read its subcommands and its list from the same files.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "the tests use a part of it")]
 #[path = "../../../app/cli/arguments.rs"]
 mod arguments;
 #[path = "cli/access.rs"]

@@ -44,7 +44,7 @@ impl Actions<'_> {
         stage: &Stage,
         task_lock: &LockGuard<'_>,
     ) -> Result<()> {
-        let summary = summary(task, stage)?; // coverage: excluded - the history was just read
+        let summary = summary(task, stage)?;
         let recorded = ledger::record_task_summary(self.home, &summary, task_lock);
         self.warn(recorded);
         if let Some(skipped) = self.warn(index::refresh(self.home, task_lock)) {
@@ -70,7 +70,7 @@ impl Actions<'_> {
 }
 
 fn summary(task: &FoundTask, stage: &Stage) -> Result<TaskSummary> {
-    let history = History::read(&task.folder)?.entries; // coverage: excluded - the history was just read
+    let history = History::read(&task.folder)?.entries;
     let done_at = history
         .iter()
         .find(|entry| {

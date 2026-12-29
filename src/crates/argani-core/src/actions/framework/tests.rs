@@ -142,6 +142,36 @@ fn stops_at_a_lock_that_cannot_be_opened() {
 }
 
 #[test]
+fn stops_at_a_snapshot_that_cannot_be_moved_into_place() {
+    let fixture = fixture(Folder::spec_approved());
+    let actions = fixture.actions();
+    let lock = task_lock(&actions);
+    let publish = || {
+        let write = Write::Snapshot {
+            work: fixture.home.root().join("none"),
+            ready: Box::new(ready_marker()),
+        };
+        actions.apply(&fixture.task, &lock, write)
+    };
+    assert!(matches!(publish(), Err(Error::Snapshot(_))));
+    let projects = fixture.home.root().join("locks/projects");
+    fs::remove_dir_all(&projects).unwrap();
+    fs::write(&projects, "").unwrap();
+    assert!(is_home_error(publish()));
+}
+
+#[test]
+fn stops_after_its_writes_at_a_ledger_that_cannot_be_read() {
+    let fixture = fixture(Folder::spec_approved());
+    let ledger = fixture.home.ledger_file();
+    fs::write(&ledger, "").unwrap();
+    fs::set_permissions(&ledger, fs::Permissions::from_mode(0o200)).unwrap();
+    let cancelled = fixture.actions().cancel(&fixture.task, None, Via::Cli);
+    assert!(is_home_error(cancelled));
+    assert_eq!(fixture.stage(), Stage::Cancelled);
+}
+
+#[test]
 fn stops_at_a_task_or_a_work_folder_that_cannot_be_used() {
     let fixture = fixture(Folder::spec_approved());
     let mut gone = found(&fixture.home);
@@ -160,6 +190,17 @@ fn stops_at_a_task_or_a_work_folder_that_cannot_be_used() {
     )));
     let lock = task_lock(&actions);
     assert!(is_home_error(actions.record_stage(&gone, &lock)));
+    let data = json!({
+        "schemaVersion": 1,
+        "createdAt": "2026-12-02T10:00:00.000Z",
+        "workingDirectory": "/work",
+        "projectRoot": "/work",
+        "continuesEdited": false,
+        "after": [],
+    });
+    let data = serde_json::from_value(data).unwrap();
+    let write = Write::TaskData(Box::new(data));
+    assert!(is_home_error(actions.apply(&gone, &lock, write)));
     drop(lock);
     fs::write(fixture.home.root().join("tmp"), "").unwrap();
     assert!(is_home_error(quick(&fixture)));
@@ -195,17 +236,15 @@ fn stops_at_a_write_that_fails() {
     let notice = Write::Event(Event::BuildStarted);
     assert!(is_home_error(actions.apply(&fixture.task, &lock, notice)));
     assert!(is_home_error(actions.record_stage(&fixture.task, &lock)));
+    let journal = actions.record_journal(&fixture.task, &Stage::NeedsIntake, &lock);
+    assert!(is_home_error(journal));
     drop(lock);
     let cancelled = actions.cancel(&fixture.task, None, Via::Cli);
     assert!(is_home_error(cancelled));
 }
 
-#[test]
-fn reports_a_snapshot_that_cannot_be_removed() {
-    let fixture = fixture(Folder::spec_approved());
-    let project = fixture.home.project_folder("web");
-    fs::create_dir_all(snapshot::snapshot_folder(&project)).unwrap();
-    let marker = Marker {
+fn ready_marker() -> Marker {
+    Marker {
         schema_version: snapshot::SCHEMA_VERSION,
         task: "WEB-1".to_owned(),
         work_tree: "/work".into(),
@@ -215,8 +254,15 @@ fn reports_a_snapshot_that_cannot_be_removed() {
         created_at: "2026-12-05T10:00:00.000Z".to_owned(),
         size_bytes: None,
         other: serde_json::Map::new(),
-    };
-    marker.write(&project).unwrap();
+    }
+}
+
+#[test]
+fn reports_a_snapshot_that_cannot_be_removed() {
+    let fixture = fixture(Folder::spec_approved());
+    let project = fixture.home.project_folder("web");
+    fs::create_dir_all(snapshot::snapshot_folder(&project)).unwrap();
+    ready_marker().write(&project).unwrap();
     let mode = |mode| fs::set_permissions(&project, fs::Permissions::from_mode(mode));
     mode(0o500).unwrap();
     let result = fixture.actions().cancel(&fixture.task, None, Via::Cli);

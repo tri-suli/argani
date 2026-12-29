@@ -85,6 +85,12 @@ fn cancels_a_task_in_build_and_leaves_its_artifacts() {
 }
 
 #[test]
+fn gives_no_reason_for_a_task_that_is_not_cancelled() {
+    let fixture = fixture(Folder::spec_approved());
+    assert_eq!(super::cancel_reason(&fixture.task), None);
+}
+
+#[test]
 fn keeps_the_snapshot_of_another_task() {
     let fixture = fixture(Folder::new());
     let project = snapshot_of(&fixture, "WEB-2");

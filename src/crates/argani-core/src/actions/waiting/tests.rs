@@ -151,6 +151,22 @@ fn copies_the_questions_of_an_artifact_into_the_entry_in_the_project_language() 
 }
 
 #[test]
+fn asks_in_the_language_of_the_request_when_the_project_names_none() {
+    let data = serde_json::json!({
+        "schemaVersion": 1,
+        "createdAt": "2026-12-02T10:00:00.000Z",
+        "workingDirectory": "/work",
+        "projectRoot": "/work",
+        "continuesEdited": false,
+        "after": [],
+        "requestLanguage": "id",
+    });
+    let task = waiting(rounds_used_up().with("task.json", data.to_string()));
+    let content = task.read("needs-human.md");
+    assert!(content.contains("Question: Ronde 2 "), "{content}");
+}
+
+#[test]
 fn puts_each_answer_below_its_question() {
     let second = "Question: c?\nContext: d.\nChoice: multiple\n1. x\n2. y";
     let questions = format!("{QUESTION}\n{second}");

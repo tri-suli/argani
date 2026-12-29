@@ -114,6 +114,14 @@ fn needs_every_region_of_a_core_module_on_linux_x86_64() {
     let source = "a(b?); // coverage: excluded - the folder was just read\n";
     let marked = count(&report("stage/mod.rs"), |_| Some(source.into())).unwrap();
     assert!(marked.core_gaps.is_empty(), "{:?}", marked.core_gaps);
+
+    // The mark leaves out its own line, not the rest of a region that never ran.
+    let region = "[1, 1, 0, true, true, false], [2, 9, 0, false, false, false]";
+    let path = "/clone/src/crates/argani-core/src/stage/mod.rs";
+    let marked = count(&export(region).replace("a.rs", path), |_| {
+        Some(source.into())
+    });
+    assert_eq!(marked.unwrap().core_gaps, ["stage/mod.rs:2"]);
 }
 
 // req: NFR-QAS-002

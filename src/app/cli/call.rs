@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use argani_core::events::{Envelope, Source};
-use argani_core::guard::project_info;
+use argani_core::guard::{project_info, task_language};
 use argani_core::home::{self, ArganiHome, FoundTask, TaskCode};
 use argani_messages::{Language, key};
 use argani_platform::clock;
@@ -200,7 +200,7 @@ impl Call {
         }
     }
 
-    /// Finds the task of `argument` by code or slug, and takes over the language of its project.
+    /// Finds the task of `argument` by code or slug, and takes over the language of its messages.
     pub fn task(&mut self, argument: &TaskArgument) -> Result<FoundTask, Answer> {
         let directory = match &argument.directory.dir {
             Some(directory) => directory.clone(),
@@ -219,7 +219,7 @@ impl Call {
             .home
             .find_task(&argument.task, session.as_deref())
             .map_err(|error| self.failed(&error))?;
-        self.language = project_info(&self.home, &found.project).language;
+        self.language = task_language(&self.home, &found);
         Ok(found)
     }
 

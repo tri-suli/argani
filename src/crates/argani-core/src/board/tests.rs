@@ -362,6 +362,12 @@ fn words_every_pending_entry() {
             .text
             .starts_with("Jalankan")
     );
+    // The language that the project names goes before it.
+    let path = fixture.home.project_file("web");
+    let mut project: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    project["language"] = json!("english");
+    fs::write(&path, project.to_string()).unwrap();
+    assert!(fixture.found("WEB-3").questions[0].text.starts_with("Run "));
 }
 
 #[test]

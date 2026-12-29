@@ -3,7 +3,7 @@
 use argani_messages::{Body, Context, Key, Language, entry, fill, key};
 
 use crate::checker::{Gate, reading};
-use crate::home::{FoundTask, Timestamp};
+use crate::home::{FoundTask, Project, TaskData, Timestamp, message_language};
 use crate::stage::Condition;
 
 use super::framework::{Actions, Current, text};
@@ -27,13 +27,9 @@ fn asked(language: Language, key: Key, values: &[(&str, &str)]) -> String {
 
 /// What follows `Source:`.
 fn body(condition: &Condition, task: &FoundTask, current: &Current) -> String {
-    let language = current
-        .project
-        .as_ref()
-        .and_then(|project| project.setting("language"))
-        .and_then(|language| language.as_str())
-        .filter(|language| *language == "id")
-        .map_or(Language::En, |_| Language::Id);
+    let project = current.project.as_ref();
+    let data = TaskData::read(&task.folder, &task.code).ok();
+    let language = message_language(project.and_then(Project::language), data.as_ref());
     let round = condition.round().unwrap_or_default();
     match condition {
         Condition::Questions { questions, .. } => format!("{}\n", questions.join("\n")),

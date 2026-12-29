@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use argani_messages::Language;
 use argani_platform::file;
 use argani_platform::lock::LockGuard;
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,17 @@ pub struct TaskData {
     /// Fields of a newer version, kept when the file is written again.
     #[serde(flatten)]
     pub unknown: Map<String, Value>,
+}
+
+/// The language of the messages about a task: the one that its project names, or else the one of
+/// its request. Without a text in that language, and before the request has one, it is English.
+pub fn message_language(project: Option<&str>, data: Option<&TaskData>) -> Language {
+    let request = || data?.request_language.as_deref()?.split('-').next();
+    match project {
+        Some("indonesian") => Language::Id,
+        None if request() == Some("id") => Language::Id,
+        _ => Language::En,
+    }
 }
 
 impl TaskData {

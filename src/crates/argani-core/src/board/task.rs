@@ -19,7 +19,8 @@ use crate::factory::{CLAIM_SCHEMA_VERSION, is_exceeded, limit_minutes, time_used
 use crate::factory::{Claim, ClaimFile};
 use crate::home::{
     ArganiHome, DetectedBy, Entry, Event, HISTORY_FILE, History, LinkKind, Project, ProjectFile,
-    Risk, SplitReason, TASK_FILE, TaskCode, TaskData, TaskFolder, TaskSnapshot, Timestamp, title,
+    Risk, SplitReason, TASK_FILE, TaskCode, TaskData, TaskFolder, TaskSnapshot, Timestamp,
+    message_language, title,
 };
 use crate::stage::{self, TaskProblem, Waiting, label};
 
@@ -387,21 +388,13 @@ pub(super) fn read(
         stage::Stage::NeedsHuman(Waiting::Missing(condition)) => (None, condition.round()),
         _ => (None, None),
     };
-    let request_language = data
-        .data
-        .as_ref()
-        .and_then(|data| data.request_language.as_deref());
     let task = code.as_ref().map(ToString::to_string).unwrap_or_default();
     let place = questions::Place {
         task: &task,
         folder: &folder.path,
         project_file: &file.file,
         language,
-        written: match request_language.and_then(|tag| tag.split('-').next()) {
-            Some("id") => Language::Id,
-            Some(_) => Language::En,
-            None => language,
-        },
+        written: message_language(project.and_then(Project::language), data.data.as_ref()),
     };
     let questions = questions::read(&stage, &snapshot, &place);
     let intent = text(&snapshot, "intent.md");

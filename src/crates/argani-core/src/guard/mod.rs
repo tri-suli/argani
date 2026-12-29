@@ -19,7 +19,7 @@ use std::path::PathBuf;
 
 pub(crate) use claims::readable_session_claims;
 pub use claims::{SessionClaim, is_bound, session_claims};
-pub use project::{ProjectInfo, project_info};
+pub use project::{ProjectInfo, project_info, task_language};
 pub use shell::{Installation, ShellEvent, allows_shell, failed_shell, refuse_shell};
 pub use write::{Change, Target, failed_write, judge_read, judge_write, locate};
 

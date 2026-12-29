@@ -1,11 +1,11 @@
-//! The two values of `project.json` that a hook reads (FR-HOK-009).
+//! What a hook reads of `project.json` (FR-HOK-009), and the language of the messages about a task.
 
 use std::fs;
 
 use argani_messages::Language;
 use serde_json::Value;
 
-use crate::home::ArganiHome;
+use crate::home::{ArganiHome, FoundTask, TaskData, message_language};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectInfo {
@@ -16,18 +16,35 @@ pub struct ProjectInfo {
     pub scopes: Vec<String>,
 }
 
-/// English and no prefix when the file does not say.
-pub fn project_info(home: &ArganiHome, project: &str) -> ProjectInfo {
-    let document: Value = fs::read(home.project_file(project))
+/// The file as it is, also when a rule of the configuration refuses it.
+fn document(home: &ArganiHome, project: &str) -> Value {
+    fs::read(home.project_file(project))
         .ok()
         .and_then(|content| serde_json::from_slice(&content).ok())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// The language of what a subcommand says about `task`. A hook does not use it: only
+/// `project.json` decides its language (FR-HOK-009).
+///
+/// shortcut: the language setting of Claude Code is not read; read it before `requestLanguage`
+/// once the report of `intake` stores one.
+pub fn task_language(home: &ArganiHome, task: &FoundTask) -> Language {
+    let document = document(home, &task.project);
+    let named = document.get("language").and_then(Value::as_str);
+    let data = match named {
+        Some(_) => None,
+        None => TaskData::read(&task.folder, &task.code).ok(),
+    };
+    message_language(named, data.as_ref())
+}
+
+/// English and no prefix when the file does not say.
+pub fn project_info(home: &ArganiHome, project: &str) -> ProjectInfo {
+    let document = document(home, project);
     let text = |key| document.get(key).and_then(Value::as_str);
     ProjectInfo {
-        language: match text("language") {
-            Some("indonesian") => Language::Id,
-            _ => Language::En,
-        },
+        language: message_language(text("language"), None),
         prefix: text("prefix").map(str::to_owned),
         scopes: document
             .get("scopes")

@@ -44,6 +44,7 @@ pub(crate) use task::{request_title, task_number};
 pub(crate) use task_data::TASK_FILE;
 pub use task_data::{
     CheckedOrigin, DetectedBy, Link, LinkKind, SplitReason, TASK_SCHEMA_VERSION, TaskData,
+    message_language,
 };
 pub use time::Timestamp;
 pub(crate) use time::is_date;

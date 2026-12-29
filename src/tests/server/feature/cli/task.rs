@@ -61,6 +61,40 @@ fn lists_every_violation_in_the_language_of_the_project() {
     assert!(messages(&value).contains("ditolak"), "{value}");
 }
 
+// req: FR-ARC-011 AC 4
+#[test]
+fn answers_in_the_language_of_the_request_when_the_project_names_none() {
+    let fixture = task_fixture();
+    let file = fixture.home().join("projects/web/project.json");
+    let set = |path: &Path, field: &str, value: Value| {
+        let mut content: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        content[field] = value;
+        fs::write(path, content.to_string()).unwrap();
+    };
+    let mut project = project_json(&fixture.home(), "web");
+    project.as_object_mut().unwrap().remove("language");
+    fs::write(&file, project.to_string()).unwrap();
+    let refusal = || {
+        let (exit, value) = fixture.json(&["check", "WEB-12", "intent.md"], "");
+        assert_eq!((exit, key(&value)), (1, "artifact-invalid"), "{value}");
+        message(&value).contains("ditolak")
+    };
+
+    assert!(!refusal());
+    let data = fixture.task().join("task.json");
+    set(&data, "requestLanguage", json!("id"));
+    assert!(refusal());
+    set(&data, "requestLanguage", json!("ja"));
+    assert!(!refusal());
+
+    // The language that the project names goes first.
+    set(&file, "language", json!("indonesian"));
+    assert!(refusal());
+    set(&data, "requestLanguage", json!("id"));
+    set(&file, "language", json!("english"));
+    assert!(!refusal());
+}
+
 #[test]
 fn finds_the_program_of_a_criterion_on_path_and_no_capture_tool() {
     let mut fixture = task_fixture();

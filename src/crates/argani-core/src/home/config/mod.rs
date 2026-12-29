@@ -55,6 +55,10 @@ impl Project {
         self.settings.get(key)
     }
 
+    pub(crate) fn language(&self) -> Option<&str> {
+        self.setting("language")?.as_str()
+    }
+
     /// The `acLimit` of the project, when it sets one.
     pub(crate) fn criteria_limit(&self) -> Option<u32> {
         self.setting("acLimit")?

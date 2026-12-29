@@ -1153,4 +1153,5 @@ fn stops_on_a_claim_that_cannot_be_read() {
     let synced = task.actions().sync(&task.task, None);
     assert!(matches!(synced, Err(Error::Home(_))), "{synced:?}");
     assert!(task.actions().open_entry(&task.task).is_err());
+    assert!(task.actions().ensure_open(&task.task).is_err());
 }

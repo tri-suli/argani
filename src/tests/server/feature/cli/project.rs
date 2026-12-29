@@ -105,6 +105,25 @@ fn updates_the_keys_that_are_sent_for_a_registered_directory() {
     assert_eq!(project_json(&fixture.home(), "web"), expected);
 }
 
+// req: FR-ARC-007 AC 3
+#[test]
+fn keeps_the_mode_of_the_configuration() {
+    let fixture = Fixture::new();
+    let file = fixture.home().join("projects/web/project.json");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+    let answers = json!({"name": "web", "verifyCommand": "make"});
+
+    let (exit, value) = register(&fixture, &fixture.root.join("web"), &answers);
+
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(
+        project_json(&fixture.home(), "web")["verifyCommand"],
+        "make"
+    );
+    let mode = fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+}
+
 // req: FR-BRD-002 AC 3
 #[test]
 fn refuses_a_directory_that_holds_the_argani_home() {

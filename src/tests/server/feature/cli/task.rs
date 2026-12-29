@@ -147,6 +147,29 @@ fn writes_the_entry_that_the_stage_waits_for_once() {
     assert_eq!(read(&fixture, "needs-human.md"), entry);
 }
 
+// req: FR-ARC-006 AC 2
+#[test]
+fn locks_a_task_outside_its_folder_and_the_project() {
+    let fixture = task_fixture();
+    put(&fixture, "intent.md", &intent());
+    let lock = fixture.home().join("locks/tasks/web/12.lock");
+    assert!(!lock.exists());
+
+    let (exit, value) = sync(&fixture);
+
+    assert_eq!(exit, 0, "{value}");
+    let mode = fs::metadata(&lock).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let names = |folder: &Path| -> BTreeSet<String> {
+        let entries = fs::read_dir(folder).unwrap();
+        let name = |entry: fs::DirEntry| entry.file_name().into_string().unwrap();
+        entries.map(|entry| name(entry.unwrap())).collect()
+    };
+    let expected = ["history.jsonl", "intent.md", "request.md", "task.json"];
+    assert_eq!(names(&fixture.task()), expected.map(str::to_owned).into());
+    assert!(names(&fixture.root.join("web")).is_empty());
+}
+
 #[test]
 fn refuses_to_sync_a_task_that_is_closed_claimed_or_locked() {
     let fixture = task_fixture();

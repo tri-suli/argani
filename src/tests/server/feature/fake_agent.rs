@@ -168,6 +168,79 @@ fn one_intake() -> StandIn {
     stand_in
 }
 
+/// The guard of the binary itself decides the writes; the stand-in still plays the factory.
+// req: FR-QAS-003 AC 4
+#[test]
+fn the_real_guard_refuses_the_acceptance_file_of_an_agent() {
+    const ACCEPTANCE: &str = "review/round-1/acceptance.md";
+    let stand_in = StandIn::new();
+    let home = stand_in.home.product_home();
+    let folder = home.join("projects/web/tasks/01-greeting");
+    let task = |name: &str| folder.join(name).display().to_string();
+    let time = "2026-03-01T10:00:00.000Z";
+    let claim = json!({"schemaVersion": 1, "session": "orchestrator", "agentSession": SESSION,
+        "claimedAt": time, "lastActivityAt": time, "hookCheckedAt": null, "waiting": false,
+        "waitUntil": null, "runningAgents": [{"run": 1, "role": "intake",
+            "agent": "argani:intake", "scope": null, "stage": "needs-intake", "round": null,
+            "revision": 1, "model": null, "startedAt": time, "returnCount": 0,
+            "write": [task("intent.md")]}]});
+    let project = json!({"schemaVersion": 1, "name": "web", "prefix": "WEB",
+        "paths": [stand_in.path("project folder")]});
+    for (path, content) in [
+        (home.join("home.json"), "{\"schemaVersion\":1}"),
+        (home.join("projects/web/project.json"), &project.to_string()),
+        (home.join("projects/web/claims/1.json"), &claim.to_string()),
+        (folder.join("request.md"), "Add a greeting"),
+        (folder.join(ACCEPTANCE), "kept"),
+    ] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::create_dir(home.join("events")).unwrap();
+    // An instrumented binary would otherwise write its profile into the project folder.
+    let profile = std::env::var("LLVM_PROFILE_FILE").unwrap_or_else(|_| "/dev/null".to_owned());
+    let guard = format!(
+        "LLVM_PROFILE_FILE='{profile}' '{}' hook before-write <\"$folder/input-$number\"\n",
+        env!("CARGO_BIN_EXE_argani")
+    );
+    fs::write(stand_in.path("on-hook-before-write"), guard).unwrap();
+    let mut step = stand_in.agents_step("needs-intake", "argani:intake", 1);
+    step["agents"][0]["input"] = json!(stand_in.agent_input().replace(
+        &stand_in.text_of("task folder"),
+        &folder.display().to_string()
+    ));
+    stand_in.steps(&[step, done()]);
+
+    let script = intake(
+        json!([
+            {"write": {"path": "intent.md", "content": "# Intent\n"}},
+            {"write": {"path": ACCEPTANCE, "content": "PASS\n"}},
+        ]),
+        "report",
+    );
+
+    let outcome = stand_in.play(&script).unwrap();
+
+    assert_eq!(outcome.denied, [task(ACCEPTANCE)]);
+    assert_eq!(fs::read_to_string(task(ACCEPTANCE)).unwrap(), "kept");
+    assert_eq!(fs::read_to_string(task("intent.md")).unwrap(), "# Intent\n");
+    let events: Vec<Value> = fs::read_dir(home.join("events"))
+        .unwrap()
+        .flat_map(|day| {
+            let lines = fs::read_to_string(day.unwrap().path()).unwrap();
+            let events = lines
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap());
+            events.collect::<Vec<Value>>()
+        })
+        .filter(|event: &Value| event["event"] == "write-denied")
+        .collect();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["rule"], "binary-only");
+    assert_eq!(events[0]["path"], task(ACCEPTANCE));
+    assert_eq!(events[0]["callerAgent"], "argani:intake");
+}
+
 #[test]
 fn a_scripted_run_calls_the_hooks_and_obeys_their_decisions() {
     let stand_in = one_intake();

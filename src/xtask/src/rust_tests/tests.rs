@@ -122,7 +122,11 @@ fn every_core_module_is_in_the_source() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for module in CORE_MODULES {
         let path = format!("{}{CORE_FOLDER}{module}", source.display());
-        let found = Path::new(&path).is_dir() || Path::new(&format!("{path}.rs")).is_file();
+        let found = if module.ends_with('/') {
+            Path::new(&path).is_dir()
+        } else {
+            Path::new(&format!("{path}.rs")).is_file()
+        };
         assert!(found, "{module} is not in {CORE_FOLDER}");
     }
 }

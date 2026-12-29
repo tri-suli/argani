@@ -142,7 +142,7 @@ fn stops_at_a_lock_that_cannot_be_opened() {
 }
 
 #[test]
-fn stops_at_a_snapshot_that_cannot_be_moved_into_place() {
+fn stops_at_a_snapshot_that_was_not_reserved_or_cannot_be_locked() {
     let fixture = fixture(Folder::spec_approved());
     let actions = fixture.actions();
     let lock = task_lock(&actions);
@@ -153,7 +153,10 @@ fn stops_at_a_snapshot_that_cannot_be_moved_into_place() {
         };
         actions.apply(&fixture.task, &lock, write)
     };
-    assert!(matches!(publish(), Err(Error::Snapshot(_))));
+    assert!(matches!(
+        publish(),
+        Err(Error::Snapshot(snapshot::Error::Invalid { .. }))
+    ));
     let projects = fixture.home.root().join("locks/projects");
     fs::remove_dir_all(&projects).unwrap();
     fs::write(&projects, "").unwrap();

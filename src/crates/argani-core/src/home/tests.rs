@@ -1,7 +1,9 @@
 //! What every operation of the home reports when the file system refuses it.
 
+#[cfg(target_os = "linux")]
 use std::ffi::OsStr;
 use std::fs;
+#[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -162,6 +164,8 @@ fn reports_a_final_folder_name_that_a_file_has() {
     assert!(refused(split(&home, &directory, "c")));
 }
 
+// Only Linux allows a name that is not UTF-8.
+#[cfg(target_os = "linux")]
 #[test]
 fn reports_paths_that_the_files_cannot_hold() {
     let (folder, home, directory) = web();
@@ -517,6 +521,8 @@ fn stops_at_the_last_number_before_writing_anything() {
     assert_eq!(home.task_folders("web").unwrap().len(), 1);
 }
 
+// Only Linux allows a name that is not UTF-8.
+#[cfg(target_os = "linux")]
 #[test]
 fn refuses_to_register_a_directory_that_text_cannot_name() {
     let (folder, home, _directory) = web();
@@ -527,6 +533,8 @@ fn refuses_to_register_a_directory_that_text_cannot_name() {
     assert!(!home.project_folder("api").exists());
 }
 
+// Only Linux allows a name that is not UTF-8.
+#[cfg(target_os = "linux")]
 #[test]
 fn does_not_resolve_a_directory_by_its_lossy_name() {
     let (folder, home, _directory) = web();

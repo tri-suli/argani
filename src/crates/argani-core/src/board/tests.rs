@@ -1315,6 +1315,8 @@ fn set_mode(path: &std::path::Path, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
+// Only Linux allows a name that is not UTF-8.
+#[cfg(target_os = "linux")]
 #[test]
 fn keeps_a_task_folder_whose_name_is_not_utf8() {
     use std::os::unix::ffi::OsStrExt;

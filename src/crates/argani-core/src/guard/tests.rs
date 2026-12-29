@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
@@ -356,8 +355,11 @@ fn compares_with_the_home_as_written_when_it_cannot_be_resolved() {
     assert_eq!(refuse_shell(&installation, &event, &|| Ok(false)), None);
 }
 
+// Only Linux allows a name that is not UTF-8.
+#[cfg(target_os = "linux")]
 #[test]
 fn finds_no_task_below_a_name_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
     let fixture = Fixture::new();
     let name = std::ffi::OsStr::from_bytes(b"\xff");
     let folder = fixture.task.join(name);

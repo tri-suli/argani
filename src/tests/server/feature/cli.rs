@@ -1,10 +1,8 @@
 //! `argani <group> <action>` as skills, Agents, and people call it, on a throwaway Argani home.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -804,6 +802,8 @@ fn refuses_an_argani_home_that_is_not_a_full_path() {
 fn ends_without_a_panic_when_standard_output_cannot_be_written() {
     let fixture = Fixture::new();
 
+    // Only Linux has a device that is always full.
+    #[cfg(target_os = "linux")]
     for arguments in [
         &["help"][..],
         &["--version"],
@@ -1024,11 +1024,14 @@ fn sends_no_control_character_of_a_value_to_the_terminal() {
     assert_eq!(shown.lines().count(), 2, "{shown:?}");
 }
 
+// Only Linux allows a name that is not UTF-8.
+#[cfg(target_os = "linux")]
 #[test]
 fn never_panics_on_a_home_whose_path_is_not_utf_8() {
+    use std::os::unix::ffi::OsStrExt;
     let fixture = Fixture::new();
     fs::write(fixture.task().join("history.jsonl"), "not json\n").unwrap();
-    let home = fixture.root.join(OsStr::from_bytes(b"home\xff"));
+    let home = fixture.root.join(std::ffi::OsStr::from_bytes(b"home\xff"));
     fs::rename(fixture.home(), &home).unwrap();
     let call = |arguments: &[&str], input: &str| {
         let mut command = fixture.command(arguments);

@@ -64,7 +64,10 @@ fn reports_paths_that_are_not_portable() {
     repository.write("docs/con.md", "");
     repository.write(&long, "");
     repository.write("docs/guide.md", "");
-    repository.write("docs/Guide.md", "");
+    // Both names go into the index, also where the disk takes them for one file.
+    repository.write_untracked("docs/Guide.md", "");
+    let empty = "100644,e69de29bb2d1d6434b8b29ae775ad8c2e48c5391,docs/Guide.md";
+    repository.git(&["update-index", "--add", "--cacheinfo", empty]);
     repository.reports("naming: 'docs/con.md' is not portable");
     repository.reports("is longer than 180 characters");
     repository.reports("it contains the character 'é'");

@@ -28,8 +28,8 @@ compiler, the nightly toolchain, and `cargo-fuzz`.
 Run plain Cargo commands, such as `cargo build`, from `src/`. The workspace manifest is there, so they fail
 at the repository root.
 
-Some stages of `cargo xtask check`, and `cargo xtask build`, are not implemented yet. A stage that is not
-implemented fails instead of passing.
+Some parts of the stages of `cargo xtask check` wait for a later part of the product. Each stage prints the
+parts that it does not check yet; the list is `src/xtask/data/deferred-checks.toml`.
 
 The versions of the development tools are listed in `src/xtask/data/tool-versions.toml`.
 

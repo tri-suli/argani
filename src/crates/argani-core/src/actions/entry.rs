@@ -1,7 +1,8 @@
 //! A new entry of `needs-human.md` for a condition that has none yet (PRD-03 10.4.8).
 
-use argani_messages::{Body, Context, Key, Language, entry, fill, key};
+use argani_messages::{Key, Language, key};
 
+use crate::checker::records::{catalog_question, ordinal};
 use crate::checker::{Gate, reading};
 use crate::home::{FoundTask, Project, TaskData, Timestamp, message_language};
 use crate::stage::Condition;
@@ -10,18 +11,10 @@ use super::framework::{Actions, Current, text};
 
 /// The question and context that the catalog has for an entry that the binary composes.
 fn asked(language: Language, key: Key, values: &[(&str, &str)]) -> String {
-    let Some(Body::NeedsHuman {
-        question,
-        context: Context::Single(context),
-    }) = entry(language, key).map(|entry| &entry.body)
-    else {
-        return String::new();
-    };
-    // Every placeholder of these entries gets its value below.
+    let question = catalog_question(language, key, values);
     format!(
         "Question: {}\nContext: {}\n",
-        fill(question, values).unwrap_or_default(),
-        fill(context, values).unwrap_or_default()
+        question.text, question.context
     )
 }
 
@@ -83,7 +76,7 @@ fn body(condition: &Condition, task: &FoundTask, current: &Current) -> String {
                     ("upstream", upstream),
                     ("downstream", downstream),
                     ("number", &number.to_string()),
-                    ("ordinal", &ordinal(*number)),
+                    ("ordinal", &ordinal(language, *number)),
                     ("task", &task.code.to_string()),
                 ],
             );
@@ -93,17 +86,6 @@ fn body(condition: &Condition, task: &FoundTask, current: &Current) -> String {
             body
         }
     }
-}
-
-/// The English ordinal of `number`.
-fn ordinal(number: u32) -> String {
-    let suffix = match (number % 10, number % 100) {
-        (1, rest) if rest != 11 => "st",
-        (2, rest) if rest != 12 => "nd",
-        (3, rest) if rest != 13 => "rd",
-        _ => "th",
-    };
-    format!("{number}{suffix}")
 }
 
 impl Actions<'_> {

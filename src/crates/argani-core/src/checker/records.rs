@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use argani_messages::{Body, Context, Key, Language, entry, fill};
 use serde::Serialize;
 
 use super::document::{Document, field};
@@ -32,6 +33,34 @@ pub struct Question {
     pub options: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub criteria: Vec<HumanCriterion>,
+}
+
+/// The question of a `needs-human-*` entry, filled.
+pub(crate) fn catalog_question(language: Language, key: Key, values: &[(&str, &str)]) -> Question {
+    let filled = |text| fill(text, values).unwrap_or_default();
+    match entry(language, key).map(|entry| &entry.body) {
+        Some(Body::NeedsHuman {
+            question,
+            context: Context::Single(context),
+        }) => Question {
+            text: filled(question),
+            context: filled(context),
+            ..Question::default()
+        },
+        _ => Question::default(),
+    }
+}
+
+/// The number as the entries of `language` count with it.
+pub(crate) fn ordinal(language: Language, number: u32) -> String {
+    let suffix = match (number % 10, number % 100) {
+        _ if language == Language::Id => "",
+        (1, hundred) if hundred != 11 => "st",
+        (2, hundred) if hundred != 12 => "nd",
+        (3, hundred) if hundred != 13 => "rd",
+        _ => "th",
+    };
+    format!("{number}{suffix}")
 }
 
 /// Which part of a question block a line without a field continues.

@@ -3,10 +3,10 @@
 
 use std::path::Path;
 
-use argani_messages::{Body, Context, Key, Language, entry, fill, key};
+use argani_messages::{Language, key};
 
 use super::task::text;
-use crate::checker::records::{self, Question};
+use crate::checker::records::{self, Question, catalog_question, ordinal};
 use crate::checker::{Gate, reading};
 use crate::home::TaskSnapshot;
 use crate::stage::{Condition, Stage, Waiting};
@@ -19,33 +19,6 @@ pub(super) struct Place<'a> {
     pub language: Language,
     /// Of the files of the task.
     pub written: Language,
-}
-
-/// The question of a `needs-human-*` entry, filled.
-fn catalog_question(language: Language, key: Key, values: &[(&str, &str)]) -> Question {
-    let filled = |text| fill(text, values).unwrap_or_default();
-    match entry(language, key).map(|entry| &entry.body) {
-        Some(Body::NeedsHuman {
-            question,
-            context: Context::Single(context),
-        }) => Question {
-            text: filled(question),
-            context: filled(context),
-            ..Question::default()
-        },
-        _ => Question::default(),
-    }
-}
-
-fn ordinal(language: Language, number: u32) -> String {
-    let suffix = match (number % 10, number % 100) {
-        _ if language == Language::Id => "",
-        (1, hundred) if hundred != 11 => "st",
-        (2, hundred) if hundred != 12 => "nd",
-        (3, hundred) if hundred != 13 => "rd",
-        _ => "th",
-    };
-    format!("{number}{suffix}")
 }
 
 /// What the entry of `condition` will hold.

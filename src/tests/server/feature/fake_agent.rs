@@ -175,6 +175,9 @@ fn the_real_guard_refuses_the_acceptance_file_of_an_agent() {
     const ACCEPTANCE: &str = "review/round-1/acceptance.md";
     let stand_in = StandIn::new();
     let home = stand_in.home.product_home();
+    fs::create_dir(&home).unwrap();
+    // The event names the real path; the temporary folder of macOS is behind a link.
+    let home = home.canonicalize().unwrap();
     let folder = home.join("projects/web/tasks/01-greeting");
     let task = |name: &str| folder.join(name).display().to_string();
     let time = "2026-03-01T10:00:00.000Z";

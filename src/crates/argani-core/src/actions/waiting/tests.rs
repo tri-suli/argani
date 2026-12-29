@@ -138,10 +138,16 @@ fn copies_the_questions_of_an_artifact_into_the_entry_in_the_project_language() 
         "{content}"
     );
 
-    let settings = serde_json::json!({ "language": "indonesian" });
-    let task = fixture_with(rounds_used_up(), settings);
-    task.actions().sync(&task.task, None).unwrap();
-    assert!(task.read("needs-human.md").contains("Question: Ronde 2 "));
+    for (folder, expected) in [
+        (rounds_used_up(), "Question: Ronde 2 "),
+        (returns_used_up(), " untuk ke-3 kalinya "),
+    ] {
+        let settings = serde_json::json!({ "language": "indonesian" });
+        let task = fixture_with(folder, settings);
+        task.actions().sync(&task.task, None).unwrap();
+        let content = task.read("needs-human.md");
+        assert!(content.contains(expected), "{content}");
+    }
 }
 
 #[test]

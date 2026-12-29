@@ -1,6 +1,5 @@
 //! How a call behaves at a terminal and at a pipe.
 
-use std::fs;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -17,7 +16,7 @@ fn stops_waiting_for_a_pipe_that_is_not_closed() {
     #[cfg(target_os = "linux")]
     {
         let terminal = fastest(&|| {
-            let terminal = fs::File::open("/dev/ptmx").unwrap();
+            let terminal = std::fs::File::open("/dev/ptmx").unwrap();
             let started = Instant::now();
             let output = fixture.command(&start).stdin(terminal).output().unwrap();
             assert_eq!(line(&output).0, 2);

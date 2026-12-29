@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use argani_platform::Operation;
 use argani_platform::lock::{ActionLocks, Holder, Lock, LockGuard};
-use argani_platform::test_interface::{record, refuse_non_utf8_names};
+use argani_platform::test_interface::record;
 use serde_json::Value;
 
 use super::compare::{compare, load};
@@ -874,7 +874,8 @@ fn a_name_that_the_argani_home_refuses_is_an_error_that_quotes_it() {
     let name = std::ffi::OsString::from_vec(b"bad-\xff".to_vec());
     fs::write(fixture.project().join(name), "x\n").unwrap();
 
-    let error = refuse_non_utf8_names(|| fixture.create_with(&[])).unwrap_err();
+    let error = argani_platform::test_interface::refuse_non_utf8_names(|| fixture.create_with(&[]))
+        .unwrap_err();
 
     assert_eq!(error.key().name(), "io-error");
     let Error::Io { file, .. } = error else {

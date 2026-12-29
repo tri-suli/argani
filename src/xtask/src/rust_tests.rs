@@ -1,5 +1,6 @@
 //! The `rust-tests` stage: tests with coverage, documentation tests, and the coverage threshold.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::Value;
@@ -8,6 +9,22 @@ use crate::process::Toolbox;
 
 /// Line coverage that the whole workspace needs, in percent.
 const MINIMUM_LINES: usize = 90;
+/// The core modules, whose every line and region must run (NFR-QAS-002). The step action of the
+/// factory and the fixed copy of the binary join them when they are built.
+const CORE_FOLDER: &str = "/crates/argani-core/src/";
+const CORE_MODULES: [&str; 9] = [
+    // The checker of the artifacts, the stage, the board, and the guard of the hooks.
+    "checker/",
+    "stage/",
+    "board/",
+    "guard/",
+    // The redaction, and the sync action with the way it reads and writes a task.
+    "actions/redaction.rs",
+    "actions/waiting.rs",
+    "actions/entry.rs",
+    "actions/framework.rs",
+    "actions/journal.rs",
+];
 /// Marks a line that does not count; a reason follows.
 const EXCLUDED: &str = "// coverage: excluded - ";
 
@@ -16,6 +33,8 @@ struct Lines {
     counted: usize,
     covered: usize,
     excluded: usize,
+    /// `<file>:<line>` of what never ran in the core modules.
+    core_gaps: Vec<String>,
 }
 
 pub fn check(root: &Path, tools: &mut dyn Toolbox, say: &mut impl FnMut(String)) -> bool {
@@ -58,7 +77,12 @@ pub fn check(root: &Path, tools: &mut dyn Toolbox, say: &mut impl FnMut(String))
         say("rust-tests: line coverage is below the minimum; add tests for the lines that 'cargo llvm-cov report --show-missing-lines' lists".into());
         return false;
     }
-    true
+    for gap in &lines.core_gaps {
+        say(format!(
+            "rust-tests: the core module line '{gap}' has code that no test runs; add a test or mark the line with '{EXCLUDED}<reason>'"
+        ));
+    }
+    !enforced || lines.core_gaps.is_empty()
 }
 
 /// Line, column, count, has a count, starts a region, is a gap: a segment of the JSON export.
@@ -70,16 +94,36 @@ fn count(report: &str, read: impl Fn(&str) -> Option<String>) -> Option<Lines> {
     let mut lines = Lines::default();
     let data = export["data"].as_array()?.iter();
     for file in data.flat_map(|data| data["files"].as_array().into_iter().flatten()) {
-        let source = read(file["filename"].as_str()?).unwrap_or_default();
+        let name = file["filename"].as_str()?;
+        let core = name
+            .split_once(CORE_FOLDER)
+            .filter(|(_, path)| CORE_MODULES.iter().any(|module| path.starts_with(module)));
+        let source = read(name).unwrap_or_default();
         let source: Vec<&str> = source.lines().collect();
         let segments: Vec<Segment> = serde_json::from_value(file["segments"].clone()).ok()?;
-        for (number, hits) in executed_lines(&segments) {
-            let marked = usize::try_from(number)
+        let marked = |number: u64| {
+            usize::try_from(number)
                 .ok()
                 .and_then(|number| source.get(number.checked_sub(1)?))
                 .and_then(|text| text.split_once(EXCLUDED))
-                .is_some_and(|(_, reason)| !reason.trim().is_empty());
-            if marked {
+                .is_some_and(|(_, reason)| !reason.trim().is_empty())
+        };
+        let executed = executed_lines(&segments);
+        if let Some((_, path)) = core {
+            let regions = segments
+                .iter()
+                .filter(|&&(_, _, _, counted, starts, gap)| counted && starts && !gap)
+                .map(|segment| (segment.0, segment.2));
+            let missed: BTreeSet<u64> = regions
+                .chain(executed.iter().copied())
+                .filter(|(number, hits)| *hits == 0 && !marked(*number))
+                .map(|(number, _)| number)
+                .collect();
+            let gaps = missed.iter().map(|number| format!("{path}:{number}"));
+            lines.core_gaps.extend(gaps);
+        }
+        for (number, hits) in executed {
+            if marked(number) {
                 lines.excluded += 1;
             } else {
                 lines.counted += 1;

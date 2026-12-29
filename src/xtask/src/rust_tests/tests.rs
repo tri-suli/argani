@@ -91,3 +91,27 @@ fn leaves_marked_lines_out_and_counts_them() {
                     [3, 1, 0, true, true, false], [3, 5, 0, false, false, false]";
     assert_eq!(counted(segments, source), (2, 1, 1));
 }
+
+// req: NFR-QAS-002
+#[test]
+fn needs_every_region_of_a_core_module_on_linux_x86_64() {
+    // The line runs, but the second region in it does not.
+    let segments = "[1, 1, 3, true, true, false], [1, 9, 0, true, true, false], \
+                    [1, 12, 3, true, false, false], [2, 1, 0, false, false, false]";
+    let report = |file: &str| {
+        let path = format!("/clone/src/crates/argani-core/src/{file}");
+        export(segments).replace("a.rs", &path)
+    };
+    for core in ["stage/mod.rs", "actions/entry.rs"] {
+        let (passed, lines, _) = run(&report(core));
+        assert_eq!(passed, !ENFORCED, "{lines:?}");
+        let gap = format!("rust-tests: the core module line '{core}:1' has code that no test runs");
+        assert!(lines[1].starts_with(&gap), "{lines:?}");
+    }
+    let (passed, lines, _) = run(&report("ledger/mod.rs"));
+    assert!(passed && lines.len() == 1, "{lines:?}");
+
+    let source = "a(b?); // coverage: excluded - the folder was just read\n";
+    let marked = count(&report("stage/mod.rs"), |_| Some(source.into())).unwrap();
+    assert!(marked.core_gaps.is_empty(), "{:?}", marked.core_gaps);
+}

@@ -8,11 +8,6 @@ check = "httparse is a direct dependency of argani (there is no loopback client 
 
 [[deferred]]
 stage = "rust-tests"
-phase = 3
-check = "100% line and region coverage of the core modules of phase 3 (they do not exist yet)"
-
-[[deferred]]
-stage = "rust-tests"
 phase = 4
 check = "100% line and region coverage of the core modules that only exist from phase 4"
 

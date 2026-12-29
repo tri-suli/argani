@@ -421,3 +421,14 @@ fn permits_no_read_of_a_file_it_cannot_look_at() {
     fs::set_permissions(&fixture.task, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(found, Decision::None);
 }
+
+#[test]
+fn follows_a_link_to_a_name_with_a_leading_dot() {
+    let folder = tempfile::tempdir().unwrap();
+    let base = folder.path().canonicalize().unwrap();
+    symlink("./there", base.join("link")).unwrap();
+
+    let found = path::resolve(&base, Path::new("link/x")).unwrap();
+
+    assert_eq!(found, base.join("there/x"));
+}

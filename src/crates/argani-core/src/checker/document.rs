@@ -310,7 +310,8 @@ mod tests {
     fn structure_of(html: &str) -> (Vec<HeadingLevel>, Vec<String>) {
         let levels = html
             .match_indices("<h")
-            .filter_map(|(at, _)| html[at + 2..].split_once('>')?.0.parse::<usize>().ok())
+            .filter_map(|(at, _)| html[at + 2..].split('>').next().map(str::parse::<usize>))
+            .flatten()
             .map(|level| HeadingLevel::try_from(level).unwrap())
             .collect();
         let blocks = html

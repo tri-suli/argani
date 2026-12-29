@@ -73,11 +73,15 @@ mod tests {
             fs::write(&file, content).unwrap();
             assert_eq!(read().language, Language::En, "{content}");
         }
-        fs::write(&file, "{\"language\":\"indonesian\",\"prefix\":\"WEB\"}").unwrap();
+        fs::write(
+            &file,
+            "{\"language\":\"indonesian\",\"prefix\":\"WEB\",\"scopes\":[{\"name\":\"a\"},{}]}",
+        )
+        .unwrap();
         let expected = ProjectInfo {
             language: Language::Id,
             prefix: Some("WEB".to_owned()),
-            scopes: Vec::new(),
+            scopes: vec!["a".to_owned()],
         };
         assert_eq!(read(), expected);
     }

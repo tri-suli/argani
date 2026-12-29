@@ -352,3 +352,18 @@ pub(crate) fn human_round() -> Folder {
         .with("review/round-1/acceptance.md", human_acceptance(1, None))
         .without("review/round-1/evidence/ac-2-halaman-kontak.png")
 }
+
+#[test]
+fn checks_no_file_that_is_no_artifact() {
+    let environment = crate::checker::Environment {
+        program_exists: &|_| true,
+        screenshot_tool: true,
+        recorded_criteria: &[],
+        working_file: &|_| None,
+    };
+    let snapshot = TaskSnapshot::default();
+
+    let found = super::check_artifact(&snapshot, &project_with(""), "notes.md", &environment);
+
+    assert!(found.is_none());
+}

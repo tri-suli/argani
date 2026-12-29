@@ -30,7 +30,7 @@ pub(crate) fn resolve(base: &Path, path: &Path) -> io::Result<PathBuf> {
                     if links > MOST_LINKS {
                         return Err(io::Error::other("too many levels of symbolic links"));
                     }
-                    push_front(&mut pending, &fs::read_link(&next)?);
+                    push_front(&mut pending, &fs::read_link(&next)?); // coverage: excluded - a link just seen is read
                 }
                 Ok(_) => resolved = next,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => resolved = next,

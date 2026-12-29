@@ -286,6 +286,15 @@ mod tests {
     use super::{Approval, Cause, Method, Visit};
 
     #[test]
+    fn reads_no_risk_that_the_product_does_not_know() {
+        let intent = |risk: &str| {
+            format!("# Intent: x\n\nStatus: approved by argani on 2026-12-05\nRisk: {risk}\n")
+        };
+        assert_eq!(super::approved_risk(&intent("low")), Some(super::Risk::Low));
+        assert_eq!(super::approved_risk(&intent("huge")), None);
+    }
+
+    #[test]
     fn reads_what_the_checker_judges() {
         for (line, status) in [
             ("Status: draft", Some(Approval::Draft)),

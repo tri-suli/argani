@@ -456,6 +456,11 @@ fn refuses_an_answer_that_does_not_fit_the_entry_and_writes_nothing() {
             choices(QuestionReply::Other("a".to_owned())),
             Form,
         ),
+        (
+            asks(QUESTION),
+            choices(QuestionReply::Text(" ".to_owned())),
+            Empty,
+        ),
         (rounds_used_up(), Reply::Note(" ".to_owned()), Empty),
         (rounds_used_up(), Reply::Retry, Form),
         (human_round(), results(Vec::new()), Missing),
@@ -1101,4 +1106,51 @@ fn takes_a_question_of_the_spec_check_about_a_claim_back_to_the_rework() {
         .unwrap();
     assert_eq!(task.stage().name(), "needs-rework");
     assert_eq!(task.read("intent.md"), intent);
+}
+
+#[test]
+fn refuses_a_done_answer_with_an_empty_link() {
+    let task = fixture(step_entry("handover-uncertain", "needs-handover"));
+    let reply = Reply::Done {
+        link: Some(" ".to_owned()),
+        note: None,
+    };
+
+    let refused = refusal(
+        task.actions()
+            .answer(&task.task, &answer(reply), &environment()),
+    );
+
+    assert!(
+        matches!(refused, Refusal::AnswerInvalid { problem, .. } if problem == AnswerProblem::Empty),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn asks_no_result_for_a_line_that_only_looks_like_a_criterion() {
+    let block = "Question: a?\nContext: b.\nAC-later\nAC-2: it works\nSteps: run it\n\
+        Observable: ok\nFails when: not ok";
+    let entry = visit(1, "human-action-needed", Some(1), "verification.md", block);
+    let task = fixture(Folder::clean().visits(&[entry]));
+    let reply = Reply::Results {
+        results: vec![(2, true)],
+        note: None,
+    };
+
+    task.actions()
+        .answer(&task.task, &answer(reply), &environment())
+        .unwrap();
+
+    assert!(task.read("needs-human.md").contains("Answer: AC-2 PASS\n"));
+}
+
+#[test]
+fn stops_on_a_claim_that_cannot_be_read() {
+    let task = waiting(rounds_used_up());
+    std::fs::create_dir_all(task.home.claim_file("web", 1)).unwrap();
+
+    let synced = task.actions().sync(&task.task, None);
+    assert!(matches!(synced, Err(Error::Home(_))), "{synced:?}");
+    assert!(task.actions().open_entry(&task.task).is_err());
 }

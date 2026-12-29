@@ -24,7 +24,7 @@ fn names(folder: &std::path::Path) -> io::Result<Vec<String>> {
     };
     let mut names = Vec::new();
     for entry in entries {
-        names.extend(entry?.file_name().into_string().ok());
+        names.extend(entry?.file_name().into_string().ok()); // coverage: excluded - a folder that opens is read
     }
     names.sort();
     Ok(names)

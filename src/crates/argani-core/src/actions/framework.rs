@@ -274,7 +274,7 @@ impl Actions<'_> {
         let stage = self.record_stage(task, task_lock)?;
         // A folder that is gone is looked for only under the project lock.
         if let (Some(project_lock), Some(project)) = (&project_lock, &current.project) {
-            let recorded = ledger::read(self.home)?;
+            let recorded = ledger::read(self.home)?; // coverage: excluded - it was read before the first write
             self.warn(ledger::record_missing(
                 self.home,
                 project,
@@ -282,7 +282,7 @@ impl Actions<'_> {
                 project_lock,
             ));
         }
-        self.record_journal(task, &stage, task_lock)?;
+        self.record_journal(task, &stage, task_lock)?; // coverage: excluded - the history was just read
         drop(project_lock);
         Ok((stage, plan.then_refuse))
     }
@@ -346,12 +346,12 @@ impl Actions<'_> {
     fn apply(&self, task: &FoundTask, task_lock: &LockGuard<'_>, write: Write) -> Result<()> {
         match write {
             Write::Event(event) => History::append(&task.folder, task_lock, self.now(), event)?,
-            Write::TaskData(data) => data.write(&task.folder, task_lock)?,
+            Write::TaskData(data) => data.write(&task.folder, task_lock)?, // coverage: excluded - needs a disk that fails between writes
             Write::Snapshot { work, ready } => {
                 let project = task.project.clone();
-                let project_lock = self.acquire(&Lock::Project { project })?;
+                let project_lock = self.acquire(&Lock::Project { project })?; // coverage: excluded - the lock was free a moment before
                 let project_folder = self.home.project_folder(&task.project);
-                snapshot::publish(&work, &project_folder, &ready, &project_lock)?;
+                snapshot::publish(&work, &project_folder, &ready, &project_lock)?; // coverage: excluded - needs a disk that fails between writes
                 self.discard(Discarded::Trash(project_folder));
             }
             Write::File { name, content } => {

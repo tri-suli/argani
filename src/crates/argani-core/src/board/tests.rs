@@ -1014,6 +1014,14 @@ fn reports_an_inconsistent_registry() {
     assert!(found[0].1.contains("api, web"), "{found:?}");
     // Both problems of one project are listed.
     assert_eq!(problems(&fixture.board(), 1).len(), 2);
+    // What is wrong in the configuration goes first.
+    let broken = api
+        .replace("\"API\"", "\"WEB\"")
+        .replacen('{', "{\"acLimit\":0,", 1);
+    fs::write(&file, broken).unwrap();
+    let error = fixture.board().projects[0].error.clone().unwrap();
+    assert_ne!(error.key, "registry-inconsistent");
+    assert_eq!(error.problems.len(), 1, "{error:?}");
 }
 
 #[test]
@@ -1264,6 +1272,12 @@ fn names_the_reviewer_of_the_configuration() {
     let review = fixture.found("WEB-1").review.unwrap();
 
     assert_eq!(review.scopes[0].reviewer, "own-reviewer");
+    let others = reviewers
+        .replace("{\"code\"", "{\"tests\"")
+        .replace("[\"code\"]", "[\"code\",\"tests\"]");
+    fs::write(&file, project.replacen("\"schemaVersion\"", &others, 1)).unwrap();
+    let review = fixture.found("WEB-1").review.unwrap();
+    assert_eq!(review.scopes[0].reviewer, "argani:reviewer");
 }
 
 #[test]
@@ -1441,4 +1455,28 @@ fn takes_folders_without_a_number_for_no_shared_number() {
 
     assert_eq!(web.tasks.len(), 2);
     assert_eq!(web.error, None);
+}
+
+#[test]
+fn refuses_a_home_whose_path_is_no_text() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = std::ffi::OsStr::from_bytes(b"/nowhere/\xff");
+    let home = ArganiHome::locate(Some(root), None).unwrap();
+
+    assert!(compute(&home, at(NOW), Language::En).is_err());
+}
+
+#[test]
+fn writes_no_board_into_a_home_that_is_a_file() {
+    let (_folder, home) = home();
+    fs::write(home.root(), "x").unwrap();
+
+    assert!(export(&home, &json!({})).is_err());
+}
+
+#[test]
+#[should_panic(expected = "of one item")]
+fn passes_on_the_panic_of_a_thread() {
+    in_parallel(vec![1], 1, |_| -> u8 { panic!("of one item") });
 }

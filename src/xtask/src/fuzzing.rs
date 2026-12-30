@@ -13,10 +13,15 @@ use crate::process::Toolbox;
 /// From the folder `src/`.
 const FUZZ: &str = "tests/server/fuzz";
 const FIXTURES: &str = "tests/server/fixtures";
-/// 15 minutes for each target, 1 second for one input, and 512 MB of memory.
-/// shortcut: `-max_total_time` is wall time while NFR-QAS-005 asks for CPU time; measure the CPU
-/// time if the runners get contended.
-const LIMITS: [&str; 3] = ["-max_total_time=900", "-timeout=1", "-rss_limit_mb=512"];
+/// The wall time of each target, 1 second for one input, and 512 MB of memory. The wall time leaves
+/// room for `LEAST_CPU_SECONDS` on a runner that does not give the target a whole CPU.
+const LIMITS: [&str; 3] = ["-max_total_time=1000", "-timeout=1", "-rss_limit_mb=512"];
+/// NFR-QAS-005 asks for 15 minutes; the rest is for `cargo fuzz` itself, which is measured with it.
+const LEAST_CPU_SECONDS: f64 = 910.0;
+/// Runs the command after the file name, and leaves the CPU time of the command in the file.
+const TIMED: &str = r#""$@"; code=$?; times >"$0"; exit "$code""#;
+/// From the folder `src/`.
+const CPU_TIME: &str = "target/fuzz-cpu-time.txt";
 const CARGO_FUZZ: Tool = Tool {
     name: "cargo-fuzz",
     version_command: &["cargo", "fuzz", "--version"],
@@ -141,9 +146,13 @@ fn fuzz(
     let artifacts = source.join(FUZZ).join("artifacts").join(target);
     let before = files(&artifacts);
     let arguments = ["run", "--fuzz-dir", FUZZ, target, &corpus, &seeds, "--"];
-    let command = [&cargo_fuzz[..], &arguments, &LIMITS].concat();
+    let file = source.join(CPU_TIME);
+    // The time of the target before must not stand for this one.
+    let _ = fs::create_dir_all(source.join("target")).and_then(|()| fs::remove_file(&file));
+    let timed = ["sh", "-c", TIMED, CPU_TIME];
+    let command = [&timed[..], &cargo_fuzz, &arguments, &LIMITS].concat();
     if tools.run(source, &command) {
-        return Ok(());
+        return enough_cpu_time(&file, target, out);
     }
     let inputs: Vec<String> = files(&artifacts)
         .difference(&before)
@@ -160,6 +169,39 @@ fn fuzz(
         "nightly: {target}: failed; the input is in src/{FUZZ}/artifacts/{target}/"
     );
     Err(Broken::Run(inputs.join("\n")))
+}
+
+/// Prints the CPU time of a target without a finding, and refuses one that got too little of it.
+fn enough_cpu_time(file: &Path, target: &str, out: &mut dyn Write) -> Result<(), Broken> {
+    let used = fs::read_to_string(file)
+        .ok()
+        .and_then(|times| cpu_seconds(&times));
+    let message = match used {
+        Some(used) if used >= LEAST_CPU_SECONDS => {
+            let _ = writeln!(out, "nightly: {target}: {used:.0} s of CPU time");
+            return Ok(());
+        }
+        Some(used) => {
+            format!("{used:.0} s of CPU time, at least {LEAST_CPU_SECONDS} s are needed")
+        }
+        None => "the CPU time could not be read".to_owned(),
+    };
+    let _ = writeln!(out, "nightly: {target}: {message}");
+    Err(Broken::Run(format!("No finding, but {message}.")))
+}
+
+/// The user and system time of the children in the output of `times`: the second line, such as
+/// `15m2.5s 0m1.25s`.
+fn cpu_seconds(times: &str) -> Option<f64> {
+    times
+        .lines()
+        .nth(1)?
+        .split_whitespace()
+        .map(|time| {
+            let (minutes, seconds) = time.strip_suffix('s')?.split_once('m')?;
+            Some(minutes.parse::<f64>().ok()? * 60.0 + seconds.parse::<f64>().ok()?)
+        })
+        .sum()
 }
 
 fn files(folder: &Path) -> BTreeSet<PathBuf> {

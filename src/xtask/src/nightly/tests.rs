@@ -18,7 +18,7 @@ const FUZZ_VERSION: &str = "cargo fuzz --version";
 const BUILD: &str = "rustup run nightly-2026-12-25 cargo fuzz build --fuzz-dir tests/server/fuzz ";
 const RUN_INTENT: &str = "rustup run nightly-2026-12-25 cargo fuzz run --fuzz-dir \
     tests/server/fuzz intent_parser tests/server/fuzz/corpus/intent_parser \
-    tests/server/fixtures/intent -- -max_total_time=900 -timeout=1 -rss_limit_mb=512";
+    tests/server/fixtures/intent -- -max_total_time=1000 -timeout=1 -rss_limit_mb=512";
 
 /// A repository whose fuzz workspace has two targets, and a `cargo fuzz` of the given version.
 fn fuzzed(version: &str, failing: Option<&str>) -> (TempDir, Recorder) {
@@ -32,8 +32,13 @@ fn fuzzed(version: &str, failing: Option<&str>) -> (TempDir, Recorder) {
         "[[bin]]\nname = \"intent_parser\"\n[[bin]]\nname = \"spec_check_parser\"\n",
     )
     .unwrap();
+    std::fs::create_dir(root.path().join("src/target")).unwrap();
     let mut tools = Recorder {
         failing: failing.map(str::to_owned),
+        writes: Some((
+            root.path().join("src/target/fuzz-cpu-time.txt"),
+            "0m0.01s 0m0.00s\n15m9.500000s 0m1.25s\n",
+        )),
         ..Recorder::default()
     };
     let version = format!("cargo-fuzz {version}\n");
@@ -105,7 +110,7 @@ fn runs_the_full_loads_of_both_packages() {
 }
 
 #[test]
-fn fuzzes_every_target_for_15_minutes_from_its_fixtures() {
+fn fuzzes_every_target_for_15_minutes_of_cpu_time_from_its_fixtures() {
     let (root, mut tools) = fuzzed("0.13.2", None);
     let (code, text) = output(root.path(), Some("fuzzing"), &mut tools);
     assert_eq!(code, 0, "{text}");
@@ -113,7 +118,12 @@ fn fuzzes_every_target_for_15_minutes_from_its_fixtures() {
         panic!("{:?}", tools.commands);
     };
     assert!(text.contains("no target before release phase 5"), "{text}");
-    assert_eq!(first, RUN_INTENT);
+    assert!(first.starts_with("sh -c "), "{first}");
+    assert!(first.ends_with(RUN_INTENT), "{first}");
+    assert!(
+        text.contains("nightly: intent_parser: 911 s of CPU time"),
+        "{text}"
+    );
     assert!(
         second.contains("spec_check_parser tests/server/fuzz/corpus/spec_check_parser tests/server/fixtures/spec-check -- "),
         "{second}"
@@ -127,6 +137,24 @@ fn fuzzes_the_other_targets_after_a_finding() {
     assert_eq!(code, 1, "{text}");
     assert_eq!(tools.commands.len(), 2, "{text}");
     assert!(text.contains("nightly: intent_parser: failed"), "{text}");
+}
+
+#[test]
+fn fails_a_target_that_got_too_little_cpu_time_or_an_unknown_one() {
+    for (times, message) in [
+        (
+            "0m0s 0m0s\n15m0.0s 0m9.4s\n",
+            "909 s of CPU time, at least 910 s are needed",
+        ),
+        ("0m0s 0m0s\n", "the CPU time could not be read"),
+    ] {
+        let (root, mut tools) = fuzzed("0.13.2", None);
+        tools.writes.as_mut().unwrap().1 = times;
+        let (code, text) = output(root.path(), Some("fuzzing"), &mut tools);
+        assert_eq!(code, 1, "{text}");
+        assert_eq!(tools.commands.len(), 2, "{text}");
+        assert!(text.contains(message), "{text}");
+    }
 }
 
 #[test]
@@ -325,9 +353,8 @@ fn the_issue_of_a_fuzz_target_quotes_the_input_that_broke_it() {
         .join("src/tests/server/fuzz/artifacts/intent_parser");
     std::fs::create_dir_all(&artifacts).unwrap();
     tools.writes = Some((artifacts.join("crash-1"), "Q0:\n"));
-    let [create] = &created(root.path(), "fuzzing", &mut tools)[..] else {
-        panic!("{:?}", tools.commands);
-    };
+    // The other target leaves no CPU time here and gets an issue of its own.
+    let create = &created(root.path(), "fuzzing", &mut tools)[0];
     assert!(
         create.contains("--title nightly: fuzzing intent_parser failed"),
         "{create}"

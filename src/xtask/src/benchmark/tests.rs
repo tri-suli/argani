@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -5,6 +6,7 @@ use tempfile::TempDir;
 
 use super::operation::Summary;
 use super::*;
+use crate::process::Captured;
 
 use super::testing::{FAST, answer, outcome, repository, row, run_fake, run_small};
 
@@ -115,6 +117,88 @@ fn names_the_run_that_the_workflow_started() {
         "{output}"
     );
     assert!(!attempt(None).contains("\nrun:"));
+}
+
+/// A machine that shows each of `loads` once and then stays at the last one.
+struct Machine {
+    loads: Vec<&'static str>,
+    commands: Vec<String>,
+}
+
+impl Toolbox for Machine {
+    fn output(&mut self, _: &Path, _: &[&str]) -> Option<Captured> {
+        let stdout = if self.loads.len() > 1 {
+            self.loads.remove(0)
+        } else {
+            self.loads.first()?
+        };
+        Some(Captured {
+            code: Some(0),
+            stdout: format!("{stdout}\n"),
+            stderr: String::new(),
+        })
+    }
+
+    fn run_with(&mut self, _: &Path, command: &[&str], _: &[(&str, &OsStr)]) -> bool {
+        self.commands.push(command.join(" "));
+        true
+    }
+}
+
+#[test]
+fn waits_for_other_work_to_end_but_not_forever() {
+    for (loads, expected) in [
+        (vec!["3.00 9.00 9.00 1/234 5678"], 0),
+        (
+            vec!["3.01 0.00 0.00 1/234 5678", "2.99 0.00 0.00 1/234 5678"],
+            10,
+        ),
+        (
+            vec![
+                "{ 39.91 20.00 9.00 }",
+                "{ 8.00 20.00 9.00 }",
+                "{ 1.50 9.00 9.00 }",
+            ],
+            20,
+        ),
+        (vec!["{ 39.91 20.00 9.00 }"], 600),
+        // A load that cannot be read.
+        (vec![], 0),
+        (vec!["no number"], 0),
+    ] {
+        let mut tools = Machine {
+            loads: loads.clone(),
+            commands: Vec::new(),
+        };
+        let waited = wait_for_other_work(Path::new("."), 3, &mut tools);
+        assert_eq!(waited, expected, "{loads:?}");
+        let pauses = usize::try_from(expected / 10).unwrap();
+        assert_eq!(tools.commands, vec!["sleep 10"; pauses], "{loads:?}");
+    }
+}
+
+#[test]
+fn waits_after_the_build_and_reports_how_long() {
+    let (root, mut tools) = repository();
+    for command in ["cat /proc/loadavg", "sysctl -n vm.loadavg"] {
+        tools.outputs.insert(command.into(), "99999.00 1.00".into());
+    }
+    let mut out = Vec::new();
+    let code = run_small(&root, None, &mut tools, &mut answer, &mut out);
+    let output = String::from_utf8(out).unwrap();
+    assert_eq!(code, 0, "{output}");
+    assert!(
+        output.contains("\nwaited 600 s, at most 600 s, "),
+        "{output}"
+    );
+    let position = |start| {
+        let found = tools
+            .commands
+            .iter()
+            .position(|line| line.starts_with(start));
+        found.unwrap_or_else(|| panic!("no '{start}': {:?}", tools.commands))
+    };
+    assert!(position("cargo build") < position("sleep 10"));
 }
 
 #[test]

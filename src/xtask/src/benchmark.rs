@@ -26,6 +26,9 @@ const LAUNCHER_LIMIT: u64 = 10;
 /// FR-TEC-015 AC 4: the harness measures a command that sleeps 5 ms, and its p95 has these bounds.
 const CALIBRATION: &str = "sleep 0.005";
 const CALIBRATION_BOUNDS: (u64, u64) = (5, 15);
+/// How long to wait at most for the other work of the machine to end, and how often to look.
+const LONGEST_WAIT: u64 = 600;
+const WAIT_STEP: u64 = 10;
 /// Targets that are measured on the reference machine and not on macOS (PRD-14 section 10.5).
 const REFERENCE_ONLY: [&str; 3] = ["NFR-ART-002", "NFR-BRD-001", "NFR-HOK-001"];
 /// Targets whose subject does not exist yet, with the release phase that brings it.
@@ -117,7 +120,16 @@ fn run_with(
     if let Some(attempt) = attempt {
         say(format!("run: {attempt}"));
     }
-    say(machine(root, tools));
+    let processors = std::thread::available_parallelism().map_or(1, usize::from);
+    say(machine(root, processors, tools));
+    say(format!(
+        "load average before waiting: {}",
+        load_average(root, tools)
+    ));
+    say(format!(
+        "waited {} s, at most {LONGEST_WAIT} s, for a load average of {processors} or less",
+        wait_for_other_work(root, processors, tools)
+    ));
     say(format!(
         "load average at start: {}",
         load_average(root, tools)
@@ -264,8 +276,7 @@ fn calibration(
     Ok(passed)
 }
 
-fn machine(root: &Path, tools: &mut dyn Toolbox) -> String {
-    let processors = std::thread::available_parallelism().map_or(0, usize::from);
+fn machine(root: &Path, processors: usize, tools: &mut dyn Toolbox) -> String {
     let (model, memory) = if cfg!(target_os = "macos") {
         let mut read = |name| tools.capture(root, &["sysctl", "-n", name]);
         (
@@ -297,12 +308,34 @@ fn machine(root: &Path, tools: &mut dyn Toolbox) -> String {
 
 /// The load tells a reader how much other work the machine did while it measured.
 fn load_average(root: &Path, tools: &mut dyn Toolbox) -> String {
-    let text = if cfg!(target_os = "macos") {
-        tools.capture(root, &["sysctl", "-n", "vm.loadavg"])
+    let command: &[&str] = if cfg!(target_os = "macos") {
+        &["sysctl", "-n", "vm.loadavg"]
     } else {
-        std::fs::read_to_string("/proc/loadavg").ok()
+        &["cat", "/proc/loadavg"]
     };
-    text.map_or_else(|| "unknown".into(), |text| text.trim().to_owned())
+    tools
+        .capture(root, command)
+        .map_or_else(|| "unknown".into(), |text| text.trim().to_owned())
+}
+
+/// Waits until the load of the last minute is no more than the processors can take, and returns
+/// the seconds waited. The build before the measurement causes load too. A machine that stays busy
+/// is measured all the same, and so is one whose load is unknown.
+fn wait_for_other_work(root: &Path, processors: usize, tools: &mut dyn Toolbox) -> u64 {
+    let mut waited = 0;
+    while waited < LONGEST_WAIT && is_busy(&load_average(root, tools), processors) {
+        tools.run(root, &["sleep", &WAIT_STEP.to_string()]);
+        waited += WAIT_STEP;
+    }
+    waited
+}
+
+/// Linux prints `0.52 0.58 ...` and macOS `{ 0.52 0.58 ... }`; the first number is the last minute.
+fn is_busy(load_average: &str, processors: usize) -> bool {
+    load_average
+        .split_whitespace()
+        .find_map(|word| word.parse::<f64>().ok())
+        .is_some_and(|load| load > processors as f64)
 }
 
 /// The closing job: every target must have passed its first run or its second one. Each result is

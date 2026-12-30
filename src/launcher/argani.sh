@@ -21,7 +21,9 @@ say() {
     printf '%s%s\n' "$1" "$argani_text" >&2
 }
 
-argani_system=$(uname -sm 2>/dev/null)
+# One call for system, release, and machine: on macOS starting a process takes milliseconds.
+argani_uname=$(uname -srm 2>/dev/null)
+argani_system=${argani_uname:+${argani_uname%% *} ${argani_uname##* }}
 case $argani_system in
 'Linux x86_64') argani_target=x86_64-unknown-linux-musl ;;
 'Linux aarch64' | 'Linux arm64') argani_target=aarch64-unknown-linux-musl ;;
@@ -41,7 +43,8 @@ esac
 # Darwin 20 is macOS 11. A release that is not a number is taken as new enough.
 case $argani_system in
 Darwin*)
-    argani_release=$(uname -r 2>/dev/null)
+    argani_release=${argani_uname#* }
+    argani_release=${argani_release% *}
     argani_major=${argani_release%%.*}
     case $argani_major in
     '' | *[!0-9]*) ;;

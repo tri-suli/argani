@@ -61,10 +61,7 @@ impl Package {
         write_file(&package.launcher(), SOURCE.as_bytes(), "644");
         let uname = r#"#!/bin/sh
 echo "uname $*" >>"$CALLS"
-case $1 in
--sm) echo "$SYSTEM" ;;
--r) echo "$RELEASE" ;;
-esac
+[ -z "$SYSTEM" ] || echo "${SYSTEM%% *} $RELEASE ${SYSTEM##* }"
 "#;
         let chmod = "#!/bin/sh\necho \"chmod $*\" >>\"$CALLS\"\nexec /bin/chmod \"$@\"\n";
         write_file(&package.tool("uname"), uname.as_bytes(), "755");
@@ -260,9 +257,9 @@ fn only_uname_and_a_needed_chmod_are_run() {
         package.install(target, "755");
     }
     assert_ran(&package.run("/bin/sh", LINUX, "", &[]));
-    assert_eq!(package.take_calls(), ["uname -sm"]);
+    assert_eq!(package.take_calls(), ["uname -srm"]);
     assert_ran(&package.run("/bin/sh", "Darwin arm64", "24.1.0", &[]));
-    assert_eq!(package.take_calls(), ["uname -sm", "uname -r"]);
+    assert_eq!(package.take_calls(), ["uname -srm"]);
 }
 
 // req: FR-DST-003 AC 5
@@ -277,7 +274,7 @@ fn a_binary_without_the_executable_bit_gets_it_for_the_owner_and_runs() {
     assert_eq!(
         package.take_calls(),
         [
-            "uname -sm".to_owned(),
+            "uname -srm".to_owned(),
             format!("chmod u+x {}", binary.display())
         ]
     );

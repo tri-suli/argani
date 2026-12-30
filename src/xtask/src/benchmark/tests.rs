@@ -251,9 +251,9 @@ fn measures_a_sleeping_command_a_thousand_times() {
 }
 
 #[test]
-fn fails_when_the_calibration_is_outside_its_bounds() {
-    let calibrated = |microseconds| {
-        let (code, output, _root) = run_fake(true, |call| {
+fn fails_when_the_calibration_is_outside_its_bounds_except_on_macos() {
+    let calibrated = |reference, microseconds| {
+        let (code, output, _root) = run_fake(reference, |call| {
             if call.command[0] == "sleep" {
                 assert_eq!(call.command, ["sleep", "0.005"]);
                 return Some(outcome(Duration::from_micros(microseconds)));
@@ -262,16 +262,19 @@ fn fails_when_the_calibration_is_outside_its_bounds() {
         });
         (code, output)
     };
-    for (microseconds, code, verdict) in [
-        (4_999, 1, "failed"),
-        (5_000, 0, "passed"),
-        (15_000, 0, "passed"),
-        (15_001, 1, "failed"),
+    for (reference, microseconds, code, verdict) in [
+        (true, 4_999, 1, "failed"),
+        (true, 5_000, 0, "passed"),
+        (true, 15_000, 0, "passed"),
+        (true, 15_001, 1, "failed"),
+        // On macOS the result is no gate, and the report says so.
+        (false, 15_000, 0, "within the bounds, reported only"),
+        (false, 15_001, 0, "outside the bounds, reported only"),
     ] {
-        let (found, output) = calibrated(microseconds);
+        let (found, output) = calibrated(reference, microseconds);
         assert_eq!(found, code, "{output}");
         assert!(
-            output.contains(&format!("between 5 and 15 ms: {verdict}")),
+            output.contains(&format!("between 5 and 15 ms: {verdict}\n")),
             "{output}"
         );
     }

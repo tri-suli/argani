@@ -188,7 +188,7 @@ fn targets(
     say: &mut dyn FnMut(String),
 ) -> Result<bool, String> {
     let mut passed = launcher_cost(setup, time, say)?;
-    passed &= calibration(setup, time, say)?;
+    passed &= calibration(setup, reference, time, say)?;
     let start = requirements::start_cost(setup, time, say)?;
     passed &= start;
     say(format!(
@@ -256,9 +256,11 @@ fn launcher_cost(
     Ok(passed)
 }
 
-/// Whether the harness itself measures what it should, on this machine.
+/// Whether the harness itself measures what it should, on this machine. The virtual macOS machines
+/// of the workflow let `sleep` run far longer than asked, so there the result is only reported.
 fn calibration(
     setup: &Setup<'_>,
+    reference: bool,
     time: &mut Time<'_>,
     say: &mut dyn FnMut(String),
 ) -> Result<bool, String> {
@@ -267,13 +269,18 @@ fn calibration(
     let summaries = measure(Counts::DEFAULT, &operations, time, say)?;
     let (lowest, highest) = CALIBRATION_BOUNDS;
     let bounds = Duration::from_millis(lowest)..=Duration::from_millis(highest);
-    let passed = bounds.contains(&summaries[0].p95);
+    let within = bounds.contains(&summaries[0].p95);
     say(format!(
         "FR-TEC-015 AC 4: p95 of '{CALIBRATION}' is {:.3} ms, between {lowest} and {highest} ms: {}",
         milliseconds(summaries[0].p95),
-        if passed { "passed" } else { "failed" }
+        match (reference, within) {
+            (true, true) => "passed",
+            (true, false) => "failed",
+            (false, true) => "within the bounds, reported only",
+            (false, false) => "outside the bounds, reported only",
+        }
     ));
-    Ok(passed)
+    Ok(within || !reference)
 }
 
 fn machine(root: &Path, processors: usize, tools: &mut dyn Toolbox) -> String {

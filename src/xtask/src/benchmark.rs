@@ -188,6 +188,7 @@ fn targets(
     say: &mut dyn FnMut(String),
 ) -> Result<bool, String> {
     let mut passed = launcher_cost(setup, time, say)?;
+    launcher_parts(setup, time, say)?;
     passed &= calibration(setup, reference, time, say)?;
     let start = requirements::start_cost(setup, time, say)?;
     passed &= start;
@@ -254,6 +255,26 @@ fn launcher_cost(
         if passed { "passed" } else { "failed" }
     ));
     Ok(passed)
+}
+
+/// What the launcher spends its time on, for whoever has to make it faster; no target.
+fn launcher_parts(
+    setup: &Setup<'_>,
+    time: &mut Time<'_>,
+    say: &mut dyn FnMut(String),
+) -> Result<(), String> {
+    let operations = [
+        plain(setup, "part: sh", &["sh", "-c", ":"])?,
+        plain(setup, "part: uname", &["uname", "-srm"])?,
+        plain(
+            setup,
+            "part: sh that calls uname",
+            &["sh", "-c", "system=$(uname -srm)"],
+        )?,
+    ];
+    measure(Counts::DEFAULT, &operations, time, say)?;
+    say("NFR-DST-003: the parts of the launcher are reported only".into());
+    Ok(())
 }
 
 /// Whether the harness itself measures what it should, on this machine. The virtual macOS machines

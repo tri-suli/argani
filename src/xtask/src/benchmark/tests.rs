@@ -87,6 +87,22 @@ fn reports_every_operation_and_writes_the_report() {
 }
 
 #[test]
+fn reports_the_parts_of_the_launcher_without_judging_them() {
+    let (code, output, _root) = run_fake(false, |call| {
+        let part = ["sh -c :", "uname -srm", "sh -c system=$(uname -srm)"]
+            .contains(&call.command.join(" ").as_str());
+        if part {
+            return Some(outcome(Duration::from_secs(1)));
+        }
+        answer(call)
+    });
+    assert_eq!(code, 0, "{output}");
+    for part in ["part: sh  ", "part: uname", "part: sh that calls uname"] {
+        assert_eq!(row(&output, part)[..2], ["1000", "1000.000"], "{output}");
+    }
+}
+
+#[test]
 fn judges_the_launcher_by_the_95th_percentile() {
     let slow = |calls: usize| {
         measured(move |launcher, call| {

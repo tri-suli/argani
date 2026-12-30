@@ -133,7 +133,10 @@ fn two_descriptions_in_one_process_exclude_each_other() {
     let refused = second.acquire(&task(), &holder());
 
     let waited = start.elapsed();
-    assert!(waited >= limit && waited <= limit + Duration::from_millis(50));
+    assert!(
+        waited >= limit && waited <= limit + Duration::from_millis(50),
+        "waited {waited:?} for a limit of {limit:?}"
+    );
     assert!(matches!(
         refused,
         Err(argani_platform::lock::LockError::Timeout { holder: Some(found), .. }) if *found == holder()

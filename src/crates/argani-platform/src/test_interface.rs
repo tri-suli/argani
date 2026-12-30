@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::Operation;
+use crate::lock::Lock;
 
 /// `n`: the process aborts right after its n-th file operation.
 const CRASH_AFTER_FILE_OPERATION: &str = "ARGANI_TEST_CRASH_AFTER_FILE_OPERATION";
@@ -24,7 +25,7 @@ const RUNNER_LOG: &str = "ARGANI_TEST_RUNNER_LOG";
 /// `core`, `hook-before-normalize`, or `hook-after-normalize`: the process panics there.
 const PANIC_AT: &str = "ARGANI_TEST_PANIC_AT";
 /// Path of the file that gets one JSON line for every lock file that is opened, taken, or let
-/// go, and for every question about the type of a file system.
+/// go, for how long each request waited, and for every question about the type of a file system.
 const ACCESS_LOG: &str = "ARGANI_TEST_ACCESS_LOG";
 #[cfg(unix)]
 /// `nfs`, `ext4`, `unknown`, or `failure`: the answer about every file system.
@@ -194,6 +195,29 @@ pub(crate) fn accessed(kind: &str, subject: &str, action: Option<&str>) {
     record_line(&log, &line);
 }
 
+/// Adds how long a request waited for `lock` to the same log, whether it got the lock or not.
+pub(crate) fn waited(lock: &Lock, time: Duration) {
+    let Some(log) = std::env::var_os(ACCESS_LOG) else {
+        return;
+    };
+    let line = serde_json::json!({"kind": "lock-wait", "subject": format!("{lock:?}"),
+        "seconds": time.as_secs_f64(), "pid": std::process::id()});
+    record_line(&log, &line);
+}
+
+/// The longest wait for a lock in a log of `ARGANI_TEST_ACCESS_LOG`; `None` when the log holds no
+/// wait or cannot be read.
+pub fn longest_lock_wait(log: &Path) -> Option<Duration> {
+    let mut longest = None;
+    for line in std::fs::read_to_string(log).ok()?.lines() {
+        let line: serde_json::Value = serde_json::from_str(line).ok()?;
+        if line["kind"] == "lock-wait" {
+            longest = longest.max(Some(Duration::from_secs_f64(line["seconds"].as_f64()?)));
+        }
+    }
+    longest
+}
+
 fn record_line(log: &OsStr, line: &serde_json::Value) {
     // One write, so that lines of parallel processes do not mix. Not a counted file operation.
     let written = OpenOptions::new()
@@ -335,6 +359,21 @@ fn parse_utc(text: &str) -> Option<SystemTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_longest_wait_for_a_lock_in_a_log() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let log = folder.path().join("access.jsonl");
+        assert_eq!(longest_lock_wait(&log), None);
+        std::fs::write(&log, "{\"kind\":\"lock\"}\n")?;
+        assert_eq!(longest_lock_wait(&log), None);
+        let waits = [0.0, 11.5, 2.0].map(|seconds| {
+            format!("{{\"kind\":\"lock-wait\",\"seconds\":{seconds:?}}}\n{{\"kind\":\"unlock\"}}\n")
+        });
+        std::fs::write(&log, waits.concat())?;
+        assert_eq!(longest_lock_wait(&log), Some(Duration::from_millis(11_500)));
+        Ok(())
+    }
 
     #[test]
     fn stops_an_action_after_the_operation_it_is_given() -> std::io::Result<()> {

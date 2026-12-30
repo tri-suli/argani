@@ -245,8 +245,22 @@ fn run_part(
         // The full loads are the ignored tests of the two packages.
         Part::Concurrency => {
             let test = ["cargo", "test", "--locked", "--package"];
-            let processes = ["argani", "--test", "concurrency", "--", "--ignored"];
-            let long = ["argani-core", "--lib", "long_commands", "--", "--ignored"];
+            let processes = [
+                "argani",
+                "--test",
+                "concurrency",
+                "--",
+                "--ignored",
+                "--show-output",
+            ];
+            let long = [
+                "argani-core",
+                "--lib",
+                "long_commands",
+                "--",
+                "--ignored",
+                "--show-output",
+            ];
             // Both run, so that one failure does not hide the other.
             let first = tools.run(&source, &[&test[..], &processes].concat());
             let second = tools.run(&source, &[&test[..], &long].concat());

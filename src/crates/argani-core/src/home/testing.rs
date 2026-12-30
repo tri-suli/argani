@@ -76,6 +76,11 @@ pub const PROCESS_INDEX: &str = "ARGANI_CORE_TEST_PROCESS_INDEX";
 const START: &str = "start";
 const READY: &str = "ready-";
 
+/// What the lock recorder saw of the processes of `run_together`.
+pub fn access_log(home: &ArganiHome) -> PathBuf {
+    home.root().parent().unwrap().join("access.jsonl")
+}
+
 /// In a child of `run_together`: reports ready and waits until all of them are.
 pub fn wait_for_start(home: &ArganiHome) {
     let signals = home.root().parent().unwrap();
@@ -101,6 +106,7 @@ pub fn run_together(filter: &str, variable: &str, home: &ArganiHome, count: usiz
                 ])
                 .env(variable, home.root())
                 .env(PROCESS_INDEX, index.to_string())
+                .env("ARGANI_TEST_ACCESS_LOG", access_log(home))
                 .stdout(std::process::Stdio::null())
                 .spawn()
                 .unwrap()

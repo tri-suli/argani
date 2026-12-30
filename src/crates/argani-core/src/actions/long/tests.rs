@@ -3,12 +3,15 @@ use std::fs::{self, File};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
+use argani_platform::lock::WAIT_LIMIT;
+use argani_platform::test_interface::longest_lock_wait;
+
 use super::super::testing::{Fixture, fixture, now, refusal};
 use super::*;
 use crate::actions::{Error, Via};
 use crate::factory::{ClaimFile, SessionId};
 use crate::home::testing::{
-    PROCESS_INDEX, directory, holder, locks, patient_locks, register, run_together, wait_for_start,
+    PROCESS_INDEX, access_log, directory, holder, locks, register, run_together, wait_for_start,
 };
 use crate::home::{self, ArganiHome, Event, History, NewLink, NewTask, TaskCode};
 use crate::runner::{self, Invocation, Program};
@@ -678,8 +681,9 @@ fn holds_no_lock_while_long_commands_of_eight_processes_run() {
         // One of the eight processes.
         let home = ArganiHome::locate(Some(&root), None).unwrap();
         let process: usize = std::env::var(PROCESS_INDEX).unwrap().parse().unwrap();
-        // A lock that is held for as long as a command runs would be waited for.
-        let locks = patient_locks(&home);
+        // A lock that is held for as long as a command runs would be waited for. With the wait limit
+        // of the product, a request that does not get its lock in time fails the test.
+        let locks = locks(&home);
         let holder = holder();
         let actions = Actions {
             home: &home,
@@ -751,6 +755,13 @@ fn holds_no_lock_while_long_commands_of_eight_processes_run() {
     }
 
     run_together("holds_no_lock_while_long_commands", HOME, home, 8);
+
+    let longest = longest_lock_wait(&access_log(home)).unwrap();
+    println!("longest wait for a lock: {longest:?}");
+    assert!(
+        longest <= WAIT_LIMIT + Duration::from_secs(1),
+        "{longest:?}"
+    );
 
     let mut notes = 0;
     for code in TASKS {

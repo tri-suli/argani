@@ -98,8 +98,8 @@ fn runs_the_full_loads_of_both_packages() {
     assert_eq!(
         tools.commands,
         [
-            "cargo test --locked --package argani --test concurrency -- --ignored",
-            "cargo test --locked --package argani-core --lib long_commands -- --ignored",
+            "cargo test --locked --package argani --test concurrency -- --ignored --show-output",
+            "cargo test --locked --package argani-core --lib long_commands -- --ignored --show-output",
         ]
     );
 }

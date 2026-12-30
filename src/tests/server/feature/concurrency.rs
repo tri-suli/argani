@@ -12,7 +12,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use argani_core::events::{Envelope, Source};
 use argani_core::factory::StartRequest;
@@ -20,7 +20,8 @@ use argani_core::home::{
     self, ArganiHome, ClaimAction, Event, FoundTask, History, NewLink, NewTask, Step,
 };
 use argani_core::{index, ledger};
-use argani_platform::lock::{ActionLocks, Holder, Lock};
+use argani_platform::lock::{ActionLocks, Holder, Lock, LockError, WAIT_LIMIT};
+use argani_platform::test_interface::longest_lock_wait;
 use serde_json::{Map, Value, json};
 
 /// Where the recorder of the platform writes, below the root.
@@ -35,8 +36,7 @@ const SHARED: [&str; 4] = ["WEB-1", "WEB-2", "API-1", "API-2"];
 /// What a process does in turn: the numbers are the arms of `Worker::act`. Creating, answering,
 /// and cancelling a task write the most, so they come up once each.
 const MIX: [u8; 16] = [0, 3, 4, 6, 1, 3, 5, 4, 2, 3, 5, 6, 3, 4, 5, 6];
-/// A lock that is not free after this long is a deadlock; how long a busy machine makes a
-/// process wait is not tested.
+/// A lock that is still not free after this long is a deadlock.
 const DEADLOCK: Duration = Duration::from_secs(300);
 const APPROVED_INTENT: &str = include_str!("../fixtures/intent/valid-approved-by-human.md");
 const QUESTIONS: &str = include_str!("../fixtures/intent/valid-three-questions.md");
@@ -46,7 +46,18 @@ fn home_of(root: &Path) -> ArganiHome {
 }
 
 fn locks(home: &ArganiHome) -> ActionLocks {
-    ActionLocks::new(home.root()).with_wait_limit(DEADLOCK)
+    ActionLocks::new(home.root())
+}
+
+/// Repeats a call of the core whose lock was not free within the wait limit of the product.
+fn patiently<T>(mut call: impl FnMut() -> Result<T, home::Error>) -> T {
+    let start = Instant::now();
+    loop {
+        match call() {
+            Err(home::Error::Lock(LockError::Timeout { .. })) if start.elapsed() < DEADLOCK => {}
+            result => return result.unwrap(),
+        }
+    }
 }
 
 /// The binary on the home below `root`.
@@ -84,7 +95,7 @@ fn holder() -> Holder {
 fn create_task(home: &ArganiHome, locks: &ActionLocks, project: &str, request: &str) -> FoundTask {
     let root = home.project(project).unwrap().paths[0].clone();
     let holder = holder();
-    let tasks = home.lock_tasks(locks, &holder, project).unwrap();
+    let tasks = patiently(|| home.lock_tasks(locks, &holder, project));
     let new = NewTask {
         request,
         working_directory: &root,
@@ -156,7 +167,9 @@ impl Worker<'_> {
         };
         let code = SHARED[which];
         // Each call takes the task lock anew, so that the other session gets between them.
-        let guard = self.locks.acquire(&lock, &self.holder).unwrap();
+        let (locks, holder) = (self.locks, self.holder.clone());
+        let take = || patiently(|| Ok(locks.acquire(&lock, &holder)?));
+        let guard = take();
         let claim = self.home.task_claim(&task, &guard);
         let session = match claim.start(SystemTime::now(), &request) {
             Ok(started) => started.claim.session,
@@ -165,7 +178,7 @@ impl Worker<'_> {
         };
         drop(guard);
         self.note("claimed", code, session.clone());
-        let guard = self.locks.acquire(&lock, &self.holder).unwrap();
+        let guard = take();
         let claim = self.home.task_claim(&task, &guard);
         let run = Step {
             role: "builder".to_owned(),
@@ -186,7 +199,7 @@ impl Worker<'_> {
             Err(error) => return lost(error),
         };
         drop(guard);
-        let guard = self.locks.acquire(&lock, &self.holder).unwrap();
+        let guard = take();
         let claim = self.home.task_claim(&task, &guard);
         match claim.report_run(SystemTime::now(), &session, run, false) {
             Ok(_) => self.note("ran", code, run),
@@ -540,6 +553,13 @@ fn run(actions: usize, events: usize) {
 
     println!("lock-timeout: {}", of("lock-timeout").count());
     check_lock_order(&root);
+    // NFR-ARC-002: whether it got the lock or not, no request waited longer than the limit and 1 s.
+    let longest = longest_lock_wait(&root.join(ACCESS_LOG)).unwrap();
+    println!("longest wait for a lock: {longest:?}");
+    assert!(
+        longest <= WAIT_LIMIT + Duration::from_secs(1),
+        "{longest:?}"
+    );
 
     // The event log holds every line of the actions, whole.
     let mut written = 0;

@@ -176,12 +176,18 @@ impl ActionLocks {
         let start = Instant::now();
         loop {
             match file.try_lock() {
-                Ok(()) => return self.hold(file, &path, lock, holder),
+                Ok(()) => {
+                    #[cfg(debug_assertions)]
+                    crate::test_interface::waited(lock, start.elapsed());
+                    return self.hold(file, &path, lock, holder);
+                }
                 Err(TryLockError::WouldBlock) => {}
                 Err(TryLockError::Error(source)) => return Err(LockError::Io { path, source }),
             }
             let left = self.wait_limit.saturating_sub(start.elapsed());
             if left.is_zero() {
+                #[cfg(debug_assertions)]
+                crate::test_interface::waited(lock, start.elapsed());
                 return Err(LockError::Timeout {
                     lock: lock.clone(),
                     holder: read_holder(&path).map(Box::new),

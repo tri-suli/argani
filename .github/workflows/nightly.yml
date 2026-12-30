@@ -38,6 +38,16 @@ jobs:
       - if: ${{ !cancelled() }}
         run: cargo xtask nightly --part concurrency --report-failures
 
+  # The same load on the other operating system of the product.
+  concurrency-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: develop
+      - run: rustup toolchain install
+      - run: cargo xtask nightly --part concurrency --report-failures
+
   # 15 minutes for each target do not fit in the 6 hours of one runner, so the groups of this matrix
   # share the targets. `cargo xtask` takes their number from the matrix.
   fuzzing:

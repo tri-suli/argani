@@ -98,6 +98,8 @@ echo "uname $*" >>"$CALLS"
             .env("CALLS", self.root.path().join("calls"))
             .env("SYSTEM", system)
             .env("RELEASE", release)
+            // Otherwise the bash of macOS names the real platform and `uname` is not asked.
+            .env("MACHTYPE", "")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -260,6 +262,55 @@ fn only_uname_and_a_needed_chmod_are_run() {
     assert_eq!(package.take_calls(), ["uname -srm"]);
     assert_ran(&package.run("/bin/sh", "Darwin arm64", "24.1.0", &[]));
     assert_eq!(package.take_calls(), ["uname -srm"]);
+}
+
+#[test]
+fn a_shell_that_names_a_supported_mac_saves_the_call_of_uname() {
+    let package = Package::new();
+    let run = |shell, machine| {
+        let mut command = package.command(shell, LINUX, "", &[]);
+        let output = command.env("MACHTYPE", machine).output().unwrap();
+        assert_ran(&output);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let path = stdout.lines().next().unwrap().split_once("path=").unwrap();
+        (PathBuf::from(path.1), package.take_calls())
+    };
+    for (_, target) in TARGETS {
+        package.install(target, "755");
+    }
+    for shell in shells() {
+        for (machine, target) in [
+            ("arm64-apple-darwin20", "aarch64-apple-darwin"),
+            ("arm64-apple-darwin24", "aarch64-apple-darwin"),
+            ("x86_64-apple-darwin24", "x86_64-apple-darwin"),
+        ] {
+            let expected = (package.binary(target), vec![]);
+            assert_eq!(run(shell, machine), expected, "{shell} {machine}");
+        }
+        for machine in [
+            "arm64-apple-darwin19",
+            "arm64-apple-darwin",
+            "arm64-apple-darwin24.0.0",
+            "powerpc-apple-darwin24",
+            "arm64",
+            "x86_64-pc-linux-gnu",
+        ] {
+            let expected = (package.binary(LINUX_TARGET), vec!["uname -srm".to_owned()]);
+            assert_eq!(run(shell, machine), expected, "{shell} {machine}");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_shell_of_macos_names_the_platform_without_uname() {
+    let package = Package::new();
+    for (_, target) in TARGETS {
+        package.install(target, "755");
+    }
+    let mut command = package.command("/bin/sh", "", "", &[]);
+    assert_ran(&command.env_remove("MACHTYPE").output().unwrap());
+    assert!(package.take_calls().is_empty());
 }
 
 // req: FR-DST-003 AC 5

@@ -21,8 +21,14 @@ say() {
     printf '%s%s\n' "$1" "$argani_text" >&2
 }
 
-# One call for system, release, and machine: on macOS starting a process takes milliseconds.
-argani_uname=$(uname -srm 2>/dev/null)
+# On macOS starting a process takes milliseconds, and `sh` is a bash that already names a platform
+# like arm64-apple-darwin24. Any other value, or a macOS before 11, is left to one call of `uname`.
+case $MACHTYPE in
+arm64-apple-darwin[2-9][0-9] | x86_64-apple-darwin[2-9][0-9])
+    argani_uname="Darwin ${MACHTYPE##*darwin} ${MACHTYPE%%-*}"
+    ;;
+*) argani_uname=$(uname -srm 2>/dev/null) ;;
+esac
 argani_system=${argani_uname:+${argani_uname%% *} ${argani_uname##* }}
 case $argani_system in
 'Linux x86_64') argani_target=x86_64-unknown-linux-musl ;;
